@@ -22,3 +22,8 @@ The five default labels are used as they are. See `docs/agents/triage-labels.md`
 ### Domain docs
 
 Single-context: one `CONTEXT.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+### Implementing a ticket
+
+To implement a ticket from the tracker, follow `.agents/skills/sub-doc-implement/SKILL.md`
+(`/sub-doc-implement <number>` in Claude, `$sub-doc-implement` in Codex).
