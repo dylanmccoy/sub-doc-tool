@@ -12,21 +12,17 @@ SIGN = {(1, 0): r1(A, B), (2, 0): r2("", ""), (3, 0): r1(A, B), (3, 1): r1(A, B)
         (5, 2): r2(CC, D_), (6, 0): r1(B, A), (7, 0): r1(B, A) + r2(CC, D_), (None, 0): r1(B, A)}
 W14 = "http://schemas.microsoft.com/office/word/2010/wordml"; WN = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _n = [5000]
-def checkbox(p, on):
-    _n[0] += 1
-    p._p.append(parse_xml(f'<w:sdt xmlns:w="{WN}" xmlns:w14="{W14}"><w:sdtPr><w:id w:val="{_n[0]}"/><w14:checkbox><w14:checked w14:val="{int(on)}"/><w14:checkedState w14:val="2612" w14:font="MS Gothic"/><w14:uncheckedState w14:val="2610" w14:font="MS Gothic"/></w14:checkbox></w:sdtPr>'
-        f'<w:sdtContent><w:r><w:rPr><w:rFonts w:ascii="MS Gothic" w:eastAsia="MS Gothic" w:hAnsi="MS Gothic" w:hint="eastAsia"/><w:sz w:val="24"/></w:rPr><w:t>{"☒" if on else "☐"}</w:t></w:r></w:sdtContent></w:sdt>'))
 def datebox(p, text, col):
     """Word date picker; typing a date also works."""
-    _n[0] += 1; r = p.add_run(text or "date"); r.font.size = Pt(11); r.font.color.rgb = C(col if text else "A6A6A6")
+    _n[0] += 1; r = p.add_run(text or "pick a date"); r.font.size = Pt(11); r.font.color.rgb = C(col if text else "A6A6A6")
     x = parse_xml(f'<w:sdt xmlns:w="{WN}"><w:sdtPr><w:id w:val="{_n[0]}"/><w:date><w:dateFormat w:val="MMM d"/><w:lid w:val="en-US"/><w:storeMappedDataAs w:val="dateTime"/><w:calendar w:val="gregorian"/></w:date></w:sdtPr><w:sdtContent/></w:sdt>')
     x[-1].append(r._r); p._p.append(x)
 def signoffs(c, rows):
-    t = c.add_table(rows=1, cols=5); t.style = "Table Grid"; t.autofit = False; W = (.7, .55, 1.7, .85, .65)
-    for x, h in zip(t.rows[0].cells, ("Round", "Job", "Who", "Date", "Done")): rich(x.paragraphs[0], h, 9, "6B6B6B", True); shade_c(x, "F2F2F2")
+    t = c.add_table(rows=1, cols=4); t.style = "Table Grid"; t.autofit = False; W = (.7, .6, 1.95, 1.2)
+    for x, h in zip(t.rows[0].cells, ("Round", "Job", "Who", "Date done")): rich(x.paragraphs[0], h, 9, "6B6B6B", True); shade_c(x, "F2F2F2")
     for rnd, job, who, done in rows:
         k = t.add_row().cells; new = rnd == 2; col = None if new else "6B6B6B"
-        rich(k[0].paragraphs[0], str(rnd), 11, col); rich(k[1].paragraphs[0], job, 11, col, new or None); rich(k[2].paragraphs[0], who or "type a name", 11, col if who else "A6A6A6"); datebox(k[3].paragraphs[0], ("Oct 6" if job == "CC" else "Oct 9") if done else "", col or "222222"); checkbox(k[4].paragraphs[0], done)
+        rich(k[0].paragraphs[0], str(rnd), 11, col); rich(k[1].paragraphs[0], job, 11, col, new or None); rich(k[2].paragraphs[0], who or "type a name", 11, col if who else "A6A6A6"); datebox(k[3].paragraphs[0], ("Oct 6" if job == "CC" else "Oct 9") if done else "", col or "222222")
         if new: [shade_c(x, "FFF8E5") for x in k]
     for r in t.rows:
         for x, w in zip(r.cells, W): x.width = Inches(w); sp(x.paragraphs[0], 2, 2)
