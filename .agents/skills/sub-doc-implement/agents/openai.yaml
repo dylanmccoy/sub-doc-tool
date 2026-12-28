@@ -1,0 +1,5 @@
+interface:
+  display_name: "Sub Doc Implement"
+  short_description: "Implement one sub-doc-tool ticket"
+policy:
+  allow_implicit_invocation: false
