@@ -21,6 +21,10 @@ _Avoid_: Citation, source
 **Full sentence**:
 The whole sentence an ATL comes from, given as context whenever the ATL is only part of that sentence.
 
+**Article comment**:
+A Word comment made in the article. It is shown in the sub doc but belongs to the article.
+_Avoid_: Comment (on its own)
+
 ### The sub doc
 
 **Sub doc**:
@@ -32,8 +36,12 @@ The part of a sub doc that covers exactly one footnote, however many sources tha
 _Avoid_: Row, page, claim
 
 **Sourcing**:
-What people add to an entry: screenshots of the source text and any notes.
+What people add to an entry: screenshots of the source text, notes, and sub doc comments.
 _Avoid_: Evidence, substantiation, work
+
+**Sub doc comment**:
+A Word comment someone makes in the sub doc. It is part of an entry's sourcing.
+_Avoid_: Comment (on its own)
 
 **Skeleton**:
 A sub doc as generated from a draft, before anyone has worked in it.
