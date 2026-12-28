@@ -3,6 +3,12 @@
 This repo and its issues are public. Never put text from real article drafts,
 author names, or article titles in commits, issues, or docs.
 
+## Referring to tickets
+
+Always give a ticket's number and its short title together, such as
+"#14 Carry sourcing into the new round". Never use the number or a label alone.
+This applies everywhere: replies, commits, issues, pull requests, and docs.
+
 ## Agent skills
 
 ### Issue tracker
