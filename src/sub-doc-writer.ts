@@ -17,8 +17,8 @@ const field = (name: string, text: string) =>
 
 const entry = ({ number, fullSentence, btl }: Footnote) =>
   paragraph(`FN ${number}`, "Heading2") +
-  field("Full sentence", fullSentence || "(There is no text in this footnote's paragraph.)") +
-  field("BTL", btl || "(This footnote has no text.)") +
+  field("Full sentence", fullSentence || "(This footnote's paragraph has no visible text.)") +
+  field("BTL", btl || "(This footnote has no visible text.)") +
   field("Sourcing", "\n\n");
 
 const styles = `<w:styles xmlns:w="${W}">

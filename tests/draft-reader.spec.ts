@@ -58,6 +58,11 @@ test.describe("footnote numbers match the ones Word shows", () => {
     expect(numbers(buildDraft({ body, footnotes }))).toEqual([1, 2]);
   });
 
+  test("only an earlier section restarting doesn't change the later numbers", () => {
+    const body = lastInSection(eachSection, t("A."), fn(1)) + p(t("B."), fn(2)) + sectPr();
+    expect(numbers(buildDraft({ body, footnotes }))).toEqual([1, 2]);
+  });
+
   const continuous =
     "In Word, open the Footnote and Endnote settings, set Numbering to Continuous, then save and try again.";
   const refused: [name: string, body: string, message: string][] = [
@@ -215,6 +220,8 @@ test.describe("each footnote gets the sentence it is attached to", () => {
     ["It ended. See No. 5 and Id. at 7.^", "See No. 5 and Id. at 7."],
     ["It ended. Glow, e.g., lamps etc. are lit.^", "Glow, e.g., lamps etc. are lit."],
     ["It ended. Under Pub. L. No. 5 and 12 Fed. Reg. 345 lamps glow.^", "Under Pub. L. No. 5 and 12 Fed. Reg. 345 lamps glow."],
+    ["It ended. See 9 Harv. L. Rev. 1 and Lamp Bros. Inc. by Exec. Order 7.^", "See 9 Harv. L. Rev. 1 and Lamp Bros. Inc. by Exec. Order 7."],
+    ["It ended. The Civ. Code and Dist. Comm. Rules apply.^", "The Civ. Code and Dist. Comm. Rules apply."],
     ["It rose 2.5 percent. It fell.^", "It fell."],
   ];
   for (const [text, fullSentence] of cases) {
@@ -260,6 +267,10 @@ test.describe("marks and text that share a run", () => {
     expect(read(r(star.replace("*", "*glow bright.")), fn(2))).toEqual([[1, "glow bright.", "Two."]]);
   });
 
+  test("punctuation after a typed mark is kept", () => {
+    expect(read(t("Lamps glow"), r(star.replace("*", "*. Then lamps dim.")), fn(2))).toEqual([[1, "Then lamps dim.", "Two."]]);
+  });
+
   test("words before and after a typed mark are kept", () => {
     expect(read(r(text("Lamps glow") + star.replace("*", "* at")), t(" night."), fn(2))).toEqual([
       [1, "Lamps glow at night.", "Two."],
@@ -302,6 +313,18 @@ test.describe("hidden text is left out, with a warning", () => {
       footnotes: [{ number: 1, fullSentence: "Lamps glow.", btl: "Id." }],
       warnings,
     });
+  });
+
+  test("hidden by the style of paragraphs that don't name one", () => {
+    const styles = '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:rPr><w:vanish/></w:rPr></w:style>';
+    const body = p(t("CHECK "), hidden("Lamps glow.", '<w:vanish w:val="0"/>'), fn(1));
+    expect(readDraft(buildDraft({ body, footnotes, styles })).footnotes[0]!.fullSentence).toBe("Lamps glow.");
+  });
+
+  test("a hidden emoji", () => {
+    const emoji = r('<w:rPr><w:vanish/></w:rPr><mc:AlternateContent><mc:Choice Requires="w16se"><s:symEx xmlns:s="urn:s"/></mc:Choice></mc:AlternateContent>');
+    const draft = readDraft(buildDraft({ body: p(t("Lamps "), emoji, t("glow."), fn(1)), footnotes }));
+    expect(draft).toEqual({ footnotes: [{ number: 1, fullSentence: "Lamps glow.", btl: "One." }], warnings });
   });
 
   test("text that is explicitly not hidden stays", () => {

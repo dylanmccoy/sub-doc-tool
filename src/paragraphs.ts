@@ -85,11 +85,15 @@ function readParagraph(p: Element, hidingStyles: HidingStyles): Paragraph {
   const readRun = (run: Element) => {
     const hidden = isHidden(run, p, hidingStyles);
     let typedMarkFollows = false;
+    const showUnlessHidden = (text: string) => {
+      if (hidden && text) result.hasHiddenText = true;
+      else show(text);
+    };
     const visitPart = (el: Element) => {
       const name = el.localName!;
       if (el.namespaceURI !== W) {
         if (name === "AlternateContent" || name === "Choice") childElements(el).forEach(visitPart);
-        else if (name !== "Fallback") show(name === "symEx" ? "[symbol]" : NOT_COPIED);
+        else if (name !== "Fallback") showUnlessHidden(name === "symEx" ? "[symbol]" : NOT_COPIED);
       } else if (name === "footnoteReference") {
         typedMarkFollows = isOn(attr(el, "customMarkFollows"), false);
         result.marks.push({ offset: result.text.length, id: attr(el, "id") ?? "", custom: typedMarkFollows });
@@ -101,11 +105,10 @@ function readParagraph(p: Element, hidingStyles: HidingStyles): Paragraph {
       } else {
         let text = shownText(el);
         if (typedMarkFollows && (name === "t" || name === "sym")) {
-          text = name === "t" ? text.replace(/^([^\p{L}\p{N}\s]+|\S+$)/u, "") : "";
+          text = name === "t" ? text.replace(/^([^\p{L}\p{N}\s.,;:?!]+|\S+$)/u, "") : "";
           typedMarkFollows = false;
         }
-        if (hidden && text) result.hasHiddenText = true;
-        else show(text);
+        showUnlessHidden(text);
       }
     };
     childElements(run).forEach(visitPart);
