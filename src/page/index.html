@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{{csp}}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sub doc tool</title>
+<style>{{css}}</style>
+</head>
+<body>
+<main>
+<h1>Sub doc tool</h1>
+<p>Makes a Word sub doc from an article draft, with one entry for each numbered footnote. The draft stays on this computer and is never changed.</p>
+<noscript><p>This page needs JavaScript. Open it in a current version of Chrome, Edge, Firefox or Safari.</p></noscript>
+<form>
+<label for="draft">Article draft (.docx)</label>
+<input id="draft" type="file" accept=".docx,.docm">
+<button type="submit">Create sub doc</button>
+</form>
+<div id="messages" role="status"></div>
+</main>
+<footer>Version {{version}}</footer>
+<script>{{js}}</script>
+</body>
+</html>

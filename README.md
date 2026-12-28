@@ -1,9 +1,47 @@
 # sub-doc-tool
 
-A tool for law review source substantiation. Planned features:
+A tool for law review source substantiation. The lead opens one HTML file in a browser, selects a Word draft of
+the article, and downloads a Word sub doc with one entry for each numbered footnote. Nothing is installed or
+uploaded, and the draft is never changed.
 
-- Generate a sub doc from an article draft, with entries for its footnotes and claims.
-- Compare a later draft and report footnotes that were added, deleted, renumbered, or edited.
-- Update the sub doc without overwriting editors' work.
+Status: first working version. It creates a basic round 1 sub doc. Later rounds, assignments, article comments and
+the final format are still to come.
 
-Status: defining requirements.
+## Use it
+
+Build the tool, then open `dist/sub-doc-tool.html` in a current version of Chrome, Edge, Firefox or Safari. The
+page shows the tool's version.
+
+## Build
+
+Needs [Node.js](https://nodejs.org) 20 or later.
+
+```
+npm install
+npm run build
+```
+
+This writes the whole tool to one file, `dist/sub-doc-tool.html`.
+
+## Test
+
+Download the test browsers once:
+
+```
+npx playwright install chromium firefox webkit
+```
+
+Then one command checks the types, builds the tool and runs every test:
+
+```
+npm test
+```
+
+## Where things are
+
+- `src/create-sub-doc.ts`: the one operation that all processing goes through. It doesn't depend on the page.
+- `src/draft-reader.ts` and `src/sub-doc-writer.ts`: read the draft and write the sub doc.
+- `src/page/`: the page itself.
+- `tests/fixtures/`: test drafts. Everything in them is invented, and real articles must never be added.
+
+The version comes from `package.json`. Raise it whenever the tool changes for the people who use it.
