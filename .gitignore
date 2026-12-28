@@ -1,0 +1,22 @@
+# This repo is public. Never commit article drafts, sub docs, or sources.
+/private/
+*.doc
+*.docx
+*.docm
+*.xls
+*.xlsx
+*.xlsm
+*.pdf
+
+# Made-up test files are allowed here only
+!/tests/fixtures/**
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Local settings and secrets
+.env
+.claude/settings.local.json
