@@ -17,7 +17,7 @@ const field = (name: string, text: string) =>
 
 const entry = ({ number, fullSentence, btl }: Footnote) =>
   paragraph(`FN ${number}`, "Heading2") +
-  field("Full sentence", fullSentence) +
+  field("Full sentence", fullSentence || "(There is no text in this footnote's paragraph.)") +
   field("BTL", btl) +
   field("Sourcing", "\n\n");
 

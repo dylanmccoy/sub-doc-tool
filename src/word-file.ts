@@ -1,20 +1,46 @@
-import { DOMParser, type Document, type Element } from "@xmldom/xmldom";
+import { DOMParser, onErrorStopParsing, type Document, type Element } from "@xmldom/xmldom";
 import { strFromU8, unzipSync } from "fflate";
+import { LeadError } from "./lead-error";
 
 export const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const STRICT_W = "http://purl.oclc.org/ooxml/wordprocessingml/main";
+
+const NOT_WORD = "This isn't a Word document. Select the article draft, saved as a Word Document (.docx).";
+
+export const damaged = () =>
+  new LeadError(
+    "This Word file looks damaged, so no sub doc was made. Open it in Word, save a new copy as a Word Document " +
+      "(.docx), then select that copy.",
+  );
 
 /** Reads the XML parts of a Word file, following the links between them. */
 export class WordFile {
   readonly document: Document;
   private readonly documentPath: string;
 
-  constructor(private readonly files: Record<string, Uint8Array>) {
-    this.documentPath = this.target("", "officeDocument")!;
-    this.document = this.parse(this.documentPath);
+  private constructor(private readonly files: Record<string, Uint8Array>) {
+    const path = files["_rels/.rels"] && this.target("", "officeDocument");
+    if (!path) throw new LeadError(NOT_WORD);
+    this.documentPath = path;
+    this.document = this.parse(path);
+    if (!isW(this.document.documentElement!, "document")) throw new LeadError(NOT_WORD);
   }
 
   static open(bytes: Uint8Array): WordFile {
-    return new WordFile(unzipSync(bytes, { filter: (file) => /\.(xml|rels)$/i.test(file.name) }));
+    if (bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0) {
+      throw new LeadError(
+        "This file is in an older format (.doc) or has a password. Open it in Word, remove any password, save it as a " +
+          "Word Document (.docx), then select that copy.",
+      );
+    }
+    if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw new LeadError(NOT_WORD); // Word files are zip files: "PK"
+    let files: Record<string, Uint8Array>;
+    try {
+      files = unzipSync(bytes, { filter: (file) => /\.(xml|rels)$/i.test(file.name) });
+    } catch {
+      throw damaged();
+    }
+    return new WordFile(files);
   }
 
   /** A part the main document links to, such as "footnotes" or "settings". */
@@ -25,8 +51,9 @@ export class WordFile {
 
   private target(source: string, kind: string): string | undefined {
     const folder = source.slice(0, source.lastIndexOf("/") + 1);
-    const rels = this.parse(`${folder}_rels/${source.slice(folder.length)}.rels`);
-    const link = Array.from(rels.getElementsByTagName("Relationship")).find((el) =>
+    const relsPath = `${folder}_rels/${source.slice(folder.length)}.rels`;
+    if (!this.files[relsPath]) return undefined;
+    const link = Array.from(this.parse(relsPath).getElementsByTagName("Relationship")).find((el) =>
       el.getAttribute("Type")?.endsWith(`/${kind}`),
     );
     const target = link?.getAttribute("Target");
@@ -35,7 +62,15 @@ export class WordFile {
   }
 
   private parse(path: string): Document {
-    return new DOMParser().parseFromString(strFromU8(this.files[path]!), "text/xml");
+    const bytes = this.files[path];
+    if (!bytes) throw damaged();
+    // Word's "Strict Open XML" format has the same contents under another name.
+    const xml = strFromU8(bytes).replaceAll(STRICT_W, W);
+    try {
+      return new DOMParser({ onError: onErrorStopParsing }).parseFromString(xml, "text/xml");
+    } catch {
+      throw damaged();
+    }
   }
 }
 
