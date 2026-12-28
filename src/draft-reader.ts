@@ -1,8 +1,8 @@
 import type { Document, Element } from "@xmldom/xmldom";
 import { LeadError } from "./lead-error";
-import { findHiddenStyles, readParagraphs, type Paragraph } from "./paragraphs";
+import { findHidingStyles, readParagraphs, type HidingStyles, type Paragraph } from "./paragraphs";
 import { sentenceAt } from "./sentences";
-import { attr, childElements, damaged, elements, isW, WordFile } from "./word-file";
+import { attr, damaged, elements, findW, valOf, WordFile } from "./word-file";
 
 export interface Footnote {
   number: number;
@@ -22,7 +22,7 @@ export function readDraft(bytes: Uint8Array): Draft {
   const notesPart = file.related("footnotes");
   const notes = new Map((notesPart ? elements(notesPart, "footnote") : []).map((el) => [attr(el, "id"), el]));
   const settings = file.related("settings");
-  const hiddenStyles = findHiddenStyles(file.related("styles"));
+  const hidingStyles = findHidingStyles(file.related("styles"));
 
   const footnotes: Footnote[] = [];
   let customMarks = 0;
@@ -32,19 +32,18 @@ export function readDraft(bytes: Uint8Array): Draft {
     hasTrackedChanges ||= paragraphs.some((par) => par.hasTrackedChanges);
     hasHiddenText ||= paragraphs.some((par) => par.hasHiddenText);
   };
-  for (const { paragraphs, sectPr } of readSections(file.document, hiddenStyles)) {
+  for (const { paragraphs, sectPr } of readSections(file.document, hidingStyles)) {
     lookForWarnings(paragraphs);
     const marks = paragraphs.flatMap(({ text, marks }) => marks.map((mark) => ({ ...mark, text })));
     const numbered = marks.filter((mark) => !mark.custom);
     customMarks += marks.length - numbered.length;
     if (numbered.length === 0) continue;
 
-    // Word adds a section's start value to the count so far, even in a later section.
-    const firstNumber = numberingStart(sectPr, settings) + footnotes.length;
+    const firstNumber = findFirstNumber(sectPr, settings, footnotes.length);
     numbered.forEach(({ offset, id, text }, i) => {
       const stored = notes.get(id);
       if (!stored) throw damaged();
-      const note = readParagraphs(stored, hiddenStyles);
+      const note = readParagraphs(stored, hidingStyles);
       lookForWarnings(note);
       footnotes.push({
         number: firstNumber + i,
@@ -94,36 +93,46 @@ function whyNoFootnotes(hasCustomMarks: boolean, hasEndnotes: boolean): string {
   );
 }
 
-function readSections(document: Document, hiddenStyles: Set<string>): { paragraphs: Paragraph[]; sectPr?: Element }[] {
-  const body = childElements(document.documentElement!).find((el) => isW(el, "body"));
+function readSections(document: Document, hidingStyles: HidingStyles): { paragraphs: Paragraph[]; sectPr?: Element }[] {
+  const body = findW(document.documentElement!, "body");
   if (!body) throw damaged();
   const sections: { paragraphs: Paragraph[]; sectPr?: Element }[] = [];
   let paragraphs: Paragraph[] = [];
-  for (const paragraph of readParagraphs(body, hiddenStyles)) {
+  for (const paragraph of readParagraphs(body, hidingStyles)) {
     paragraphs.push(paragraph);
     if (paragraph.sectPr) {
       sections.push({ paragraphs, sectPr: paragraph.sectPr });
       paragraphs = [];
     }
   }
-  return [...sections, { paragraphs, sectPr: childElements(body).find((el) => isW(el, "sectPr")) }];
+  return [...sections, { paragraphs, sectPr: findW(body, "sectPr") }];
 }
 
-/** The section's first number, or an error when Word shows anything but 1, 2, 3 straight through. */
-function numberingStart(sectPr: Element | undefined, settings: Document | undefined): number {
-  const setting = (name: string) => {
-    for (const parent of [sectPr, settings?.documentElement]) {
-      const options = parent && childElements(parent).find((el) => isW(el, "footnotePr"));
-      const option = options && childElements(options).find((el) => isW(el, name));
-      if (option) return attr(option, "val");
-    }
-    return null;
-  };
-  if ((setting("numFmt") ?? "decimal") !== "decimal" || (setting("numRestart") ?? "continuous") !== "continuous") {
+/** The number of a section's first footnote, or an error when the tool can't know the numbers Word shows. */
+function findFirstNumber(sectPr: Element | undefined, settings: Document | undefined, countSoFar: number): number {
+  const setting = (name: string) =>
+    valOf(findW(sectPr, "footnotePr"), name) ?? valOf(findW(settings?.documentElement ?? undefined, "footnotePr"), name);
+
+  if ((setting("numFmt") ?? "decimal") !== "decimal") {
     throw new LeadError(
-      "This draft's footnotes aren't numbered 1, 2, 3 straight through. In Word, open the Footnote and Endnote " +
-        "settings, set the number format to 1, 2, 3 and the numbering to Continuous, then save and try again.",
+      "This draft's footnotes use a number format other than 1, 2, 3. In Word, open the Footnote and Endnote " +
+        "settings, set Number format to 1, 2, 3, then save and try again.",
     );
   }
-  return Number(setting("numStart") ?? 1);
+  const restart = setting("numRestart");
+  const useContinuous =
+    "In Word, open the Footnote and Endnote settings, set Numbering to Continuous, then save and try again.";
+  if (restart === "eachPage") {
+    throw new LeadError(
+      `This draft's footnote numbers are set to restart on each page, which the tool can't follow. ${useContinuous}`,
+    );
+  }
+  if (restart === "eachSect" && countSoFar > 0) {
+    throw new LeadError(
+      "This draft's footnote numbers restart in a later section, so two footnotes can have the same number. " +
+        useContinuous,
+    );
+  }
+  // Word adds a section's start value to the count so far, even in a later section.
+  return Number(setting("numStart") ?? 1) + countSoFar;
 }

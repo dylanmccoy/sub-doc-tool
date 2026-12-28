@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { readDraft } from "../src/draft-reader";
+import { LeadError } from "../src/lead-error";
 import { buildDraft, customFn, fn, p, t } from "./fixtures/draft";
 
 const footnotePr = (xml: string) => `<w:footnotePr>${xml}</w:footnotePr>`;
@@ -50,17 +51,36 @@ test.describe("footnote numbers match the ones Word shows", () => {
     expect(numbers(buildDraft({ body, footnotes }))).toEqual([1, 2, 11]);
   });
 
-  for (const [name, xml] of [
-    ["restart in each section", '<w:numRestart w:val="eachSect"/>'],
-    ["restart on each page", '<w:numRestart w:val="eachPage"/>'],
-    ["are not 1, 2, 3", '<w:numFmt w:val="lowerRoman"/>'],
-  ] as const) {
-    test(`numbers that ${name} are refused, not guessed`, () => {
-      const body = p(t("A."), fn(1)) + sectPr(footnotePr(xml));
-      expect(() => readDraft(buildDraft({ body, footnotes }))).toThrow(
-        "This draft's footnotes aren't numbered 1, 2, 3 straight through. In Word, open the Footnote and Endnote " +
-          "settings, set the number format to 1, 2, 3 and the numbering to Continuous, then save and try again.",
-      );
+  const eachSection = sectPr(footnotePr('<w:numRestart w:val="eachSect"/>'));
+
+  test("restarting in each section is fine while no earlier section has numbered footnotes", () => {
+    const body = lastInSection(eachSection, t("Title"), customFn(1)) + p(t("A."), fn(2), fn(3)) + eachSection;
+    expect(numbers(buildDraft({ body, footnotes }))).toEqual([1, 2]);
+  });
+
+  const continuous =
+    "In Word, open the Footnote and Endnote settings, set Numbering to Continuous, then save and try again.";
+  const refused: [name: string, body: string, message: string][] = [
+    [
+      "numbers that restart in a later section",
+      lastInSection(eachSection, t("A."), fn(1)) + p(t("B."), fn(2)) + eachSection,
+      `This draft's footnote numbers restart in a later section, so two footnotes can have the same number. ${continuous}`,
+    ],
+    [
+      "numbers set to restart on each page",
+      p(t("A."), fn(1)) + sectPr(footnotePr('<w:numRestart w:val="eachPage"/>')),
+      `This draft's footnote numbers are set to restart on each page, which the tool can't follow. ${continuous}`,
+    ],
+    [
+      "numbers in another format",
+      p(t("A."), fn(1)) + sectPr(footnotePr('<w:numFmt w:val="lowerRoman"/>')),
+      "This draft's footnotes use a number format other than 1, 2, 3. In Word, open the Footnote and Endnote " +
+        "settings, set Number format to 1, 2, 3, then save and try again.",
+    ],
+  ];
+  for (const [name, body, message] of refused) {
+    test(`${name} are refused, not guessed`, () => {
+      expect(() => readDraft(buildDraft({ body, footnotes }))).toThrow(new LeadError(message));
     });
   }
 });
@@ -101,6 +121,15 @@ test.describe("the sentence shows the article's words, whatever Word stores arou
       [`<mc:AlternateContent><mc:Choice Requires="x">${t("Lanterns glow.")}</mc:Choice><mc:Fallback>${t("Old.")}</mc:Fallback></mc:AlternateContent>`, fn(1)],
       "Lanterns glow.",
     ],
+    ["an older-style picture in the line", [t("The "), r('<w:pict><v:shape xmlns:v="urn:v" style="width:9pt"/></w:pict>'), t(" glows."), fn(1)], "The [image] glows."],
+    ["an older-style picture beside the text", [t("Lanterns"), r('<w:pict><v:shape xmlns:v="urn:v" style="position:absolute;width:9pt"/></w:pict>'), t(" glow."), fn(1)], "Lanterns glow."],
+    ["an emoji", [t("Lanterns "), r('<mc:AlternateContent><mc:Choice Requires="w16se"><s:symEx xmlns:s="urn:s"/></mc:Choice><mc:Fallback><w:t>x</w:t></mc:Fallback></mc:AlternateContent>'), t("."), fn(1)], "Lanterns [symbol]."],
+    ["anything else a run can hold", [t("The "), r("<w:ruby><w:rubyBase/></w:ruby>"), t(" glows."), fn(1)], "The [content not copied] glows."],
+    [
+      "parts of a run that a reader never sees",
+      [t("Lanterns"), r('<w:lastRenderedPageBreak/><w:commentReference w:id="4"/><w:annotationRef/>'), t(" glow."), fn(1)],
+      "Lanterns glow.",
+    ],
     ["a mark with no text in its paragraph", [fn(1)], ""],
   ];
   for (const [name, content, fullSentence] of shapes) {
@@ -118,6 +147,12 @@ test.describe("the sentence shows the article's words, whatever Word stores arou
       [2, "Cell.", "Two."],
       [3, "After.", "Three."],
     ]);
+  });
+
+  test("a footnote in alternate content is counted once", () => {
+    const choice = `<mc:Choice Requires="x">${p(t("New."), fn(1))}</mc:Choice>`;
+    const body = `<mc:AlternateContent>${choice}<mc:Fallback>${p(t("Old."), fn(1))}</mc:Fallback></mc:AlternateContent>`;
+    expect(readDraft(buildDraft({ body, footnotes })).footnotes.map((note) => note.fullSentence)).toEqual(["New."]);
   });
 
   test("a footnote with several paragraphs keeps them apart", () => {
@@ -173,12 +208,13 @@ test.describe("each footnote gets the sentence it is attached to", () => {
     ["He left. “Stop,” she said.^", "“Stop,” she said."],
     ["^Starts the paragraph. Then more.", "Starts the paragraph."],
     ["No final period^", "No final period"],
-    // A sentence that is too long is safer than one cut short, so unclear periods don't end one.
+    // Common abbreviations don't end a sentence.
     ["It ended. In Smith v. Jones the court agreed.^", "In Smith v. Jones the court agreed."],
     ["It ended. The U.S. Lantern Act applies.^", "The U.S. Lantern Act applies."],
     ["It ended. Mr. J. Doe of Lamp Co. Ltd. agreed.^", "Mr. J. Doe of Lamp Co. Ltd. agreed."],
     ["It ended. See No. 5 and Id. at 7.^", "See No. 5 and Id. at 7."],
     ["It ended. Glow, e.g., lamps etc. are lit.^", "Glow, e.g., lamps etc. are lit."],
+    ["It ended. Under Pub. L. No. 5 and 12 Fed. Reg. 345 lamps glow.^", "Under Pub. L. No. 5 and 12 Fed. Reg. 345 lamps glow."],
     ["It rose 2.5 percent. It fell.^", "It fell."],
   ];
   for (const [text, fullSentence] of cases) {
@@ -220,6 +256,10 @@ test.describe("marks and text that share a run", () => {
     ]);
   });
 
+  test("a word joined to a typed mark is kept", () => {
+    expect(read(r(star.replace("*", "*glow bright.")), fn(2))).toEqual([[1, "glow bright.", "Two."]]);
+  });
+
   test("words before and after a typed mark are kept", () => {
     expect(read(r(text("Lamps glow") + star.replace("*", "* at")), t(" night."), fn(2))).toEqual([
       [1, "Lamps glow at night.", "Two."],
@@ -248,6 +288,20 @@ test.describe("hidden text is left out, with a warning", () => {
     const draft = readDraft(buildDraft({ body, footnotes, styles }));
     expect(draft.footnotes[0]!.fullSentence).toBe("Lamps glow.");
     expect(draft.warnings).toEqual(warnings);
+  });
+
+  test("hidden by a paragraph style, in the article and in a footnote", () => {
+    const styles =
+      '<w:style w:type="paragraph" w:styleId="Private"><w:rPr><w:vanish/></w:rPr></w:style>' +
+      '<w:style w:type="character" w:styleId="Note"><w:rPr><w:vanish/></w:rPr></w:style>';
+    const style = '<w:pPr><w:pStyle w:val="Private"/></w:pPr>';
+    // As Word shows it: a hidden character style inside a hidden paragraph style is visible again.
+    const body = p(style, t("CHECK "), hidden("Lamps ", '<w:rStyle w:val="Note"/>'), hidden("glow.", '<w:vanish w:val="0"/>'), fn(1));
+    const note = p(t("Id.")) + p(style, t("CHECK"));
+    expect(readDraft(buildDraft({ body, footnotes: { 1: note }, styles }))).toEqual({
+      footnotes: [{ number: 1, fullSentence: "Lamps glow.", btl: "Id." }],
+      warnings,
+    });
   });
 
   test("text that is explicitly not hidden stays", () => {

@@ -53,7 +53,7 @@ test("open from disk, select a draft, download the sub doc, with no network requ
   expect(readdirSync("dist")).toEqual(["sub-doc-tool.html"]);
 });
 
-/** Tries every way a page can reach the network, and returns the policy rules that stopped it. */
+/** Tries each way a page can load or send something, and returns the policy rules that stopped it. */
 const tryNetwork = (page: Page, port: number) =>
   page.evaluate(async (host) => {
     const url = `http://${host}/`;
@@ -89,7 +89,7 @@ const tryNetwork = (page: Page, port: number) =>
     return blocked;
   }, `127.0.0.1:${port}`);
 
-test("the content security policy blocks every kind of network request", async ({ page, context }, testInfo) => {
+test("the content security policy blocks connections, scripts, styles, pictures, media, frames and forms", async ({ page, context }, testInfo) => {
   let connections = 0;
   const server = createServer((_, response) => response.end()).on("connection", () => connections++);
   await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));

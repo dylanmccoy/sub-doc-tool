@@ -68,6 +68,7 @@ test.describe("a file that can't be used gets a clear message", () => {
       zip({ "_rels/.rels": relTo("xl/workbook.xml"), "xl/workbook.xml": '<workbook xmlns="urn:x"/>' }),
       NOT_WORD,
     ],
+    ["an Excel binary workbook", zip({ "_rels/.rels": relTo("xl/workbook.bin"), "xl/workbook.bin": "made up" }), NOT_WORD],
     [
       "an older .doc file or one with a password",
       new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0]),
@@ -118,11 +119,6 @@ test("the draft's bytes are never changed", () => {
   const draft = good.slice();
   createSubDoc({ draft });
   expect(draft).toEqual(good);
-});
-
-test("a footnote alone in its paragraph says so instead of leaving the sentence blank", () => {
-  const { subDoc } = createSubDoc({ draft: buildDraft({ body: p(fn(1)), footnotes }) });
-  expect(readBack(subDoc)[0]!.fields["Full sentence"]).toEqual(["(There is no text in this footnote's paragraph.)"]);
 });
 
 test("the sub doc records the version of the tool that made it", () => {

@@ -1,10 +1,11 @@
 // Punctuation, any closing quotes or brackets, then a space and what could start a sentence.
 const POSSIBLE_END = /([.?!])(["'”’)\]]*)\s+(?=["'“‘([]*[\p{Lu}\d])/gu;
 
-// Simple on purpose: a sentence that is too long is safer than one cut short.
+// Simple on purpose. An abbreviation that isn't listed still cuts a sentence short when a capital or number follows.
 const ABBREVIATIONS = new Set(
   ("v vs id no nos mr mrs ms dr prof hon jr sr st co corp inc ltd ed eds vol art sec ch cl pt para fig cf see e.g i.e " +
     "etc al supp rev stat cir ct app const amend gen gov sen rep dept univ ass'n int'l l.j u.s.c f.supp " +
+    "pub fed reg harv bros civ exec dist comm " +
     "jan feb mar apr jun jul aug sept oct nov dec").split(" "),
 );
 

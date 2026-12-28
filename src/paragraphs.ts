@@ -1,5 +1,5 @@
 import type { Document, Element } from "@xmldom/xmldom";
-import { attr, childElements, elements, isW, W } from "./word-file";
+import { attr, childElements, elements, findW, isW, valOf, W } from "./word-file";
 
 /** A footnote mark in the article. */
 export interface Mark {
@@ -29,21 +29,34 @@ const SHOWN_AS: Record<string, string> = {
   noBreakHyphen: "\u2011",
   sym: "[symbol]",
   object: "[object]",
+  // Parts that a reader never sees, or that are handled elsewhere.
+  rPr: "",
+  softHyphen: "",
+  instrText: "",
+  delText: "",
+  delInstrText: "",
+  lastRenderedPageBreak: "",
+  footnoteRef: "",
+  endnoteRef: "",
+  endnoteReference: "",
+  commentReference: "",
+  annotationRef: "",
 };
+const NOT_COPIED = "[content not copied]";
 const TRACKED = new Set(["ins", "del", "moveFrom", "moveTo"]);
 
 /** Reads every paragraph under an element, in order, with tracked changes accepted. */
-export function readParagraphs(root: Element, hiddenStyles: Set<string>): Paragraph[] {
+export function readParagraphs(root: Element, hidingStyles: HidingStyles): Paragraph[] {
   const paragraphs: Paragraph[] = [];
   const visit = (el: Element) => {
-    if (isW(el, "p")) paragraphs.push(readParagraph(el, hiddenStyles));
-    else childElements(el).forEach(visit);
+    if (isW(el, "p")) paragraphs.push(readParagraph(el, hidingStyles));
+    else if (el.localName !== "Fallback") childElements(el).forEach(visit);
   };
   visit(root);
   return paragraphs;
 }
 
-function readParagraph(p: Element, hiddenStyles: Set<string>): Paragraph {
+function readParagraph(p: Element, hidingStyles: HidingStyles): Paragraph {
   const result: Paragraph = { text: "", marks: [], hasTrackedChanges: false, hasHiddenText: false };
   // One item per open field: true until its result starts, because the instruction isn't shown.
   const inInstruction: boolean[] = [];
@@ -70,12 +83,13 @@ function readParagraph(p: Element, hiddenStyles: Set<string>): Paragraph {
   };
 
   const readRun = (run: Element) => {
-    const hidden = isHidden(run, hiddenStyles);
+    const hidden = isHidden(run, p, hidingStyles);
     let typedMarkFollows = false;
     const visitPart = (el: Element) => {
       const name = el.localName!;
       if (el.namespaceURI !== W) {
-        if (name !== "Fallback") childElements(el).forEach(visitPart);
+        if (name === "AlternateContent" || name === "Choice") childElements(el).forEach(visitPart);
+        else if (name !== "Fallback") show(name === "symEx" ? "[symbol]" : NOT_COPIED);
       } else if (name === "footnoteReference") {
         typedMarkFollows = isOn(attr(el, "customMarkFollows"), false);
         result.marks.push({ offset: result.text.length, id: attr(el, "id") ?? "", custom: typedMarkFollows });
@@ -87,7 +101,7 @@ function readParagraph(p: Element, hiddenStyles: Set<string>): Paragraph {
       } else {
         let text = shownText(el);
         if (typedMarkFollows && (name === "t" || name === "sym")) {
-          text = name === "t" ? text.replace(/^\S+/, "") : "";
+          text = name === "t" ? text.replace(/^([^\p{L}\p{N}\s]+|\S+$)/u, "") : "";
           typedMarkFollows = false;
         }
         if (hidden && text) result.hasHiddenText = true;
@@ -106,34 +120,52 @@ function shownText(el: Element): string {
   if (name === "t") return el.textContent ?? "";
   // Pictures and text boxes that float beside the text aren't part of the sentence.
   if (name === "drawing") return childElements(el).some((child) => child.localName === "inline") ? "[image]" : "";
-  return SHOWN_AS[name] ?? "";
+  if (name === "pict") {
+    const floats = childElements(el).some((child) => /position:\s*absolute/.test(child.getAttribute("style") ?? ""));
+    return floats ? "" : "[image]";
+  }
+  return SHOWN_AS[name] ?? NOT_COPIED;
 }
 
 /** Reads an on/off setting, which Word may write as 1, true or on. */
 const isOn = (value: string | null, whenMissing: boolean) =>
   value === null ? whenMissing : !["0", "false", "off"].includes(value);
 
-const findW = (el: Element | undefined, name: string) => el && childElements(el).find((child) => isW(child, name));
+/** The IDs of the styles that hide text, directly or through the style they are based on. */
+export interface HidingStyles {
+  paragraph: Set<string>;
+  character: Set<string>;
+  /** The style of a paragraph that doesn't name one. */
+  defaultParagraph: string;
+}
 
-/** Whether run formatting hides text, or undefined when it doesn't say. */
+/** Whether formatting hides text, or undefined when it doesn't say. */
 function vanish(parent: Element): boolean | undefined {
   const setting = findW(findW(parent, "rPr"), "vanish");
   return setting && isOn(attr(setting, "val"), true);
 }
 
-function isHidden(run: Element, hiddenStyles: Set<string>): boolean {
-  const style = findW(findW(run, "rPr"), "rStyle");
-  return vanish(run) ?? hiddenStyles.has((style && attr(style, "val")) ?? "");
+function isHidden(run: Element, p: Element, styles: HidingStyles): boolean {
+  const byCharacter = styles.character.has(valOf(findW(run, "rPr"), "rStyle") ?? "");
+  const byParagraph = styles.paragraph.has(valOf(findW(p, "pPr"), "pStyle") ?? styles.defaultParagraph);
+  // In Word, a hiding character style inside a hiding paragraph style shows the text again.
+  return vanish(run) ?? byCharacter !== byParagraph;
 }
 
-/** The IDs of the character styles that hide text, directly or through the style they are based on. */
-export function findHiddenStyles(styles: Document | undefined): Set<string> {
-  const byId = new Map((styles ? elements(styles, "style") : []).map((el) => [attr(el, "styleId") ?? "", el]));
+export function findHidingStyles(styles: Document | undefined): HidingStyles {
+  const all = styles ? elements(styles, "style") : [];
+  const byId = new Map(all.map((el) => [attr(el, "styleId") ?? "", el]));
   const hides = (id: string, seen: string[] = []): boolean => {
     const style = byId.get(id);
     if (!style || seen.includes(id)) return false;
-    const base = findW(style, "basedOn");
-    return vanish(style) ?? hides((base && attr(base, "val")) ?? "", [...seen, id]);
+    return vanish(style) ?? hides(valOf(style, "basedOn") ?? "", [...seen, id]);
   };
-  return new Set([...byId.keys()].filter((id) => attr(byId.get(id)!, "type") === "character" && hides(id)));
+  const ofType = (type: string) => all.filter((el) => attr(el, "type") === type);
+  const idsThatHide = (type: string) => new Set(ofType(type).map((el) => attr(el, "styleId") ?? "").filter((id) => hides(id)));
+  const defaultParagraph = ofType("paragraph").find((el) => isOn(attr(el, "default"), false));
+  return {
+    paragraph: idsThatHide("paragraph"),
+    character: idsThatHide("character"),
+    defaultParagraph: (defaultParagraph && attr(defaultParagraph, "styleId")) ?? "",
+  };
 }

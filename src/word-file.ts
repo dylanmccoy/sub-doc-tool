@@ -20,7 +20,7 @@ export class WordFile {
 
   private constructor(private readonly files: Record<string, Uint8Array>) {
     const path = files["_rels/.rels"] && this.target("", "officeDocument");
-    if (!path) throw new LeadError(NOT_WORD);
+    if (!path || !/\.xml$/i.test(path)) throw new LeadError(NOT_WORD);
     this.documentPath = path;
     this.document = this.parse(path);
     if (!isW(this.document.documentElement!, "document")) throw new LeadError(NOT_WORD);
@@ -78,4 +78,10 @@ export const isW = (el: Element, name: string) => el.namespaceURI === W && el.lo
 export const attr = (el: Element, name: string) => el.getAttributeNS(W, name);
 export const childElements = (el: Element) =>
   Array.from(el.childNodes).filter((node): node is Element => node.nodeType === 1);
+export const findW = (el: Element | undefined, name: string) => el && childElements(el).find((child) => isW(child, name));
+/** The w:val of a child element. */
+export const valOf = (el: Element | undefined, name: string) => {
+  const child = findW(el, name);
+  return child ? attr(child, "val") : null;
+};
 export const elements = (root: Document | Element, name: string) => Array.from(root.getElementsByTagNameNS(W, name));
