@@ -189,3 +189,92 @@ test.describe("each footnote gets the sentence it is attached to", () => {
     });
   }
 });
+
+test.describe("marks and text that share a run", () => {
+  const ref = (id: number) => `<w:footnoteReference w:id="${id}"/>`;
+  const star = '<w:footnoteReference w:customMarkFollows="1" w:id="1"/><w:t>*</w:t>';
+  const text = (words: string) => `<w:t xml:space="preserve">${words}</w:t>`;
+  const read = (...content: string[]) =>
+    readDraft(buildDraft({ body: p(...content), footnotes })).footnotes.map((note) => [
+      note.number,
+      note.fullSentence,
+      note.btl,
+    ]);
+
+  test("two marks in one run are two footnotes", () => {
+    expect(read(t("Lamps glow."), r(ref(1) + ref(2)), t(" Then dim."), fn(3))).toEqual([
+      [1, "Lamps glow.", "One."],
+      [2, "Lamps glow.", "Two."],
+      [3, "Then dim.", "Three."],
+    ]);
+  });
+
+  test("a mark keeps its place among the words of its run", () => {
+    expect(read(r(text("First one. Second one.") + ref(1) + text(" Third one.")))).toEqual([[1, "Second one.", "One."]]);
+  });
+
+  test("a numbered mark after a typed mark is kept", () => {
+    expect(read(t("Lamps glow"), r(star + ref(2)), t(" here."), fn(3))).toEqual([
+      [1, "Lamps glow here.", "Two."],
+      [2, "Lamps glow here.", "Three."],
+    ]);
+  });
+
+  test("words before and after a typed mark are kept", () => {
+    expect(read(r(text("Lamps glow") + star.replace("*", "* at")), t(" night."), fn(2))).toEqual([
+      [1, "Lamps glow at night.", "Two."],
+    ]);
+  });
+});
+
+test.describe("hidden text is left out, with a warning", () => {
+  const warnings = ["This draft has hidden text. It is not in the sub doc."];
+  const hidden = (words: string, format = "<w:vanish/>") => r(`<w:rPr>${format}</w:rPr><w:t xml:space="preserve">${words}</w:t>`);
+
+  test("in the article and in a footnote", () => {
+    const note = p(t("Id. "), hidden("CHECK "), t("at 9."));
+    const body = p(t("Lamps "), hidden("CHECK "), t("glow."), fn(1));
+    expect(readDraft(buildDraft({ body, footnotes: { 1: note } }))).toEqual({
+      footnotes: [{ number: 1, fullSentence: "Lamps glow.", btl: "Id. at 9." }],
+      warnings,
+    });
+  });
+
+  test("hidden by a character style, directly or through the style it is based on", () => {
+    const styles =
+      '<w:style w:type="character" w:styleId="Private"><w:rPr><w:vanish/></w:rPr></w:style>' +
+      '<w:style w:type="character" w:styleId="Note"><w:basedOn w:val="Private"/></w:style>';
+    const body = p(t("Lamps "), hidden("CHECK ", '<w:rStyle w:val="Note"/>'), t("glow."), fn(1));
+    const draft = readDraft(buildDraft({ body, footnotes, styles }));
+    expect(draft.footnotes[0]!.fullSentence).toBe("Lamps glow.");
+    expect(draft.warnings).toEqual(warnings);
+  });
+
+  test("text that is explicitly not hidden stays", () => {
+    const body = p(t("Lamps "), hidden("often ", '<w:vanish w:val="0"/>'), t("glow."), fn(1));
+    expect(readDraft(buildDraft({ body, footnotes }))).toMatchObject({
+      footnotes: [{ fullSentence: "Lamps often glow." }],
+      warnings: [],
+    });
+  });
+
+  test("a hidden mark keeps its entry, because Word still counts it", () => {
+    const mark = r('<w:rPr><w:vanish/></w:rPr><w:footnoteReference w:id="1"/>');
+    expect(numbers(buildDraft({ body: p(t("A."), mark, fn(2)), footnotes }))).toEqual([1, 2]);
+  });
+});
+
+test.describe("the instruction inside a field is not the article's text", () => {
+  const field = (type: string) => r(`<w:fldChar w:fldCharType="${type}"/>`);
+
+  test("a field nested in another field's instruction", () => {
+    const nested = [field("begin"), r("<w:instrText>REF a</w:instrText>"), field("separate"), t("SRC"), field("end")];
+    const body = p(t("Lamps "), field("begin"), ...nested, field("separate"), t("glow"), field("end"), t("."), fn(1));
+    expect(readDraft(buildDraft({ body, footnotes })).footnotes[0]!.fullSentence).toBe("Lamps glow.");
+  });
+
+  test("a field that never ends hides nothing after its paragraph", () => {
+    const body = p(t("A."), field("begin")) + p(t("Lamps glow."), fn(1));
+    expect(readDraft(buildDraft({ body, footnotes })).footnotes[0]!.fullSentence).toBe("Lamps glow.");
+  });
+});

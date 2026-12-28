@@ -45,6 +45,7 @@ test("open from disk, select a draft, download the sub doc, with no network requ
   ]);
   await expect(messages(page)).toContainText(`Sub doc created with 3 entries, one per numbered footnote.`);
   await expect(messages(page)).toContainText(`Your browser is saving it as “${name}”.`);
+  await expect(messages(page)).toContainText("If you already have a file with that name, the new one usually gets a number.");
   await expect(messages(page)).toContainText("1 note with its own mark, such as *, was left out");
 
   expect(requests.filter((url) => !/^(file|blob):/.test(url))).toEqual([]);

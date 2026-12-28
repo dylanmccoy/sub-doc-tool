@@ -29,11 +29,13 @@ export interface DraftParts {
   footnotes?: Record<number, string>;
   /** The XML inside w:settings. */
   settings?: string;
+  /** The XML inside w:styles. */
+  styles?: string;
   /** Changes any finished part, for example to use the strict namespaces. */
   edit?: (xml: string) => string;
 }
 
-export function buildDraft({ body, footnotes, settings, edit = (x) => x }: DraftParts): Uint8Array {
+export function buildDraft({ body, footnotes, settings, styles, edit = (x) => x }: DraftParts): Uint8Array {
   const mark = "<w:r><w:footnoteRef/></w:r>";
   const notes = Object.entries(footnotes ?? {}).map(
     ([id, text]) =>
@@ -46,6 +48,7 @@ export function buildDraft({ body, footnotes, settings, edit = (x) => x }: Draft
       '<Default Extension="xml" ContentType="application/xml"/>' +
       `<Override PartName="/word/document.xml" ContentType="${CT}.document.main+xml"/>` +
       `<Override PartName="/word/settings.xml" ContentType="${CT}.settings+xml"/>` +
+      (styles ? `<Override PartName="/word/styles.xml" ContentType="${CT}.styles+xml"/>` : "") +
       (footnotes ? `<Override PartName="/word/footnotes.xml" ContentType="${CT}.footnotes+xml"/>` : "") +
       "</Types>",
     "_rels/.rels":
@@ -54,11 +57,13 @@ export function buildDraft({ body, footnotes, settings, edit = (x) => x }: Draft
     "word/_rels/document.xml.rels":
       '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
       `<Relationship Id="rId1" Type="${REL}/settings" Target="settings.xml"/>` +
+      (styles ? `<Relationship Id="rId3" Type="${REL}/styles" Target="styles.xml"/>` : "") +
       (footnotes ? `<Relationship Id="rId2" Type="${REL}/footnotes" Target="footnotes.xml"/>` : "") +
       "</Relationships>",
     "word/document.xml": `<w:document ${NS}><w:body>${body}</w:body></w:document>`,
     "word/settings.xml": `<w:settings ${NS}>${settings ?? ""}</w:settings>`,
   };
+  if (styles) parts["word/styles.xml"] = `<w:styles ${NS}>${styles}</w:styles>`;
   if (footnotes) {
     parts["word/footnotes.xml"] =
       `<w:footnotes ${NS}>` +

@@ -36,7 +36,8 @@ async function create(file: File) {
     download(subDoc, name);
     const entries = entryCount === 1 ? "1 entry" : `${entryCount} entries`;
     show(
-      `Sub doc created with ${entries}, one per numbered footnote. Your browser is saving it as “${name}”.`,
+      `Sub doc created with ${entries}, one per numbered footnote. Your browser is saving it as “${name}”. If you ` +
+        "already have a file with that name, the new one usually gets a number.",
       ...warnings,
     );
   } catch (error) {

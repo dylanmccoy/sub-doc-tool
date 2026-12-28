@@ -1,7 +1,8 @@
 import type { Document, Element } from "@xmldom/xmldom";
 import { LeadError } from "./lead-error";
+import { findHiddenStyles, readParagraphs, type Paragraph } from "./paragraphs";
 import { sentenceAt } from "./sentences";
-import { attr, childElements, damaged, elements, isW, W, WordFile } from "./word-file";
+import { attr, childElements, damaged, elements, isW, WordFile } from "./word-file";
 
 export interface Footnote {
   number: number;
@@ -16,33 +17,23 @@ export interface Draft {
   warnings: string[];
 }
 
-interface Mark {
-  offset: number;
-  id: string;
-  /** Typed by the author, such as *, so Word gives it no number. */
-  custom: boolean;
-}
-
-interface Paragraph {
-  text: string;
-  marks: Mark[];
-  /** Contains tracked changes. */
-  tracked: boolean;
-  /** Set on the last paragraph of every section but the final one. */
-  sectPr?: Element;
-}
-
 export function readDraft(bytes: Uint8Array): Draft {
   const file = WordFile.open(bytes);
   const notesPart = file.related("footnotes");
   const notes = new Map((notesPart ? elements(notesPart, "footnote") : []).map((el) => [attr(el, "id"), el]));
   const settings = file.related("settings");
+  const hiddenStyles = findHiddenStyles(file.related("styles"));
 
   const footnotes: Footnote[] = [];
   let customMarks = 0;
-  let tracked = false;
-  for (const { paragraphs, sectPr } of readSections(file.document)) {
-    tracked ||= paragraphs.some((par) => par.tracked);
+  let hasTrackedChanges = false;
+  let hasHiddenText = false;
+  const lookForWarnings = (paragraphs: Paragraph[]) => {
+    hasTrackedChanges ||= paragraphs.some((par) => par.hasTrackedChanges);
+    hasHiddenText ||= paragraphs.some((par) => par.hasHiddenText);
+  };
+  for (const { paragraphs, sectPr } of readSections(file.document, hiddenStyles)) {
+    lookForWarnings(paragraphs);
     const marks = paragraphs.flatMap(({ text, marks }) => marks.map((mark) => ({ ...mark, text })));
     const numbered = marks.filter((mark) => !mark.custom);
     customMarks += marks.length - numbered.length;
@@ -53,8 +44,8 @@ export function readDraft(bytes: Uint8Array): Draft {
     numbered.forEach(({ offset, id, text }, i) => {
       const stored = notes.get(id);
       if (!stored) throw damaged();
-      const note = readParagraphs(stored);
-      tracked ||= note.some((par) => par.tracked);
+      const note = readParagraphs(stored, hiddenStyles);
+      lookForWarnings(note);
       footnotes.push({
         number: firstNumber + i,
         fullSentence: sentenceAt(text.replaceAll("\n", " "), offset),
@@ -74,12 +65,13 @@ export function readDraft(bytes: Uint8Array): Draft {
         : `${customMarks} notes with their own marks, such as *, were left out because they have no footnote numbers.`,
     );
   }
-  if (tracked) {
+  if (hasTrackedChanges) {
     warnings.push(
       "This draft has tracked changes. This version of the tool leaves out deleted text and keeps inserted text, but " +
         "can miss other tracked changes. For a reliable sub doc, accept or reject them all in Word first.",
     );
   }
+  if (hasHiddenText) warnings.push("This draft has hidden text. It is not in the sub doc.");
   if (hasEndnotes) {
     warnings.push("This draft also has endnotes. They are not in the sub doc.");
   }
@@ -102,12 +94,12 @@ function whyNoFootnotes(hasCustomMarks: boolean, hasEndnotes: boolean): string {
   );
 }
 
-function readSections(document: Document): { paragraphs: Paragraph[]; sectPr?: Element }[] {
+function readSections(document: Document, hiddenStyles: Set<string>): { paragraphs: Paragraph[]; sectPr?: Element }[] {
   const body = childElements(document.documentElement!).find((el) => isW(el, "body"));
   if (!body) throw damaged();
   const sections: { paragraphs: Paragraph[]; sectPr?: Element }[] = [];
   let paragraphs: Paragraph[] = [];
-  for (const paragraph of readParagraphs(body)) {
+  for (const paragraph of readParagraphs(body, hiddenStyles)) {
     paragraphs.push(paragraph);
     if (paragraph.sectPr) {
       sections.push({ paragraphs, sectPr: paragraph.sectPr });
@@ -134,59 +126,4 @@ function numberingStart(sectPr: Element | undefined, settings: Document | undefi
     );
   }
   return Number(setting("numStart") ?? 1);
-}
-
-/** What a reader sees for the parts of a run that aren't plain text. */
-const SHOWN_AS: Record<string, string> = {
-  tab: " ",
-  ptab: " ",
-  br: "\n",
-  cr: "\n",
-  noBreakHyphen: "\u2011",
-  sym: "[symbol]",
-  object: "[object]",
-};
-const TRACKED = new Set(["ins", "del", "moveFrom", "moveTo"]);
-
-function readParagraphs(root: Element): Paragraph[] {
-  const paragraphs: Paragraph[] = [];
-
-  const visit = (el: Element, current?: Paragraph) => {
-    const name = el.localName!;
-    if (el.namespaceURI !== W) {
-      if (name === "Fallback") return; // The same content again, for older versions of Word.
-      if (name === "oMath") {
-        if (current) current.text += "[equation]";
-        return;
-      }
-    } else if (name === "p") {
-      current = { text: "", marks: [], tracked: false };
-      paragraphs.push(current);
-    } else if (name === "sectPr") {
-      if (current) current.sectPr = el;
-      return;
-    } else if (current) {
-      if (TRACKED.has(name)) current.tracked = true;
-      if (name === "del" || name === "moveFrom") return;
-      if (name === "drawing" || name === "pict") {
-        // Pictures and text boxes beside the text aren't part of the sentence.
-        if (childElements(el).some((child) => child.localName === "inline")) current.text += "[image]";
-        return;
-      }
-      if (name === "r") {
-        const mark = childElements(el).find((child) => isW(child, "footnoteReference"));
-        if (mark) {
-          const custom = /^(1|true|on)$/.test(attr(mark, "customMarkFollows") ?? "");
-          current.marks.push({ offset: current.text.length, id: attr(mark, "id") ?? "", custom });
-          if (custom) return; // The rest of the run is the mark the author typed.
-        }
-      }
-      if (name === "t") current.text += el.textContent ?? "";
-      else current.text += (el.parentNode as Element).localName === "r" ? (SHOWN_AS[name] ?? "") : "";
-    }
-    for (const child of childElements(el)) visit(child, current);
-  };
-
-  visit(root);
-  return paragraphs;
 }
