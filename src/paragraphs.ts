@@ -14,8 +14,8 @@ export interface Paragraph {
   /** The words a reader sees, without footnote marks. */
   text: string;
   marks: Mark[];
-  hasTrackedChanges: boolean;
   hasHiddenText: boolean;
+  hasEndnotes: boolean;
   /** Set on the last paragraph of every section but the final one. */
   sectPr?: Element;
 }
@@ -38,26 +38,53 @@ const SHOWN_AS: Record<string, string> = {
   lastRenderedPageBreak: "",
   footnoteRef: "",
   endnoteRef: "",
-  endnoteReference: "",
   commentReference: "",
   annotationRef: "",
 };
 const NOT_COPIED = "[content not copied]";
-const TRACKED = new Set(["ins", "del", "moveFrom", "moveTo"]);
+
+/** Whether a tracked change takes this element away. Text that was moved is also stored in its new place. */
+const isDeletion = (el: Element) => isW(el, "del") || isW(el, "moveFrom");
+
+const TRACKED_CHANGE = /^(?:ins|del|moveFrom|moveTo|cellIns|cellDel|cellMerge|\w+Change)$/;
+export const hasTrackedChanges = (part: Document) => elements(part, "*").some((el) => TRACKED_CHANGE.test(el.localName!));
 
 /** Reads every paragraph under an element, in order, with tracked changes accepted. */
 export function readParagraphs(root: Element, hidingStyles: HidingStyles): Paragraph[] {
   const paragraphs: Paragraph[] = [];
+  // Paragraphs whose end was deleted run on into the next one, even when that one is in a table, as in Word.
+  let joined: Element[] = [];
   const visit = (el: Element) => {
-    if (isW(el, "p")) paragraphs.push(readParagraph(el, hidingStyles));
-    else if (el.localName !== "Fallback") childElements(el).forEach(visit);
+    if (isW(el, "p")) {
+      joined.push(el);
+      if (isEndDeleted(el)) return;
+      paragraphs.push(readParagraph(joined, hidingStyles));
+      joined = [];
+    } else if (el.localName !== "Fallback" && !isDeletedFromTable(el)) childElements(el).forEach(visit);
   };
   visit(root);
+  if (joined.length > 0) paragraphs.push(readParagraph(joined, hidingStyles));
   return paragraphs;
 }
 
-function readParagraph(p: Element, hidingStyles: HidingStyles): Paragraph {
-  const result: Paragraph = { text: "", marks: [], hasTrackedChanges: false, hasHiddenText: false };
+const isEndDeleted = (p: Element) => childElements(findW(findW(p, "pPr"), "rPr")).some(isDeletion);
+
+/** Whether this is a deleted row or cell. The text in it isn't always marked as deleted too. */
+const isDeletedFromTable = (el: Element) =>
+  (isW(el, "tr") && findW(findW(el, "trPr"), "del") !== undefined) ||
+  (isW(el, "tc") && findW(findW(el, "tcPr"), "cellDel") !== undefined);
+
+/** Reads one paragraph, which can be stored as several that were joined. The last one gives its style and section. */
+function readParagraph(joined: Element[], hidingStyles: HidingStyles): Paragraph {
+  const last = joined.at(-1)!;
+  const result: Paragraph = {
+    text: "",
+    marks: [],
+    hasHiddenText: false,
+    hasEndnotes: false,
+    // A deleted section break takes its settings with it.
+    sectPr: isEndDeleted(last) ? undefined : findW(findW(last, "pPr"), "sectPr"),
+  };
   // One item per open field: true until its result starts, because the instruction isn't shown.
   const inInstruction: boolean[] = [];
   const show = (text: string) => {
@@ -68,22 +95,24 @@ function readParagraph(p: Element, hidingStyles: HidingStyles): Paragraph {
     const name = el.localName!;
     if (el.namespaceURI !== W) {
       if (name === "Fallback") return; // The same content again, for older versions of Word.
-      if (name === "oMath") return show("[equation]");
+      if (name === "oMath") return show(hasRuns(el) ? "[equation]" : "");
     }
     if (isW(el, "r")) return readRun(el);
-    if (isW(el, "sectPr")) {
-      result.sectPr = el;
-      return;
-    }
-    if (el.namespaceURI === W && TRACKED.has(name)) {
-      result.hasTrackedChanges = true;
-      if (name === "del" || name === "moveFrom") return;
-    }
+    if (isW(el, "pPr")) return;
+    // A field can start or end in deleted text without being deleted itself.
+    if (isDeletion(el)) return elements(el, "fldChar").forEach(readFieldPart);
     childElements(el).forEach(visit);
   };
 
+  const readFieldPart = (el: Element) => {
+    const type = attr(el, "fldCharType");
+    if (type === "begin") inInstruction.push(true);
+    else if (type === "separate" && inInstruction.length > 0) inInstruction[inInstruction.length - 1] = false;
+    else if (type === "end") inInstruction.pop();
+  };
+
   const readRun = (run: Element) => {
-    const hidden = isHidden(run, p, hidingStyles);
+    const hidden = isHidden(run, last, hidingStyles);
     let typedMarkFollows = false;
     const showUnlessHidden = (text: string) => {
       if (hidden && text) result.hasHiddenText = true;
@@ -98,10 +127,9 @@ function readParagraph(p: Element, hidingStyles: HidingStyles): Paragraph {
         typedMarkFollows = isOn(attr(el, "customMarkFollows"), false);
         result.marks.push({ offset: result.text.length, id: attr(el, "id") ?? "", custom: typedMarkFollows });
       } else if (name === "fldChar") {
-        const type = attr(el, "fldCharType");
-        if (type === "begin") inInstruction.push(true);
-        else if (type === "separate" && inInstruction.length > 0) inInstruction[inInstruction.length - 1] = false;
-        else if (type === "end") inInstruction.pop();
+        readFieldPart(el);
+      } else if (name === "endnoteReference") {
+        result.hasEndnotes = true;
       } else {
         let text = shownText(el);
         if (typedMarkFollows && (name === "t" || name === "sym")) {
@@ -114,9 +142,13 @@ function readParagraph(p: Element, hidingStyles: HidingStyles): Paragraph {
     childElements(run).forEach(visitPart);
   };
 
-  childElements(p).forEach(visit);
+  joined.flatMap(childElements).forEach(visit);
   return result;
 }
+
+/** Whether anything is left of an equation. */
+const hasRuns = (equation: Element): boolean =>
+  childElements(equation).some((el) => !isDeletion(el) && (el.localName === "r" || hasRuns(el)));
 
 function shownText(el: Element): string {
   const name = el.localName!;

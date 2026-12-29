@@ -76,9 +76,9 @@ export class WordFile {
 
 export const isW = (el: Element, name: string) => el.namespaceURI === W && el.localName === name;
 export const attr = (el: Element, name: string) => el.getAttributeNS(W, name);
-export const childElements = (el: Element) =>
-  Array.from(el.childNodes).filter((node): node is Element => node.nodeType === 1);
-export const findW = (el: Element | undefined, name: string) => el && childElements(el).find((child) => isW(child, name));
+export const childElements = (el: Element | undefined) =>
+  Array.from(el?.childNodes ?? []).filter((node): node is Element => node.nodeType === 1);
+export const findW = (el: Element | undefined, name: string) => childElements(el).find((child) => isW(child, name));
 /** The w:val of a child element. */
 export const valOf = (el: Element | undefined, name: string) => {
   const child = findW(el, name);

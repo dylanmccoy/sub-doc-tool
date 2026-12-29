@@ -1,6 +1,6 @@
 import type { Document, Element } from "@xmldom/xmldom";
 import { LeadError } from "./lead-error";
-import { findHidingStyles, readParagraphs, type HidingStyles, type Paragraph } from "./paragraphs";
+import { findHidingStyles, hasTrackedChanges, readParagraphs, type HidingStyles, type Paragraph } from "./paragraphs";
 import { attachedText, type AttachedText } from "./sentences";
 import { attr, damaged, elements, findW, valOf, WordFile } from "./word-file";
 
@@ -24,11 +24,11 @@ export function readDraft(bytes: Uint8Array): Draft {
 
   const footnotes: Footnote[] = [];
   let customMarks = 0;
-  let hasTrackedChanges = false;
   let hasHiddenText = false;
+  let hasEndnotes = false;
   const lookForWarnings = (paragraphs: Paragraph[]) => {
-    hasTrackedChanges ||= paragraphs.some((par) => par.hasTrackedChanges);
     hasHiddenText ||= paragraphs.some((par) => par.hasHiddenText);
+    hasEndnotes ||= paragraphs.some((par) => par.hasEndnotes);
   };
   for (const { paragraphs, sectPr } of readSections(file.document, hidingStyles)) {
     lookForWarnings(paragraphs);
@@ -55,8 +55,10 @@ export function readDraft(bytes: Uint8Array): Draft {
     });
   }
 
-  const hasEndnotes = elements(file.document, "endnoteReference").length > 0;
-  if (footnotes.length === 0) throw new LeadError(whyNoFootnotes(customMarks > 0, hasEndnotes));
+  if (footnotes.length === 0) {
+    const allDeleted = customMarks === 0 && elements(file.document, "footnoteReference").length > 0;
+    throw new LeadError(whyNoFootnotes(customMarks > 0, hasEndnotes, allDeleted));
+  }
 
   const warnings: string[] = [];
   if (customMarks > 0) {
@@ -66,11 +68,8 @@ export function readDraft(bytes: Uint8Array): Draft {
         : `${customMarks} notes with their own marks, such as *, were left out because they have no footnote numbers.`,
     );
   }
-  if (hasTrackedChanges) {
-    warnings.push(
-      "This draft has tracked changes. This version of the tool leaves out deleted text and keeps inserted text, but " +
-        "can miss other tracked changes. For a reliable sub doc, accept or reject them all in Word first.",
-    );
+  if (hasTrackedChanges(file.document) || (notesPart && hasTrackedChanges(notesPart))) {
+    warnings.push("This draft has tracked changes. The sub doc reads them as if they were all accepted.");
   }
   if (hasHiddenText) warnings.push("This draft has hidden text. It is not in the sub doc.");
   if (hasEndnotes) {
@@ -79,7 +78,7 @@ export function readDraft(bytes: Uint8Array): Draft {
   return { footnotes, warnings };
 }
 
-function whyNoFootnotes(hasCustomMarks: boolean, hasEndnotes: boolean): string {
+function whyNoFootnotes(hasCustomMarks: boolean, hasEndnotes: boolean, allDeleted: boolean): string {
   if (hasEndnotes) {
     return (
       "This draft has endnotes instead of footnotes, so no sub doc was made. Convert them to footnotes in Word, save, " +
@@ -88,6 +87,12 @@ function whyNoFootnotes(hasCustomMarks: boolean, hasEndnotes: boolean): string {
   }
   if (hasCustomMarks) {
     return "The only footnotes in this draft have their own marks, such as *, instead of numbers, so no sub doc was made.";
+  }
+  if (allDeleted) {
+    return (
+      "Every footnote in this draft is deleted in a tracked change, so no sub doc was made. To keep them, reject those " +
+      "changes in Word, save, then try again."
+    );
   }
   return (
     "This draft has no Word footnotes, so no sub doc was made. If it shows note numbers, they may have been typed by " +

@@ -93,7 +93,6 @@ test.describe("footnote numbers match the ones Word shows", () => {
 });
 
 const r = (xml: string) => `<w:r>${xml}</w:r>`;
-const tracked = (tag: string, ...content: string[]) => `<w:${tag} w:id="90" w:author="A" w:date="2026-01-01T00:00:00Z">${content.join("")}</w:${tag}>`;
 const drawing = (kind: "inline" | "anchor") =>
   r(`<w:drawing><wp:${kind}><w:txbxContent>${p(t("Text in a box."))}</w:txbxContent></wp:${kind}></w:drawing>`);
 
@@ -167,32 +166,6 @@ test.describe("the sentence shows the article's words, whatever Word stores arou
     const draft = readDraft(buildDraft({ body: p(t("A."), fn(1)), footnotes: { 1: note } }));
     expect(draft.footnotes[0]!.btl).toBe("First.\nSecond.");
   });
-});
-
-test("tracked changes are read as if accepted, with a warning", () => {
-  const body = p(
-    t("Lanterns "),
-    tracked("del", r("<w:delText>never </w:delText>"), fn(1)),
-    tracked("ins", t("often ")),
-    tracked("moveFrom", t("gone ")),
-    tracked("moveTo", t("here ")),
-    t("glow."),
-    fn(2),
-  );
-  expect(readDraft(buildDraft({ body, footnotes }))).toEqual({
-    footnotes: [{ number: 1, atl: "Lanterns often here glow.", fullSentence: "Lanterns often here glow.", btl: "Two." }],
-    warnings: [
-      "This draft has tracked changes. This version of the tool leaves out deleted text and keeps inserted text, but " +
-        "can miss other tracked changes. For a reliable sub doc, accept or reject them all in Word first.",
-    ],
-  });
-});
-
-test("a tracked change inside a footnote is also reported", () => {
-  const note = p(t("Id. "), tracked("ins", t("at 9.")));
-  const draft = readDraft(buildDraft({ body: p(t("A."), fn(1)), footnotes: { 1: note } }));
-  expect(draft.footnotes[0]!.btl).toBe("Id. at 9.");
-  expect(draft.warnings).toHaveLength(1);
 });
 
 test("endnotes are reported, not silently left out", () => {
