@@ -119,13 +119,13 @@ test("every row has two hidden markers with its footnote's and source's IDs, whi
   const xml = strFromU8(unzipSync(writeSubDoc([three, entry(5)]))["word/document.xml"]!);
   const rows = xml.split("<w:cantSplit/>").slice(1);
   expect(rows).toHaveLength(4);
-  const markers = rows.map((row) => [row.match(/<w:tag w:val="([^"]*)"\/>/g), row.match(/<w:bookmarkStart [^>]*w:name="([^"]*)"\/>/g)]);
-  expect(markers).toEqual(
-    [["f4", "s40"], ["f4", "s41"], ["f4", "s42"], ["f5", "s5"]].map(([footnote, source], i) => [
-      [`<w:tag w:val="sd:${footnote}.${source}"/>`],
-      [`<w:bookmarkStart w:id="${i + 1}" w:name="_sd_${footnote}_${source}"/>`],
-    ]),
-  );
+  const markers = rows.map((row) => [...row.matchAll(/<w:tag w:val="([^"]*)"\/>|<w:bookmarkStart [^>]*w:name="(_sd_[^"]*_[^"]*)"\/>/g)].map(([, tag, bookmark]) => tag ?? bookmark));
+  expect(markers).toEqual([["f4", "s40"], ["f4", "s41"], ["f4", "s42"], ["f5", "s5"]].map(([footnote, source]) => [`_sd_${footnote}_${source}`, `sd:${footnote}.${source}`]));
+  // A heading has one too, around the words that name its footnote.
+  const headings = [...xml.matchAll(/"Heading2"\/>.*?<w:bookmarkStart w:id="(\d+)" w:name="([^"]*)"\/><w:r><w:t [^>]*>([^<]*)<\/w:t><\/w:r><w:bookmarkEnd w:id="\1"\/>/g)];
+  expect(headings.map(([, , name, text]) => [name, text])).toEqual([["_sd_f4", "FN 4"], ["_sd_f5", "FN 5"]]);
+  const ids = [...xml.matchAll(/<w:bookmarkStart w:id="(\d+)"/g)].map(([, id]) => id);
+  expect(new Set(ids).size).toBe(6);
   for (const row of rows) {
     const [, line] = /<w:p>(?:(?!<w:p>).)*?(<w:bookmarkStart.*?<\/w:p>)/.exec(row)!;
     expect(line).toMatch(/^<w:bookmarkStart [^>]*\/><w:sdt>.*BTL part \d of \d<.*<\/w:sdt>.*<w:bookmarkEnd w:id="\d"\/><\/w:p>$/);

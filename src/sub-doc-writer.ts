@@ -2,10 +2,10 @@ import { strToU8, zipSync } from "fflate";
 import { version } from "../package.json";
 import type { Job } from "./assignments";
 import type { Footnote } from "./draft-reader";
-import { GAP, HEADING_GAP, headingParts, NO_PROOF, NOTES, PROMPTS, SIGN_OFF_HEADER, toolFields } from "./entry-fields";
+import { GAP, HEADING_GAP, headingParts, NAME_STYLE, NO_PROOF, NOTES, PROMPTS, SIGN_OFF_HEADER, toolFields } from "./entry-fields";
 import { lines, pieces, type Format, type FormattedText } from "./formatted-text";
 import { LABEL_COLORS } from "./labels";
-import { markerNames, type SourceIds } from "./markers";
+import { headingBookmark, markerNames, type SourceIds } from "./markers";
 import { newRecord, RECORD_NAMESPACE, recordToXml, type RecordedFootnote, type RecordedSource } from "./record";
 import { fingerprint, type Screenshot } from "./screenshots";
 import { W } from "./word-file";
@@ -41,7 +41,7 @@ const paragraph = (runs: string, style?: string) => `<w:p>${style ? `<w:pPr><w:p
 /** A name, then its text on the same line. The gap between them is plain, so that what people type there is plain too. */
 const field = (name: string, { text, formats }: FormattedText = { text: "", formats: [] }, style?: string, mark = (label: string, rest: string) => label + rest) =>
   lines({ text, formats })
-    .map((line, i) => paragraph(i === 0 ? mark(styledRun(name, "FieldLabel"), run(GAP, {}) + formattedRuns(line)) : formattedRuns(line), style))
+    .map((line, i) => paragraph(i === 0 ? mark(styledRun(name, NAME_STYLE), run(GAP, {}) + formattedRuns(line)) : formattedRuns(line), style))
     .join("");
 
 export interface Entry extends Omit<Footnote, "sources">, Pick<RecordedFootnote, "id" | "change"> {
@@ -88,7 +88,7 @@ const sum = (numbers: number[]) => numbers.reduce((total, number) => total + num
 /** Makes blanks that people fill in or replace, and the markers of rows. Each needs its own ID in the file. */
 class Controls {
   private count = 0;
-  private markerCount = 0;
+  private bookmarkCount = 0;
 
   /** When there is no text, it shows the prompt, which goes away once someone types. */
   private control(kind: string, text: string, prompt: string): string {
@@ -113,14 +113,19 @@ class Controls {
    */
   marker = (ids: SourceIds) => (label: string, rest: string) => {
     this.count += 1;
-    this.markerCount += 1;
     const { tag, bookmark } = markerNames(ids);
-    return (
-      `<w:bookmarkStart w:id="${this.markerCount}" w:name="${bookmark}"/>` +
+    return this.bookmark(
+      bookmark,
       `<w:sdt><w:sdtPr><w:tag w:val="${tag}"/><w:id w:val="${this.count}"/><w15:appearance w15:val="hidden"/><w:text/></w:sdtPr>` +
-      `<w:sdtContent>${label}</w:sdtContent></w:sdt>${rest}<w:bookmarkEnd w:id="${this.markerCount}"/>`
+      `<w:sdtContent>${label}</w:sdtContent></w:sdt>${rest}`,
     );
   };
+
+  /** Around a line or part of one. Nobody sees it. */
+  bookmark(name: string, content: string): string {
+    this.bookmarkCount += 1;
+    return `<w:bookmarkStart w:id="${this.bookmarkCount}" w:name="${name}"/>${content}<w:bookmarkEnd w:id="${this.bookmarkCount}"/>`;
+  }
 }
 
 /** Collects the files of the screenshots, and makes the XML that shows them. */
@@ -153,14 +158,15 @@ function signOffTable({ cc, qc }: Entry, controls: Controls): string {
     (people.length > 0 ? people : [""]).map((person) =>
       row([run("1", {}), run(job, { bold: true }), controls.name(person), controls.date()], CURRENT_ROUND),
     );
-  const header = row(SIGN_OFF_HEADER.map((name) => styledRun(name, "FieldLabel")), "F2F2F2");
+  const header = row(SIGN_OFF_HEADER.map((name) => styledRun(name, NAME_STYLE)), "F2F2F2");
   return table(SIGN_OFF_COLUMNS, [header, ...signOffs("CC", cc), ...signOffs("QC", qc)]);
 }
 
-function heading(one: Entry): string {
+function heading(one: Entry, controls: Controls): string {
   const { change } = one;
   const [number, label, reason] = headingParts(one);
-  const title = run(number, {});
+  // Shows whose heading it is, whatever people type beside it.
+  const title = controls.bookmark(headingBookmark(one.id), run(number, {}));
   if (!change) return paragraph(title, "Heading2");
   const { text, background } = LABEL_COLORS[change.label];
   return (
@@ -183,7 +189,7 @@ function entry(one: Entry, { showFullSentence = true, customFields = [] }: SubDo
       paragraph(run(NO_PROOF, {}), "NoProof");
     return `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cell(SIDE_WIDTHS[0]!, left)}${cell(SIDE_WIDTHS[1]!, right)}</w:tr>`;
   });
-  return heading(one) + table(SIDE_WIDTHS, rows);
+  return heading(one, controls) + table(SIDE_WIDTHS, rows);
 }
 
 const styles = `<w:styles xmlns:w="${W}">
@@ -198,7 +204,7 @@ const styles = `<w:styles xmlns:w="${W}">
 <w:style w:type="paragraph" w:customStyle="1" w:styleId="SignOff"><w:name w:val="Sign-off"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="40" w:after="40"/></w:pPr></w:style>
 <w:style w:type="paragraph" w:customStyle="1" w:styleId="ToFillIn"><w:name w:val="To Fill In"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="120"/></w:pPr></w:style>
 <w:style w:type="paragraph" w:customStyle="1" w:styleId="NoProof"><w:name w:val="No Proof"/><w:basedOn w:val="Normal"/><w:qFormat/><w:rPr><w:color w:val="A61C1C"/></w:rPr></w:style>
-<w:style w:type="character" w:customStyle="1" w:styleId="FieldLabel"><w:name w:val="Field Label"/><w:qFormat/><w:rPr><w:b/><w:color w:val="595959"/><w:sz w:val="18"/><w:szCs w:val="18"/></w:rPr></w:style>
+<w:style w:type="character" w:customStyle="1" w:styleId="${NAME_STYLE}"><w:name w:val="Field Label"/><w:qFormat/><w:rPr><w:b/><w:color w:val="595959"/><w:sz w:val="18"/><w:szCs w:val="18"/></w:rPr></w:style>
 <w:style w:type="character" w:customStyle="1" w:styleId="WhatChanged"><w:name w:val="What Changed"/><w:qFormat/><w:rPr><w:color w:val="444444"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:style>
 <w:style w:type="character" w:styleId="PlaceholderText"><w:name w:val="Placeholder Text"/><w:rPr><w:color w:val="666666"/></w:rPr></w:style>
 <w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:tblPr><w:tblInd w:w="0" w:type="dxa"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="${CELL_PADDING}" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="${CELL_PADDING}" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>

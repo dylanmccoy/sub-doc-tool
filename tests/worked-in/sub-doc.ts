@@ -50,6 +50,7 @@ export const entries: Entry[] = [
   entry(3, "Wicks smoke", [source("s4", "Lamp 4; ", stripes(5), stripes(7)), source("s5", "Wick 5; "), source("s6", "Oil 6.", stripes(11))], { cc: ["Ana Lark"], qc: ["Cy Fenn"] }),
   entry(4, "Tallow drips", [source("s7", "Moss, Tallow 8 (1805).")], { cc: ["Ana Lark"], qc: ["Cy Fenn"] }),
   entry(5, "Resin cracks", [source("s8", "Reed, Resin 9 (1806).", stripes(17))], { cc: ["Ana Lark"], qc: ["Cy Fenn"] }),
+  entry(6, "Beeswax bends", [source("s9", "Hale, Wax 1 (1807); "), source("s10", "Hale, Wax 2 (1808).")], { cc: ["Ana Lark"], qc: ["Cy Fenn"] }),
 ];
 
 export const subDoc = () => writeSubDoc(entries, { customFields: ["Topic"] });

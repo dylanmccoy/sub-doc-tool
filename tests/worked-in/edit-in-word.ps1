@@ -18,7 +18,7 @@ $word.DisplayAlerts = 0
 try {
   # The last arguments turn off Word's automatic repair, so a file it finds damaged fails here.
   $doc = $word.Documents.Open($file, $false, $false, $false, "", "", $false, "", "", 0, 0, $true, $false)
-  # Tables 1 to 5 are the entries of FN 1 to 5, and each holds a sign-off table for every source.
+  # Tables 1 to 6 are the entries of FN 1 to 6, and each holds a sign-off table for every source.
   function Left($fn, $source) { $doc.Tables.Item($fn).Cell($source, 1) }
   function Right($fn, $source) { $doc.Tables.Item($fn).Cell($source, 2) }
   function Fill($fn, $source, $line, $column, $text) {
@@ -54,7 +54,13 @@ try {
   EndOfHeading 5; [void]$doc.InlineShapes.AddPicture($png, $false, $true, $word.Selection.Range)
   # FN 4: a note on its heading names another footnote, and the rest is edited with Track Changes on.
   EndOfHeading 4; $word.Selection.TypeText(" see FN 1")
-  $doc.TrackRevisions = $true; Fill 4 1 1 3 "Flo Hart"; AddTo 4 1 "Notes" "Tracked note."; $doc.TrackRevisions = $false
+  $doc.TrackRevisions = $true; Fill 4 1 1 3 "Flo Hart"; AddTo 4 1 "Notes" "Tracked note."
+  # FN 6: everything in both rows is deleted with Track Changes on, and then the second one gets a screenshot.
+  $doc.Range((Left 6 1).Range.Start, (Right 6 2).Range.End).Select(); [void]$word.Selection.Delete()
+  $doc.TrackRevisions = $false
+  $end = (Right 6 2).Range; $end.Collapse(0); [void]$end.Move(1, -1); [void]$doc.InlineShapes.AddPicture($png, $false, $true, $end)
+  # FN 3: words typed before its heading name another footnote too.
+  $doc.Tables.Item(3).Range.Paragraphs.First.Previous(1).Range.Select(); [void]$word.Selection.HomeKey(5); $word.Selection.TypeText("Unlike FN 1, ")
   $doc.RemovePersonalInformation = $true
   $doc.Save(); $doc.Close(0)
 } finally { $word.Quit(0) }

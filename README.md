@@ -83,8 +83,8 @@ pwsh -File tests/worked-in/edit-in-word.ps1
 - `src/create-sub-doc.ts`: the one operation that makes a sub doc, and a check of the lead's settings that does its first
   half. Neither depends on the page.
 - `src/draft-reader.ts` and `src/sub-doc-writer.ts`: read the draft and write the sub doc.
-- `src/record.ts` and `src/markers.ts`: what a sub doc stores for later rounds, and the two hidden markers that tie each
-  row to its source. Later versions of the tool must still be able to read both.
+- `src/record.ts` and `src/markers.ts`: what a sub doc stores for later rounds, and the hidden markers that tie each
+  row to its source, and each heading to its footnote. Later versions of the tool must still be able to read both.
 - `src/sub-doc-reader.ts`: reads a sub doc back, with what people added. The page doesn't use it yet.
 - `src/screenshots.ts`: a screenshot and its fingerprint.
 - `src/entry-fields.ts`: the words the tool writes in a row, so that the reader can tell them from what people add.

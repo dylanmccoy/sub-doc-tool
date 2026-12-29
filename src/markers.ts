@@ -14,6 +14,10 @@ export const markerNames = ({ footnoteId, sourceId }: SourceIds) => ({
   bookmark: `_sd_${footnoteId}_${sourceId}`,
 });
 
+/** The bookmark on an entry's heading. A copied heading doesn't have it. */
+export const headingBookmark = (footnoteId: string) => `_sd_${footnoteId}`;
+export const readHeadingBookmark = (name: string | null) => /^_sd_(f\d+)$/.exec(name ?? "")?.[1];
+
 /** Reads either name, or returns nothing if it isn't one of the tool's markers. */
 export function readMarkerName(name: string | null): SourceIds | undefined {
   const [, footnoteId, sourceId] = /^(?:sd:|_sd_)(f\d+)[._](s\d+)$/.exec(name ?? "") ?? [];

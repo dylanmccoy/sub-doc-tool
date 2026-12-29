@@ -1,8 +1,8 @@
 import type { Element } from "@xmldom/xmldom";
 import type { Job } from "./assignments";
-import { HEADING_GAP, headingParts, NO_PROOF, NOTES, plainLines, PROMPTS, SIGN_OFF_HEADER, toolFields } from "./entry-fields";
+import { HEADING_GAP, headingParts, NAME_STYLE, NO_PROOF, NOTES, plainLines, PROMPTS, SIGN_OFF_HEADER, toolFields } from "./entry-fields";
 import { LeadError } from "./lead-error";
-import { readMarkerName, type SourceIds } from "./markers";
+import { readHeadingBookmark, readMarkerName, type SourceIds } from "./markers";
 import { isGone, readParagraphs, type Paragraph } from "./paragraphs";
 import { readRecord, RECORD_NAMESPACE, type SubDocRecord } from "./record";
 import { fingerprint } from "./screenshots";
@@ -107,16 +107,21 @@ interface Line {
 
 class BodyReader {
   private readonly styles: Styles;
-  /** The headings as the tool wrote them. */
-  private readonly headings: { footnoteId: string; text: string }[];
+  /** The headings as the tool wrote them, by footnote ID. */
+  private readonly headings: Map<string, string>;
   private readonly footnotes: Map<string, Element>;
+  /** The footnote of each heading's bookmark, by the bookmark's ID in the file. */
+  private readonly headingBookmarks: Map<string | null, string>;
 
   constructor(private readonly file: WordFile, private readonly record: SubDocRecord) {
     this.styles = new Styles(file.related("styles"), true);
-    this.headings = record.footnotes.map((footnote) => ({
-      footnoteId: footnote.id,
-      text: headingParts(footnote).filter(Boolean).join(HEADING_GAP),
-    }));
+    this.headings = new Map(record.footnotes.map((one) => [one.id, headingParts(one).filter(Boolean).join(HEADING_GAP)]));
+    this.headingBookmarks = new Map(
+      elements(file.document, "bookmarkStart").flatMap((el) => {
+        const footnoteId = readHeadingBookmark(attr(el, "name"));
+        return footnoteId ? [[attr(el, "id"), footnoteId]] : [];
+      }),
+    );
     this.footnotes = new Map(
       ["footnote", "endnote"].flatMap((kind) => {
         const part = file.related(`${kind}s`);
@@ -124,6 +129,13 @@ class BodyReader {
       }),
     );
   }
+
+  /**
+   * The footnotes whose headings the tool put in this paragraph. A bookmark counts where it ends: when someone pastes a
+   * row right above a heading, Word starts the heading's bookmark in that row.
+   */
+  private headingIds = ({ storedIn }: Paragraph) =>
+    storedIn.flatMap(visible).flatMap((el) => (isW(el, "bookmarkEnd") ? (this.headingBookmarks.get(attr(el, "id")) ?? []) : []));
 
   read(body: Element): Omit<SubDoc, "record"> {
     const rowOf = new Map(outermost(body, "tr").flatMap((row) => elements(row, "p").map((p) => [p, row])));
@@ -134,7 +146,7 @@ class BodyReader {
       if (row) {
         if (!paragraphsOf.has(row)) sections.at(-1)!.rows.push(row);
         paragraphsOf.set(row, [...(paragraphsOf.get(row) ?? []), paragraph]);
-      } else if (isHeading(paragraph)) sections.push({ heading: paragraph, rows: [], outsideRows: [] });
+      } else if (this.headingIds(paragraph).length > 0 || looksLikeHeading(paragraph)) sections.push({ heading: paragraph, rows: [], outsideRows: [] });
       else sections.at(-1)!.outsideRows.push(paragraph);
     }
 
@@ -142,7 +154,7 @@ class BodyReader {
     const outsideRows: Content[] = [];
     for (const section of sections) {
       const markers = section.rows.map(readMarkers);
-      const { heading, otherText } = this.readHeading(section.heading, markers.flat());
+      const { heading, otherText } = this.readHeading(section.heading);
       rows.push(...section.rows.map((row, i) => this.readRow(row, paragraphsOf.get(row)!, markers[i]!, heading)));
       const outside = (paragraph: Paragraph, words: string[]) => {
         const content = {
@@ -158,24 +170,23 @@ class BodyReader {
     return { rows: markCopies(rows), outsideRows };
   }
 
-  private paragraphs = (root: Element) => readParagraphs(root, this.styles, "");
+  /** Each cell is read on its own, so that what people put in one is never taken for part of another, or of a heading. */
+  private paragraphs = (root: Element) => readParagraphs(root, this.styles, { picture: "", joinCells: false });
 
   /**
-   * Tells the tool's heading from what people put on the same line. If they named another footnote there, the rows below
-   * show which heading it is. A heading that someone changed is reported too.
+   * Tells the tool's heading from what people put on the same line. It goes by its marker, so naming another footnote
+   * there makes no difference. A copy has none, and only counts as the tool's if nothing was added to it.
    */
-  private readHeading(paragraph: Paragraph | undefined, markers: FoundMarker[]): { heading: string; otherText: string[] } {
+  private readHeading(paragraph: Paragraph | undefined): { heading: string; otherText: string[] } {
     if (!paragraph) return { heading: "", otherText: [] };
     const words = oneLine(paragraph.text);
-    const found = this.headings
-      .map(({ footnoteId, text }) => ({ footnoteId, text, start: words.indexOf(oneLine(text)), end: words.indexOf(oneLine(text)) + oneLine(text).length }))
-      .filter(({ start, end }) => start >= 0 && !/^\d/.test(words.slice(end)))
-      .sort((a, b) => a.start - b.start || b.end - a.end);
-    const below = [...markers].sort((a, b) => Number(b.hasBookmark) - Number(a.hasBookmark));
-    const heading = below.map((marker) => found.find(({ footnoteId }) => footnoteId === marker.footnoteId)).find(Boolean) ?? found[0];
-    return heading
-      ? { heading: heading.text, otherText: [words.slice(0, heading.start), words.slice(heading.end)] }
-      : { heading: words, otherText: [words] };
+    // A heading can follow what is left of a deleted one on its line, so the last marker counts first.
+    for (const heading of this.headingIds(paragraph).reverse().flatMap((id) => this.headings.get(id) ?? [])) {
+      const { start, end } = findWhole(words, oneLine(heading));
+      if (start >= 0) return { heading, otherText: [words.slice(0, start), words.slice(end)] };
+    }
+    const copied = [...this.headings.values()].find((one) => oneLine(one) === words);
+    return copied ? { heading: copied, otherText: [] } : { heading: words, otherText: [words] };
   }
 
   private readRow(row: Element, paragraphs: Paragraph[], markers: FoundMarker[], heading: string): ReadRow {
@@ -255,11 +266,12 @@ class BodyReader {
 
   /** What paragraphs leave out: words in text boxes and footnotes, and that something is drawn, such as an arrow. */
   private detachedLines(root: Element): string[] {
-    const linesIn = (el: Element | undefined) => (el ? withWords(this.paragraphs(el).flatMap(({ text }) => text.split("\n"))) : []);
     return visible(root).flatMap((el) => {
-      if (el.localName === "txbxContent") return linesIn(el);
+      if (el.localName === "txbxContent") return withWords(this.paragraphs(el).flatMap(({ text }) => text.split("\n")));
       if (isW(el, "footnoteReference") || isW(el, "endnoteReference")) {
-        return linesIn(this.footnotes.get(`${el.localName} ${attr(el, "id")}`));
+        const note = this.footnotes.get(`${el.localName} ${attr(el, "id")}`);
+        // A picture in a footnote isn't among the row's screenshots, so the words say that there is one.
+        return note ? withWords(readParagraphs(note, this.styles).flatMap(({ text }) => text.split("\n"))) : [];
       }
       const isDrawing = isW(el, "drawing") || isW(el, "pict");
       return isDrawing && !visible(el).some((part) => part.localName! in PICTURE_LINKS || part.localName === "txbxContent") ? ["[drawing]"] : [];
@@ -279,8 +291,16 @@ class BodyReader {
   }
 }
 
-const isHeading = ({ text, storedIn }: Paragraph) =>
-  /FN \d/.test(text) && valOf(findW(storedIn.at(-1), "pPr"), "pStyle") === "Heading2";
+/** Finds a heading in a line. "FN 1" isn't found in "FN 15", but it is found after it. */
+function findWhole(line: string, heading: string): { start: number; end: number } {
+  let start = line.indexOf(heading);
+  while (start >= 0 && /^\d/.test(line.slice(start + heading.length))) start = line.indexOf(heading, start + 1);
+  return { start, end: start + heading.length };
+}
+
+/** One without a marker is a copy, or was typed over. */
+const looksLikeHeading = (paragraph: Paragraph) =>
+  /FN \d/.test(paragraph.text) && valOf(findW(paragraph.storedIn.at(-1), "pPr"), "pStyle") === "Heading2";
 
 /** The lines of a row, without its sign-offs. */
 function readLines(row: Element, paragraphs: Paragraph[], signOffs: Set<Element>): Line[] {
@@ -293,7 +313,7 @@ function readLines(row: Element, paragraphs: Paragraph[], signOffs: Set<Element>
       return [];
     }
     const isBelowSignOffs = cell !== undefined && cell === cellWithSignOffs;
-    const startsWithName = valOf(findW(visible(p!).find((el) => isW(el, "r") && el.textContent), "rPr"), "rStyle") === "FieldLabel";
+    const startsWithName = valOf(findW(visible(p!).find((el) => isW(el, "r") && el.textContent), "rPr"), "rStyle") === NAME_STYLE;
     return text.replace(NO_PROOF, "").split("\n").map((line, i) => ({ text: line, cell, isBelowSignOffs, startsWithName: startsWithName && i === 0 }));
   });
 }

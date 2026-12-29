@@ -180,6 +180,8 @@ test.describe("what people add to a row", () => {
     ["a picture that Word shows from a website", (xml) => xml.replace(PROOF, p('<w:r><w:drawing><wp:inline><a:blip r:link="rIdWeb"/></wp:inline></w:drawing></w:r>')), { linkedPictures: ["https://example.com/a.png"] }],
     ["an arrow or ink drawn over the screenshot", (xml) => xml.replace(PROOF, p("<w:r><w:drawing><wp:anchor><a:graphic/></wp:anchor></w:drawing></w:r>")), { otherText: ["[drawing]"] }],
     ["a footnote in a note", typeIn("Notes", t("See this."), fn(4)), { notes: "See this.", otherText: ["Made-up pin cite."] }],
+    ["a picture in a footnote in a note", typeIn("Notes", t("See this."), fn(5)), { notes: "See this.", otherText: ["[image]"] }],
+    ["a custom field below a date whose cell had its end deleted with Track Changes on", (xml) => typeIn("Topic", t("Taxes"))(xml).replace(/<w:p>(<w:pPr><w:pStyle w:val="SignOff"\/>)(<\/w:pPr>(?:(?!<w:p>).)*<\/w:p><\/w:tc><\/w:tr><\/w:tbl>)/, `<w:p>$1<w:rPr>${ins("").replace("w:ins", "w:del").replace("</w:ins>", "</w:del>")}</w:rPr>$2`), { customFields: [{ name: "Topic", text: "Taxes" }] }],
     ["a note in hidden text", typeIn("Notes", t("Quiet.").replace("<w:r>", "<w:r><w:rPr><w:vanish/></w:rPr>")), { notes: "Quiet." }],
     ["a note after one space of its gap was deleted", (xml) => typeIn("Notes", t("See p. 4."))(xml).replace(NOTES_GAP, NOTES_GAP.replace("  <", " <")), { notes: "See p. 4." }],
     ["a note typed between the spaces of its gap", (xml) => xml.replace(NOTES_GAP, NOTES_GAP.replace("  <", " See p. 4. <")), { notes: "See p. 4." }],
@@ -199,7 +201,7 @@ test.describe("what people add to a row", () => {
       const linked = editPart(written(), "word/_rels/document.xml.rels", (xml) =>
         xml.replace("</Relationships>", '<Relationship Id="rIdWeb" Type="x/image" Target="https://example.com/a.png" TargetMode="External"/><Relationship Id="rIdNotes" Type="x/footnotes" Target="footnotes.xml"/></Relationships>'),
       );
-      const footnotes = `<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnote w:id="4">${p("<w:r><w:footnoteRef/></w:r>", t(" Made-up pin cite."))}</w:footnote></w:footnotes>`;
+      const footnotes = `<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnote w:id="4">${p("<w:r><w:footnoteRef/></w:r>", t(" Made-up pin cite."))}</w:footnote><w:footnote w:id="5">${p("<w:r><w:drawing><wp:inline xmlns:wp=\"x\"/></w:drawing></w:r>")}</w:footnote></w:footnotes>`;
       const withFootnotes = zipSync({ ...unzipSync(linked), "word/footnotes.xml": strToU8(footnotes) });
       expect(readSubDoc(editBody(withFootnotes, edit)).rows).toEqual([{ ...UNTOUCHED, ...expected }]);
     });
@@ -250,6 +252,36 @@ test.describe("rows that people copied, added or cleared", () => {
   test("a merged row has the markers of both", () => {
     expect(markersOf(([a, b, c]) => [a!.replace("</w:tc>", `${/<w:bookmarkStart.*?<\/w:sdt>/.exec(b!)![0]}</w:tc>`), "", c!])).toEqual([["FN 1", "s10", "s11"], ["FN 2", "s20"]]);
   });
+  test.describe("a row cleared with Track Changes on, which marks the end of each cell as deleted too,", () => {
+    const deleted = '<w:del w:id="9" w:author="Ana"/>';
+    const clear = (row: string) =>
+      row
+        .replace(/<w:p>(?:<w:pPr>(.*?)<\/w:pPr>)?/g, (_, style = "") => `<w:p><w:pPr>${style}<w:rPr>${deleted}</w:rPr></w:pPr>`)
+        .replace(/<w:r>.*?<\/w:r>/g, (run) => `<w:del w:id="9" w:author="Ana">${run}</w:del>`);
+    const put = (row: string, content: string) => row.replace(/<\/w:p><\/w:tc><\/w:tr>$/, `${content}</w:p></w:tc></w:tr>`);
+    const read = (edit: (rows: string[]) => string[]) => {
+      const one = entry(1, "Doe 5; ", "Roe 6.");
+      one.sources[0]!.screenshots = [picture("a")];
+      const { rows, outsideRows } = readSubDoc(
+        editBody(writeSubDoc([one, entry(2, "Id.")]), (xml) => {
+          const changed = edit([...xml.match(ROW)!]);
+          let i = 0;
+          return xml.replace(ROW, () => changed[i++]!);
+        }),
+      );
+      expect(outsideRows).toEqual([]);
+      return rows.map(({ heading, markers, otherText, screenshots }) => [heading, markers[0]?.sourceId, screenshots.length, ...otherText]);
+    };
+
+    test("keeps what was put in it afterwards", () => {
+      const seen = read(([a, b, c]) => [clear(a!), put(clear(b!), /<w:r><w:drawing>.*?<\/w:drawing><\/w:r>/.exec(a!)![0] + t("Mine")), c!]);
+      expect(seen).toEqual([["FN 1", "s10", 0], ["FN 1", "s11", 1, "Mine"], ["FN 2", "s20", 0]]);
+    });
+    test("takes nothing from the row or the heading below it", () => {
+      expect(read(([a, b, c]) => [clear(a!), b!, c!])).toEqual([["FN 1", "s10", 0], ["FN 1", "s11", 0], ["FN 2", "s20", 0]]);
+      expect(read(([a, b, c]) => [a!, clear(b!), c!])).toEqual([["FN 1", "s10", 1], ["FN 1", "s11", 0], ["FN 2", "s20", 0]]);
+    });
+  });
   test("a row deleted with Track Changes on is gone", () => {
     expect(markersOf(([a, b, c]) => [a!, b!.replace("<w:cantSplit/>", '<w:cantSplit/><w:del w:id="9" w:author="Ana"/>'), c!])).toEqual([["FN 1", "s10"], ["FN 2", "s20"]]);
   });
@@ -270,6 +302,19 @@ test("words and screenshots that people put between entries are found too", () =
     { heading: "FN 1", otherText: ["Loose note."], screenshots: [], linkedPictures: [] },
     { heading: "FN 1", otherText: [], screenshots: [shot], linkedPictures: [] },
   ]);
+});
+
+test("a screenshot is counted once when the line above its row had its end deleted with Track Changes on", () => {
+  const one = entry(1, "Id.");
+  const a = picture("a");
+  one.sources[0]!.screenshots = [a];
+  const edited = editBody(writeSubDoc([one]), (xml) => {
+    const [drawing] = /<w:r><w:drawing>.*?<\/w:drawing><\/w:r>/.exec(xml)!;
+    const loose = `<w:p><w:pPr><w:rPr><w:del w:id="9" w:author="Ana"/></w:rPr></w:pPr>${t("Loose.")}</w:p>`;
+    return xml.replace(drawing, "").replace("<w:tbl>", `${loose}<w:tbl>`).replace(">Lamp 1 glows.</w:t></w:r>", (all) => all + drawing);
+  });
+  const { rows, outsideRows } = readSubDoc(edited);
+  expect([rows, outsideRows].map((found) => found.map(({ otherText, screenshots }) => [otherText, screenshots.length]))).toEqual([[[[], 1]], [[["Loose."], 0]]]);
 });
 
 test.describe("what people put on the line of a heading is found, and the entry keeps its heading", () => {
@@ -296,20 +341,47 @@ test.describe("what people put on the line of a heading is found, and the entry 
     });
   }
 
-  for (const [where, words] of [["after", " same source as FN 20"], ["after", " see FN 1"], ["before", "Unlike FN 1, "]] as const) {
+  for (const [where, words] of [["after", " same source as FN 20"], ["after", " see FN 1"], ["before", "Unlike FN 1, "], ["before", "Unlike FN 20, "]] as const) {
     test(`words that name another footnote, typed ${where} it: ${words}`, () => {
       const added = `<w:tr><w:tc>${p(t("Mine"))}</w:tc><w:tc>${p()}</w:tc></w:tr>`;
       const { rows, outsideRows } = readSubDoc(
         editBody(writeSubDoc([entry(1, "Id."), entry(2, "Id."), entry(20, "Id.")]), (xml) =>
           xml
             .replace(HEADING, where === "after" ? HEADING + t(words) : t(words) + HEADING)
-            .replace(/<\/w:tbl>(?=<w:p><w:pPr><w:pStyle w:val="Heading2"\/><\/w:pPr><w:r><w:t xml:space="preserve">FN 20<)/, `${added}</w:tbl>`),
+            .replace(/<\/w:tbl>(?=<w:p><w:pPr><w:pStyle w:val="Heading2"\/><\/w:pPr><w:bookmarkStart[^>]*><w:r><w:t xml:space="preserve">FN 20<)/, `${added}</w:tbl>`),
         ),
       );
       expect(rows.map(({ heading, markers }) => [heading, markers.length])).toEqual([["FN 1", 1], ["FN 2", 1], ["FN 2", 0], ["FN 20", 1]]);
       expect(outsideRows).toEqual([{ ...NOTHING, otherText: [words.trim()] }]);
     });
   }
+
+  test("the heading keeps its entry when the row below it has lost its markers, or one was moved in from the footnote it names", () => {
+    const read = (edit: (xml: string) => string) => readSubDoc(editBody(writeSubDoc([entry(1, "Doe 5; ", "Roe 6."), entry(2, "Id.")]), edit)).rows.map(({ heading }) => heading);
+    const before = (xml: string) => xml.replace(HEADING, t("Unlike FN 1, ") + HEADING);
+    expect(read((xml) => before(xml).replace(/_sd_f22_s20|sd:f22\.s20/g, "gone"))).toEqual(["FN 1", "FN 1", "FN 2"]);
+    const [moved] = /<w:tr><w:trPr><w:cantSplit\/>(?:(?!<w:cantSplit).)*?s11(?:(?!<w:cantSplit).)*<\/w:tr>(?=<\/w:tbl><w:p>)/.exec(strFromU8(unzipSync(writeSubDoc([entry(1, "Doe 5; ", "Roe 6."), entry(2, "Id.")]))["word/document.xml"]!))!;
+    expect(read((xml) => before(xml.replace(moved, "")).replace(/<w:tr><w:trPr><w:cantSplit\/>(?=(?:(?!<w:cantSplit).)*_sd_f22_s20)/, (row) => moved + row))).toEqual(["FN 1", "FN 2", "FN 2"]);
+  });
+
+  test("the heading keeps its entry when a row was pasted right above it, which makes Word start its bookmark in that row", () => {
+    const START = /<w:bookmarkStart [^>]*w:name="_sd_f22"\/>/;
+    const { rows, outsideRows } = readSubDoc(
+      editBody(writeSubDoc([entry(1, "Id."), entry(2, "Id.")]), (xml) => {
+        const row = `<w:tr><w:tc><w:p>${START.exec(xml)![0]}${t("Pasted")}</w:p></w:tc><w:tc>${p()}</w:tc></w:tr>`;
+        return xml.replace(START, "").replace(/<\/w:tbl>(?=<w:p><w:pPr><w:pStyle w:val="Heading2")/, `${row}</w:tbl>`).replace(HEADING, HEADING + "<w:r><w:t> see FN 1</w:t></w:r>");
+      }),
+    );
+    expect(rows.map(({ heading, otherText }) => [heading, ...otherText])).toEqual([["FN 1"], ["FN 1", "Pasted"], ["FN 2"]]);
+    expect(outsideRows).toEqual([{ ...NOTHING, otherText: ["see FN 1"] }]);
+  });
+
+  test("a copied heading that names another footnote isn't taken for that one's", () => {
+    const { rows } = readSubDoc(
+      editBody(writeSubDoc([entry(1, "Id."), entry(2, "Id.")]), (xml) => xml.replace(/<w:bookmarkStart [^>]*w:name="_sd_f22"\/>/, "").replace(HEADING, HEADING + t(" see FN 1"))),
+    );
+    expect(rows.map(({ heading }) => heading)).toEqual(["FN 1", "FN 2 see FN 1"]);
+  });
 
   test("a heading whose number someone changed is still a heading, and its words are reported", () => {
     const { rows, outsideRows } = readSubDoc(editBody(writeSubDoc([entry(1, "Id."), entry(2, "Id.")]), (xml) => xml.replace(HEADING, t("FN 7"))));

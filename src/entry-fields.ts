@@ -3,6 +3,8 @@ import type { RecordedFootnote } from "./record";
 
 /** What the tool writes in a source's row. The reader uses the same words to tell them from what people add. */
 
+/** The style of the fields' names, which people's own text doesn't have. */
+export const NAME_STYLE = "FieldLabel";
 /** The gap between a field's name and its text. */
 export const GAP = "  ";
 export const NOTES = "Notes";

@@ -52,21 +52,35 @@ const isDeletion = (el: Element) => isW(el, "del") || isW(el, "moveFrom");
 const TRACKED_CHANGE = /^(?:ins|del|moveFrom|moveTo|cellIns|cellDel|cellMerge|\w+Change)$/;
 export const hasTrackedChanges = (part: Document) => elements(part, "*").some((el) => TRACKED_CHANGE.test(el.localName!));
 
-/** Reads every paragraph under an element, in order, with tracked changes accepted. A picture in a line is shown as the words given. */
-export function readParagraphs(root: Element, styles: Styles, picture = "[image]"): Paragraph[] {
+interface ParagraphOptions {
+  /** The words that show where a picture is in a line. */
+  picture?: string;
+  /** Whether paragraphs in different cells, or in and outside a table, can be joined. */
+  joinCells?: boolean;
+}
+
+/** Reads every paragraph under an element, in order, with tracked changes accepted. */
+export function readParagraphs(root: Element, styles: Styles, { picture = "[image]", joinCells = true }: ParagraphOptions = {}): Paragraph[] {
   const paragraphs: Paragraph[] = [];
   // Paragraphs whose end was deleted run on into the next one, even when that one is in a table, as in Word.
   let joined: Element[] = [];
+  const finish = () => {
+    if (joined.length > 0) paragraphs.push(readParagraph(joined, styles, picture));
+    joined = [];
+  };
   const visit = (el: Element) => {
     if (isW(el, "p")) {
       joined.push(el);
-      if (isEndDeleted(el)) return;
-      paragraphs.push(readParagraph(joined, styles, picture));
-      joined = [];
-    } else if (!isRepeat(el) && !isDeletedFromTable(el)) childElements(el).forEach(visit);
+      if (!isEndDeleted(el)) finish();
+    } else if (!isRepeat(el) && !isDeletedFromTable(el)) {
+      const isBorder = isW(el, "tc") && !joinCells;
+      if (isBorder) finish();
+      childElements(el).forEach(visit);
+      if (isBorder) finish();
+    }
   };
   visit(root);
-  if (joined.length > 0) paragraphs.push(readParagraph(joined, styles, picture));
+  finish();
   return paragraphs;
 }
 
