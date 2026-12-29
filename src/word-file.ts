@@ -19,7 +19,7 @@ export class WordFile {
   private readonly documentPath: string;
 
   private constructor(private readonly files: Record<string, Uint8Array>) {
-    const path = files["_rels/.rels"] && this.target("", "officeDocument");
+    const path = files["_rels/.rels"] && this.targets("", "officeDocument")[0];
     if (!path || !/\.xml$/i.test(path)) throw new LeadError(NOT_WORD);
     this.documentPath = path;
     this.document = this.parse(path);
@@ -45,20 +45,22 @@ export class WordFile {
 
   /** A part the main document links to, such as "footnotes" or "settings". */
   related(kind: string): Document | undefined {
-    const path = this.target(this.documentPath, kind);
-    return path === undefined ? undefined : this.parse(path);
+    return this.allRelated(kind)[0];
   }
 
-  private target(source: string, kind: string): string | undefined {
+  allRelated(kind: string): Document[] {
+    return this.targets(this.documentPath, kind).map((path) => this.parse(path));
+  }
+
+  private targets(source: string, kind: string): string[] {
     const folder = source.slice(0, source.lastIndexOf("/") + 1);
     const relsPath = `${folder}_rels/${source.slice(folder.length)}.rels`;
-    if (!this.files[relsPath]) return undefined;
-    const link = Array.from(this.parse(relsPath).getElementsByTagName("Relationship")).find((el) =>
-      el.getAttribute("Type")?.endsWith(`/${kind}`),
-    );
-    const target = link?.getAttribute("Target");
-    if (!target) return undefined;
-    return target.startsWith("/") ? target.slice(1) : folder + target;
+    if (!this.files[relsPath]) return [];
+    return Array.from(this.parse(relsPath).getElementsByTagName("Relationship"))
+      .filter((el) => el.getAttribute("Type")?.endsWith(`/${kind}`))
+      .map((el) => el.getAttribute("Target") ?? "")
+      .filter(Boolean)
+      .map((target) => (target.startsWith("/") ? target.slice(1) : resolvePath(folder + target)));
   }
 
   private parse(path: string): Document {
@@ -73,6 +75,13 @@ export class WordFile {
     }
   }
 }
+
+/** Follows each ".." in a path, such as "word/../customXml/item1.xml". */
+const resolvePath = (path: string) =>
+  path
+    .split("/")
+    .reduce<string[]>((folders, name) => (name === ".." ? folders.slice(0, -1) : name === "." ? folders : [...folders, name]), [])
+    .join("/");
 
 export const isW = (el: Element, name: string) => el.namespaceURI === W && el.localName === name;
 export const attr = (el: Element, name: string) => el.getAttributeNS(W, name);

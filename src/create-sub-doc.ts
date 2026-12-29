@@ -57,9 +57,12 @@ function prepare({ draft, cc = [], qc = [], customFields = [] }: CreateSubDocInp
   const qcAssignments = new Assignments("QC", qc);
   const custom = readCustomFields(customFields);
   const numbers = footnotes.map((note) => note.number);
+  let sourceCount = 0;
   return {
-    entries: footnotes.map((note) => ({
+    entries: footnotes.map((note, i) => ({
       ...note,
+      id: `f${i + 1}`,
+      sources: note.sources.map((source) => ({ ...source, id: `s${++sourceCount}` })),
       cc: ccAssignments.peopleFor(note.number),
       qc: qcAssignments.peopleFor(note.number),
     })),

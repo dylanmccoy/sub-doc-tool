@@ -4,9 +4,13 @@ import type { Job } from "./assignments";
 import type { Footnote } from "./draft-reader";
 import { lines, pieces, trim, type Format, type FormatSpan, type FormattedText } from "./formatted-text";
 import { LABEL_COLORS, type Label } from "./labels";
+import { markerNames, type SourceIds } from "./markers";
+import { newRecord, RECORD, recordToXml, type RecordedFootnote, type RecordedSource } from "./record";
 import { W } from "./word-file";
 
 const OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006";
+const W15 = "http://schemas.microsoft.com/office/word/2012/wordml";
+const MC = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 const PACKAGE = "http://schemas.openxmlformats.org/package/2006";
 const WORD_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml";
 
@@ -32,12 +36,13 @@ const styledRun = (text: string, style: string, properties = "") =>
 const paragraph = (runs: string, style?: string) => `<w:p>${style ? `<w:pPr><w:pStyle w:val="${style}"/></w:pPr>` : ""}${runs}</w:p>`;
 
 /** A name, then its text on the same line. The gap between them is plain, so that what people type there is plain too. */
-const field = (name: string, { text, formats }: FormattedText = { text: "", formats: [] }, style?: string) =>
+const field = (name: string, { text, formats }: FormattedText = { text: "", formats: [] }, style?: string, mark = (label: string, rest: string) => label + rest) =>
   lines({ text, formats })
-    .map((line, i) => paragraph((i === 0 ? styledRun(name, "FieldLabel") + run("  ", {}) : "") + formattedRuns(line), style))
+    .map((line, i) => paragraph(i === 0 ? mark(styledRun(name, "FieldLabel"), run("  ", {}) + formattedRuns(line)) : formattedRuns(line), style))
     .join("");
 
-export interface Entry extends Footnote {
+export interface Entry extends Omit<Footnote, "sources">, Pick<RecordedFootnote, "id"> {
+  sources: EntrySource[];
   /** The people assigned to the cite check. */
   cc: string[];
   /** The people assigned to the quote check. */
@@ -45,6 +50,8 @@ export interface Entry extends Footnote {
   /** How it differs from the previous round. Round 1 has none. */
   change?: Change;
 }
+
+export type EntrySource = FormattedText & Pick<RecordedSource, "id">;
 
 export interface Change {
   label: Label;
@@ -82,9 +89,10 @@ const table = (widths: number[], rows: string[]) =>
   `<w:tblGrid>${widths.map((width) => `<w:gridCol w:w="${width}"/>`).join("")}</w:tblGrid>${rows.join("")}</w:tbl>`;
 const sum = (numbers: number[]) => numbers.reduce((total, number) => total + number, 0);
 
-/** Makes blanks that people fill in or replace. Each needs its own ID in the file. */
+/** Makes blanks that people fill in or replace, and the markers of rows. Each needs its own ID in the file. */
 class Controls {
   private count = 0;
+  private markerCount = 0;
 
   /** When there is no text, it shows the prompt, which goes away once someone types. */
   private control(kind: string, text: string, prompt: string): string {
@@ -101,6 +109,22 @@ class Controls {
       "",
       "pick a date",
     );
+
+  /**
+   * Ties a source's row to its IDs, with two markers that nobody sees around the start of a line. When someone copies a
+   * row, Word copies the content control but leaves the bookmark in the original. They aren't locked, because Word then
+   * refuses to add or delete rows.
+   */
+  marker = (ids: SourceIds) => (label: string, rest: string) => {
+    this.count += 1;
+    this.markerCount += 1;
+    const { tag, bookmark } = markerNames(ids);
+    return (
+      `<w:bookmarkStart w:id="${this.markerCount}" w:name="${bookmark}"/>` +
+      `<w:sdt><w:sdtPr><w:tag w:val="${tag}"/><w:id w:val="${this.count}"/><w15:appearance w15:val="hidden"/><w:text/></w:sdtPr>` +
+      `<w:sdtContent>${label}</w:sdtContent></w:sdt>${rest}<w:bookmarkEnd w:id="${this.markerCount}"/>`
+    );
+  };
 }
 
 /** A sign-off is done once it has a date. */
@@ -129,7 +153,7 @@ function heading({ number, change }: Entry): string {
 }
 
 function entry(one: Entry, { showFullSentence = true, customFields = [] }: SubDocSettings, controls: Controls): string {
-  const { number, atl, fullSentence, btl, formats, sources } = one;
+  const { id, number, atl, fullSentence, btl, formats, sources } = one;
   const whyNoAtl = fullSentence
     ? "(This footnote comes before all the text in its paragraph.)"
     : "(This footnote's paragraph has no visible text.)";
@@ -144,7 +168,7 @@ function entry(one: Entry, { showFullSentence = true, customFields = [] }: SubDo
       (i === 0 ? field("BTL", orWhyNot(btl, formats.btl, noBtl)) : "") +
       (showFullSentence && fullSentence !== atl ? field("Full sentence", { text: fullSentence, formats: formats.fullSentence }) : "") +
       // A part can hold several sources, when it isn't certain where one ends, or none. So its name doesn't count sources.
-      field(`BTL part ${i + 1} of ${sources.length}`, orWhyNot(part.text, part.formats, noBtl), "BTLPart") +
+      field(`BTL part ${i + 1} of ${sources.length}`, orWhyNot(part.text, part.formats, noBtl), "BTLPart", controls.marker({ footnoteId: id, sourceId: source.id })) +
       signOffTable(one, controls) +
       [...customFields, "Notes"].map((name) => field(name, undefined, "ToFillIn")).join("");
     const right = paragraph(run("No proof yet. Paste the screenshot over this line.", {}), "NoProof");
@@ -172,8 +196,21 @@ const styles = `<w:styles xmlns:w="${W}">
 <w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:basedOn w:val="TableNormal"/><w:tblPr><w:tblBorders>${["top", "left", "bottom", "right", "insideH", "insideV"].map((side) => `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="A6A6A6"/>`).join("")}</w:tblBorders></w:tblPr></w:style>
 </w:styles>`;
 
+/** Leaves out what later rounds don't need, such as what changed in this one. */
+const footnoteRecord = ({ id, number, atl, fullSentence, btl, formats, sources, cc, qc }: Entry): RecordedFootnote => ({
+  id,
+  number,
+  atl,
+  fullSentence,
+  btl,
+  formats,
+  sources: sources.map(({ id, text, formats }) => ({ id, text, formats, cc, qc, screenshots: [] })),
+});
+
 /** Writes a Word sub doc with one entry per footnote, each on its own page, and in it one row per source. */
 export function writeSubDoc(entries: Entry[], settings: SubDocSettings = {}): Uint8Array {
+  const { showFullSentence = true, customFields = [] } = settings;
+  const record = newRecord({ round: 1, settings: { showFullSentence, customFields }, footnotes: entries.map(footnoteRecord) });
   const controls = new Controls();
   const parts: Record<string, string> = {
     "[Content_Types].xml": `<Types xmlns="${PACKAGE}/content-types">
@@ -182,6 +219,7 @@ export function writeSubDoc(entries: Entry[], settings: SubDocSettings = {}): Ui
 <Override PartName="/word/document.xml" ContentType="${WORD_TYPE}.document.main+xml"/>
 <Override PartName="/word/styles.xml" ContentType="${WORD_TYPE}.styles+xml"/>
 <Override PartName="/word/settings.xml" ContentType="${WORD_TYPE}.settings+xml"/>
+<Override PartName="/customXml/itemProps1.xml" ContentType="application/vnd.openxmlformats-officedocument.customXmlProperties+xml"/>
 <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
 </Types>`,
     "_rels/.rels": `<Relationships xmlns="${PACKAGE}/relationships">
@@ -191,8 +229,14 @@ export function writeSubDoc(entries: Entry[], settings: SubDocSettings = {}): Ui
     "word/_rels/document.xml.rels": `<Relationships xmlns="${PACKAGE}/relationships">
 <Relationship Id="rId1" Type="${OFFICE}/relationships/styles" Target="styles.xml"/>
 <Relationship Id="rId2" Type="${OFFICE}/relationships/settings" Target="settings.xml"/>
+<Relationship Id="rId3" Type="${OFFICE}/relationships/customXml" Target="../customXml/item1.xml"/>
 </Relationships>`,
-    "word/document.xml": `<w:document xmlns:w="${W}"><w:body>${entries.map((one) => entry(one, settings, controls)).join("")}<w:sectPr><w:pgSz w:w="${PAGE.width}" w:h="${PAGE.height}" w:orient="landscape"/><w:pgMar w:top="${PAGE.margin}" w:right="${PAGE.margin}" w:bottom="${PAGE.margin}" w:left="${PAGE.margin}" w:header="${PAGE.margin}" w:footer="${PAGE.margin}" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+    "customXml/item1.xml": recordToXml(record),
+    "customXml/itemProps1.xml": `<ds:datastoreItem ds:itemID="{6F1B7C52-3D0A-4E5B-9C55-0A4D5E1F2B34}" xmlns:ds="${OFFICE}/customXml"><ds:schemaRefs><ds:schemaRef ds:uri="${RECORD}"/></ds:schemaRefs></ds:datastoreItem>`,
+    "customXml/_rels/item1.xml.rels": `<Relationships xmlns="${PACKAGE}/relationships">
+<Relationship Id="rId1" Type="${OFFICE}/relationships/customXmlProps" Target="itemProps1.xml"/>
+</Relationships>`,
+    "word/document.xml": `<w:document xmlns:w="${W}" xmlns:w15="${W15}" xmlns:mc="${MC}" mc:Ignorable="w15"><w:body>${entries.map((one) => entry(one, settings, controls)).join("")}<w:sectPr><w:pgSz w:w="${PAGE.width}" w:h="${PAGE.height}" w:orient="landscape"/><w:pgMar w:top="${PAGE.margin}" w:right="${PAGE.margin}" w:bottom="${PAGE.margin}" w:left="${PAGE.margin}" w:header="${PAGE.margin}" w:footer="${PAGE.margin}" w:gutter="0"/></w:sectPr></w:body></w:document>`,
     "word/styles.xml": styles,
     // Without this setting, Word opens the file in Compatibility Mode.
     "word/settings.xml": `<w:settings xmlns:w="${W}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`,
