@@ -1,12 +1,14 @@
 import type { Document, Element } from "@xmldom/xmldom";
 import { LeadError } from "./lead-error";
 import { findHidingStyles, readParagraphs, type HidingStyles, type Paragraph } from "./paragraphs";
-import { sentenceAt } from "./sentences";
+import { attachedText } from "./sentences";
 import { attr, damaged, elements, findW, valOf, WordFile } from "./word-file";
 
 export interface Footnote {
   number: number;
-  /** The whole sentence the footnote is attached to. */
+  /** The part of the sentence the footnote covers: what follows the previous footnote, if there is one. */
+  atl: string;
+  /** The whole sentence the ATL comes from. */
   fullSentence: string;
   /** The text of the footnote, with a line break between paragraphs. */
   btl: string;
@@ -34,20 +36,24 @@ export function readDraft(bytes: Uint8Array): Draft {
   };
   for (const { paragraphs, sectPr } of readSections(file.document, hidingStyles)) {
     lookForWarnings(paragraphs);
-    const marks = paragraphs.flatMap(({ text, marks }) => marks.map((mark) => ({ ...mark, text })));
-    const numbered = marks.filter((mark) => !mark.custom);
-    customMarks += marks.length - numbered.length;
+    const numbered = paragraphs.flatMap(({ text, marks }) => {
+      const inParagraph = marks.filter((mark) => !mark.custom);
+      customMarks += marks.length - inParagraph.length;
+      const attached = attachedText(text.replaceAll("\n", " "), inParagraph.map((mark) => mark.offset));
+      return inParagraph.map(({ id }, i) => ({ id, ...attached[i]! }));
+    });
     if (numbered.length === 0) continue;
 
     const firstNumber = findFirstNumber(sectPr, settings, footnotes.length);
-    numbered.forEach(({ offset, id, text }, i) => {
+    numbered.forEach(({ id, atl, fullSentence }, i) => {
       const stored = notes.get(id);
       if (!stored) throw damaged();
       const note = readParagraphs(stored, hidingStyles);
       lookForWarnings(note);
       footnotes.push({
         number: firstNumber + i,
-        fullSentence: sentenceAt(text.replaceAll("\n", " "), offset),
+        atl,
+        fullSentence,
         btl: note.map((par) => par.text).join("\n").trim(),
       });
     });
