@@ -5,7 +5,7 @@ the article, and downloads a Word sub doc with one entry for each numbered footn
 uploaded, and the draft is never changed.
 
 Each entry starts on its own page, 14 x 10 inches, and has one row for each source the footnote cites. On the left are
-the ATL, the BTL (first row only), the full sentence when the ATL is only part of it, the source, its CC and QC sign-offs,
+the ATL, the BTL (first row only), the full sentence when the ATL is only part of it, the part of the BTL that cites the source, its CC and QC sign-offs,
 any custom fields, and notes. The screenshot goes on the right. When the tool isn't sure where one source ends, it keeps
 those sources together in one row.
 

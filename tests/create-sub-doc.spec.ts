@@ -4,11 +4,11 @@ import { version } from "../package.json";
 import { createSubDoc } from "../src/create-sub-doc";
 import { LeadError } from "../src/lead-error";
 import { buildDraft, customFn, fn, p, t } from "./fixtures/draft";
-import { readBack } from "./support/read-back";
+import { NOBODY, readBack } from "./support/read-back";
 
 /** What a source shows before anyone has worked on it. */
 const UNTOUCHED = {
-  signOffs: ["CC", "QC"].map((job) => ({ round: "1", job, who: "[Unassigned: type a name]", date: "[pick a date]" })),
+  signOffs: ["CC", "QC"].map((job) => ({ round: "1", job, who: NOBODY, date: "[pick a date]" })),
   proof: ["No proof yet. Paste the screenshot over this line."],
 };
 
@@ -34,7 +34,7 @@ test("a draft becomes a sub doc with one entry per numbered footnote, in article
     [
       {
         footnote: "FN 1",
-        fields: { ATL: ["Lanterns were taxed by weight."], BTL: ["First note."], "Source 1 of 1": ["First note."], Notes: [""] },
+        fields: { ATL: ["Lanterns were taxed by weight."], BTL: ["First note."], "BTL part 1 of 1": ["First note."], Notes: [""] },
         ...UNTOUCHED,
       },
     ],
@@ -45,7 +45,7 @@ test("a draft becomes a sub doc with one entry per numbered footnote, in article
           ATL: ["Few towns objected"],
           BTL: ["Second & last <notice>."],
           "Full sentence": ["Few towns objected at first."],
-          "Source 1 of 1": ["Second & last <notice>."],
+          "BTL part 1 of 1": ["Second & last <notice>."],
           Notes: [""],
         },
         ...UNTOUCHED,
@@ -54,7 +54,7 @@ test("a draft becomes a sub doc with one entry per numbered footnote, in article
     [
       {
         footnote: "FN 3",
-        fields: { ATL: ["The tax ended in 1911."], BTL: ["Third note."], "Source 1 of 1": ["Third note."], Notes: [""] },
+        fields: { ATL: ["The tax ended in 1911."], BTL: ["Third note."], "BTL part 1 of 1": ["Third note."], Notes: [""] },
         ...UNTOUCHED,
       },
     ],
@@ -66,20 +66,21 @@ test("the lead can turn the full sentence off", () => {
   const fields = (showFullSentence?: boolean) => readBack(createSubDoc({ draft, showFullSentence }).subDoc)[0]!.fields;
   expect(fields()["Full sentence"]).toEqual(["Lamps glow and dim."]);
   expect(fields(true)).toEqual(fields());
-  expect(fields(false)).toEqual({ ATL: ["Lamps glow"], BTL: ["One."], "Source 1 of 1": ["One."], Notes: [""] });
+  expect(fields(false)).toEqual({ ATL: ["Lamps glow"], BTL: ["One."], "BTL part 1 of 1": ["One."], Notes: [""] });
 });
 
 test("a footnote that cites several sources is divided into them, and one that isn't certain stays whole", () => {
   const footnotes = { 1: "See Lamp Act (n 3) § 4; Doe, Oils 5 (1803) (naming wax; tallow). But see Roe, Wicks 6 (1804).", 2: "Lamps glowed; oils burned." };
   const seen = readBack(createSubDoc({ draft: buildDraft({ body: p(t("Lamps glow."), fn(1), t(" Oils burn."), fn(2)), footnotes }) }).subDoc);
-  const sources = seen.map((entry) => entry.sources.map(({ fields }) => Object.entries(fields).find(([name]) => name.startsWith("Source"))));
+  const sources = seen.map((entry) => entry.sources.map(({ fields }) => Object.entries(fields).find(([name]) => name.startsWith("BTL part"))));
   expect(sources).toEqual([
     [
-      ["Source 1 of 3", ["See Lamp Act (n 3) § 4;"]],
-      ["Source 2 of 3", ["Doe, Oils 5 (1803) (naming wax; tallow)."]],
-      ["Source 3 of 3", ["But see Roe, Wicks 6 (1804)."]],
+      ["BTL part 1 of 3", ["See Lamp Act (n 3) § 4;"]],
+      ["BTL part 2 of 3", ["Doe, Oils 5 (1803) (naming wax; tallow)."]],
+      ["BTL part 3 of 3", ["But see Roe, Wicks 6 (1804)."]],
     ],
-    [["Source 1 of 1", ["Lamps glowed; oils burned."]]],
+    // It holds two sources or none, so its name can't say how many.
+    [["BTL part 1 of 1", ["Lamps glowed; oils burned."]]],
   ]);
 });
 

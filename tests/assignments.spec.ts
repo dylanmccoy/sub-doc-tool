@@ -2,9 +2,7 @@ import { expect, test } from "@playwright/test";
 import { checkSettings, createSubDoc, type CreateSubDocInput } from "../src/create-sub-doc";
 import { LeadError } from "../src/lead-error";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
-import { readBack, whoDoes } from "./support/read-back";
-
-const NOBODY = "[Unassigned: type a name]";
+import { NOBODY, readBack, whoDoes } from "./support/read-back";
 
 /** A made-up draft with footnotes 1 to `count`. */
 const draftWith = (count: number, settings?: string) => {
@@ -140,7 +138,7 @@ test("a half-filled line stops with a message instead of losing what was typed",
 test("blank lines are ignored", () => {
   const blank = { person: " ", footnotes: "" };
   const { entries } = create(1, { cc: [blank, { person: "Ana", footnotes: "1" }], qc: [blank], customFields: ["", "Topic", " "] });
-  expect(Object.keys(entries[0]!.fields)).toEqual(["ATL", "BTL", "Source 1 of 1", "Topic", "Notes"]);
+  expect(Object.keys(entries[0]!.fields)).toEqual(["ATL", "BTL", "BTL part 1 of 1", "Topic", "Notes"]);
   expect([whoDoes("CC", entries[0]!), whoDoes("QC", entries[0]!)]).toEqual([[["Ana"]], [[NOBODY]]]);
 });
 
@@ -164,7 +162,7 @@ test("two fields in an entry can't share a name", () => {
   expect(messageFor({ customFields: ["Topic", "Theme", "topic "] })).toBe(
     "The custom field “topic” is listed more than once. Give each custom field a different name.",
   );
-  for (const name of ["ATL", "btl", "Full Sentence", "Citation", "CC", "QC", "Notes", "Sourcing", "Source", "Source 1 of 2", "FN 3 ATL", "Was"]) {
+  for (const name of ["ATL", "btl", "Full Sentence", "Citation", "CC", "QC", "Notes", "Sourcing", "BTL part 1 of 2", "FN 3 ATL", "Was"]) {
     expect(messageFor({ customFields: [name] })).toBe(
       `The tool reserves the name “${name}”. Give the custom field a different name.`,
     );

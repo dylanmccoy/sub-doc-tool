@@ -65,8 +65,8 @@ export interface SubDocSettings {
 const inches = (count: number) => Math.round(count * 1440);
 const PAGE = { width: inches(14), height: inches(10), margin: inches(0.5) };
 const CELL_PADDING = 108;
-/** The left and right side of a source. */
-const SIDES = [inches(4.7), inches(8.3)];
+/** The left and right side of a source's row. */
+const SIDE_WIDTHS = [inches(4.7), inches(8.3)];
 /** Round, job, who and date done. Together they fit the left side. */
 const SIGN_OFF_COLUMNS = [0.7, 0.6, 1.95, 1.2].map(inches);
 const CURRENT_ROUND = "FFF8E5";
@@ -137,19 +137,20 @@ function entry(one: Entry, { showFullSentence = true, customFields = [] }: SubDo
   const noBtl = "(This footnote has no visible text.)";
 
   const rows = sources.map((source, i) => {
-    const citation = trim(source);
+    const part = trim(source);
     const left =
       // The number is on every row, because a tall screenshot can push a row to a page without the heading.
       field(`FN ${number} ATL`, orWhyNot(atl, formats.atl, whyNoAtl), "ATL") +
       (i === 0 ? field("BTL", orWhyNot(btl, formats.btl, noBtl)) : "") +
       (showFullSentence && fullSentence !== atl ? field("Full sentence", { text: fullSentence, formats: formats.fullSentence }) : "") +
-      field(`Source ${i + 1} of ${sources.length}`, orWhyNot(citation.text, citation.formats, noBtl), "Citation") +
+      // A part can hold several sources, when it isn't certain where one ends, or none. So its name doesn't count sources.
+      field(`BTL part ${i + 1} of ${sources.length}`, orWhyNot(part.text, part.formats, noBtl), "BTLPart") +
       signOffTable(one, controls) +
       [...customFields, "Notes"].map((name) => field(name, undefined, "ToFillIn")).join("");
     const right = paragraph(run("No proof yet. Paste the screenshot over this line.", {}), "NoProof");
-    return `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cell(SIDES[0]!, left)}${cell(SIDES[1]!, right)}</w:tr>`;
+    return `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cell(SIDE_WIDTHS[0]!, left)}${cell(SIDE_WIDTHS[1]!, right)}</w:tr>`;
   });
-  return heading(one) + table(SIDES, rows);
+  return heading(one) + table(SIDE_WIDTHS, rows);
 }
 
 const styles = `<w:styles xmlns:w="${W}">
@@ -160,7 +161,7 @@ const styles = `<w:styles xmlns:w="${W}">
 <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>
 <w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:pageBreakBefore/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:customStyle="1" w:styleId="ATL"><w:name w:val="ATL"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="60" w:after="60"/></w:pPr><w:rPr><w:sz w:val="26"/><w:szCs w:val="26"/></w:rPr></w:style>
-<w:style w:type="paragraph" w:customStyle="1" w:styleId="Citation"><w:name w:val="Citation"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="200"/></w:pPr><w:rPr><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:customStyle="1" w:styleId="BTLPart"><w:name w:val="BTL Part"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="200"/></w:pPr><w:rPr><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:customStyle="1" w:styleId="SignOff"><w:name w:val="Sign-off"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="40" w:after="40"/></w:pPr></w:style>
 <w:style w:type="paragraph" w:customStyle="1" w:styleId="ToFillIn"><w:name w:val="To Fill In"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="120"/></w:pPr></w:style>
 <w:style w:type="paragraph" w:customStyle="1" w:styleId="NoProof"><w:name w:val="No Proof"/><w:basedOn w:val="Normal"/><w:qFormat/><w:rPr><w:color w:val="A61C1C"/></w:rPr></w:style>

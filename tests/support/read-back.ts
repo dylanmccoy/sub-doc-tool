@@ -12,6 +12,9 @@ export interface SeenSignOff {
   date: string;
 }
 
+/** What a sign-off shows when nobody is assigned. */
+export const NOBODY = "[Unassigned: type a name]";
+
 /** One row of an entry. */
 export interface SeenSource {
   /** The footnote number beside the ATL, such as "FN 4". */

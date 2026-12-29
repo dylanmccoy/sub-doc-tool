@@ -1,7 +1,7 @@
 import { tidyName } from "./typed-text";
 
 /** Names of the fields that the tool puts in entries, in this version or a planned one. */
-const TAKEN = /^(?:(?:fn \d+ )?atl|btl|full sentence|was|citation|source(?: \d+ of \d+)?|cc|qc|notes|sourcing)$/;
+const TAKEN = /^(?:(?:fn \d+ )?atl|btl(?: part \d+ of \d+)?|full sentence|was|citation|cc|qc|notes|sourcing)$/;
 
 /** Reads the names of the custom fields, leaving out blank ones, and lists problems the lead has to fix. */
 export function readCustomFields(typed: string[]): { names: string[]; problems: string[] } {

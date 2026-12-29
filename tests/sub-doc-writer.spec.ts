@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { strFromU8, unzipSync } from "fflate";
 import { LABEL_COLORS, type Label } from "../src/labels";
 import { writeSubDoc } from "../src/sub-doc-writer";
-import { readBack, readTables, whoDoes } from "./support/read-back";
+import { NOBODY, readBack, readTables, whoDoes } from "./support/read-back";
 
 const entry = (number: number, atl = "Lamps glow.", btl = "Id.", fullSentence = atl) => ({
   number,
@@ -16,7 +16,6 @@ const entry = (number: number, atl = "Lamps glow.", btl = "Id.", fullSentence = 
 });
 const three = { ...entry(4, "Lamps glow", "Lamp 4; Wick 5; Oil 6.", "Lamps glow and dim."), sources: ["Lamp 4; ", "Wick 5; ", "Oil 6."].map((text) => ({ text, formats: [] })) };
 
-const NOBODY = "[Unassigned: type a name]";
 const NOT_DONE = "[pick a date]";
 const NO_PROOF = "No proof yet. Paste the screenshot over this line.";
 const INCH = 1440;
@@ -38,7 +37,7 @@ test("a source has its text, sign-offs and room for notes on the left, and room 
       fields: [
         ["ATL", ["Lamps glow."]],
         ["BTL", ["First.", "Second."]],
-        ["Source 1 of 1", ["First.", "Second."]],
+        ["BTL part 1 of 1", ["First.", "Second."]],
         ["Notes", [""]],
       ],
       signOffs: [
@@ -57,7 +56,7 @@ test("every source repeats the ATL and the full sentence, and only the first has
       ["ATL", ["Lamps glow"]],
       ["BTL", ["Lamp 4; Wick 5; Oil 6."]],
       ["Full sentence", ["Lamps glow and dim."]],
-      ["Source 1 of 3", ["Lamp 4;"]],
+      ["BTL part 1 of 3", ["Lamp 4;"]],
       ["Topic", [""]],
       ["A & B", [""]],
       ["Notes", [""]],
@@ -65,7 +64,7 @@ test("every source repeats the ATL and the full sentence, and only the first has
     [
       ["ATL", ["Lamps glow"]],
       ["Full sentence", ["Lamps glow and dim."]],
-      ["Source 2 of 3", ["Wick 5;"]],
+      ["BTL part 2 of 3", ["Wick 5;"]],
       ["Topic", [""]],
       ["A & B", [""]],
       ["Notes", [""]],
@@ -73,7 +72,7 @@ test("every source repeats the ATL and the full sentence, and only the first has
     [
       ["ATL", ["Lamps glow"]],
       ["Full sentence", ["Lamps glow and dim."]],
-      ["Source 3 of 3", ["Oil 6."]],
+      ["BTL part 3 of 3", ["Oil 6."]],
       ["Topic", [""]],
       ["A & B", [""]],
       ["Notes", [""]],
@@ -89,7 +88,7 @@ test("a source keeps its formatting and its lines", () => {
     { text: "Wick 5.\nSame.", formats: [] },
   ];
   const [seen] = readBack(writeSubDoc([{ ...entry(1), sources }]), { showFormatting: true });
-  expect(seen!.sources.map(({ fields }, i) => fields[`Source ${i + 1} of 2`])).toEqual([["{i:See} Lamp 4;"], ["Wick 5.", "Same."]]);
+  expect(seen!.sources.map(({ fields }, i) => fields[`BTL part ${i + 1} of 2`])).toEqual([["{i:See} Lamp 4;"], ["Wick 5.", "Same."]]);
 });
 
 test("every source has a CC and a QC sign-off for each person assigned, with no date yet", () => {
@@ -131,7 +130,7 @@ test("missing text is explained, not left blank", () => {
   const seen = readBack(writeSubDoc([entry(1, "", ""), entry(2, "", "Id.", "Lamps glow.")]));
   expect(seen[0]!.fields.ATL).toEqual(["(This footnote's paragraph has no visible text.)"]);
   expect(seen[0]!.fields.BTL).toEqual(["(This footnote has no visible text.)"]);
-  expect(seen[0]!.fields["Source 1 of 1"]).toEqual(["(This footnote has no visible text.)"]);
+  expect(seen[0]!.fields["BTL part 1 of 1"]).toEqual(["(This footnote has no visible text.)"]);
   expect(seen[0]!.fields).not.toHaveProperty("Full sentence");
   expect(seen[1]!.fields.ATL).toEqual(["(This footnote comes before all the text in its paragraph.)"]);
   expect(seen[1]!.fields["Full sentence"]).toEqual(["Lamps glow."]);

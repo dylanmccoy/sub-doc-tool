@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { version } from "../package.json";
-import { readBack, whoDoes } from "./support/read-back";
+import { NOBODY, readBack, whoDoes } from "./support/read-back";
 
 const builtFile = resolve("dist/sub-doc-tool.html");
 const draftFile = resolve("tests/fixtures/saved-by-word.docx");
@@ -90,7 +90,7 @@ test("the lead enters several people for CC and QC and custom fields, sees gaps 
   const entries = await createAndRead(page);
   expect(entries.map((entry) => [entry.heading, whoDoes("CC", entry), whoDoes("QC", entry)])).toEqual([
     ["FN 1", [["Ana Lark"]], [["Cy Fenn"]]],
-    ["FN 2", [["[Unassigned: type a name]"]], [["Di Reed"]]],
+    ["FN 2", [[NOBODY]], [["Di Reed"]]],
     ["FN 3", [["Ana Lark", "Ben Moss"]], [["Di Reed"]]],
   ]);
   for (const { fields } of entries) {
@@ -151,7 +151,7 @@ test("pressing Enter in a name doesn't create the sub doc, and Create uses what 
   await page.getByLabel("CC footnotes").press("Backspace");
   await page.getByLabel("CC footnotes").press("2");
   const entries = await createAndRead(page); // The footnotes box still has the focus.
-  expect(entries.flatMap((entry) => whoDoes("CC", entry))).toEqual([["Ana"], ["Ana"], ["[Unassigned: type a name]"]]);
+  expect(entries.flatMap((entry) => whoDoes("CC", entry))).toEqual([["Ana"], ["Ana"], [NOBODY]]);
   await expect(assignmentCheck(page).getByRole("listitem")).toHaveText(["CC: nobody for 3.", "QC: nobody for 1-3."]);
 });
 
