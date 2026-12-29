@@ -1,15 +1,11 @@
 import type { Document, Element } from "@xmldom/xmldom";
 import { LeadError } from "./lead-error";
 import { findHidingStyles, readParagraphs, type HidingStyles, type Paragraph } from "./paragraphs";
-import { attachedText } from "./sentences";
+import { attachedText, type AttachedText } from "./sentences";
 import { attr, damaged, elements, findW, valOf, WordFile } from "./word-file";
 
-export interface Footnote {
+export interface Footnote extends AttachedText {
   number: number;
-  /** The part of the sentence the footnote covers: what follows the previous footnote, if there is one. */
-  atl: string;
-  /** The whole sentence the ATL comes from. */
-  fullSentence: string;
   /** The text of the footnote, with a line break between paragraphs. */
   btl: string;
 }

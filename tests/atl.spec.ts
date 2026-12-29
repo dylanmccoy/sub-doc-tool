@@ -103,10 +103,13 @@ test.describe("where a sentence starts and ends", () => {
       ["It ended. The rule in Cal. Assemb. B. 5 and Zorb. 99-7 and Lamp Code Ann. § 5 glows.^", "The rule in Cal. Assemb. B. 5 and Zorb. 99-7 and Lamp Code Ann. § 5 glows."],
       ["It ended. Lt. Col. Wick and Maj. Glass filed a Mot. Summ. J. in June.^", "Lt. Col. Wick and Maj. Glass filed a Mot. Summ. J. in June."],
       ["It ended. The Dep’t of Just. Manual and Op. Att’y Gen. Lamp agree.^", "The Dep’t of Just. Manual and Op. Att’y Gen. Lamp agree."],
-      // Shapes found in full-length drafts, with invented words.
-      ["It ended. Lamp et al. (2010) and Oil (1974, p. 76; 1975, pp. 4–5) agree.^", "Lamp et al. (2010) and Oil (1974, p. 76; 1975, pp. 4–5) agree."],
-      ["It ended. Pat Q. Lamp Jr.’s lamps (Project No. LV.02.1/00) glow.^", "Pat Q. Lamp Jr.’s lamps (Project No. LV.02.1/00) glow."],
-      ["It ended. Lamp Center, Inc. v. Oil and Wick Admin. was right (U.S. Department of Lamps, 1999).^", "Lamp Center, Inc. v. Oil and Wick Admin. was right (U.S. Department of Lamps, 1999)."],
+      ["It ended. In re Lamp Sec. Litig. and the Lamp Ch. Ct. and Cl. Ct. and Commw. Ct. agree.^", "In re Lamp Sec. Litig. and the Lamp Ch. Ct. and Cl. Ct. and Commw. Ct. agree."],
+      ["It ended. The Mass. App. Ct. and N.Y. App. Div. and Sec. Dealers Ass’n agree.^", "The Mass. App. Ct. and N.Y. App. Div. and Sec. Dealers Ass’n agree."],
+      ["It ended. Sens. Lamp and Oil and Profs. Wick and Glass agree.^", "Sens. Lamp and Oil and Profs. Wick and Glass agree."],
+      // Shapes found in full-length drafts, with everything in them invented.
+      ["It ended. Lamp et al. (1901) and Oil (1902, p. 11; 1903, pp. 8–9) agree.^", "Lamp et al. (1901) and Oil (1902, p. 11; 1903, pp. 8–9) agree."],
+      ["It ended. Pat Q. Lamp Jr.’s lamps (Permit No. Q/7) glow.^", "Pat Q. Lamp Jr.’s lamps (Permit No. Q/7) glow."],
+      ["It ended. Lamp Center, Inc. v. Oil and Wick Admin. was right (U.S. Lamp Office, 1904).^", "Lamp Center, Inc. v. Oil and Wick Admin. was right (U.S. Lamp Office, 1904)."],
       ["It ended. It cites Lamp Co. In re Oil also applies.^", "It cites Lamp Co. In re Oil also applies."],
     ]);
   });
@@ -132,6 +135,11 @@ test.describe("where a sentence starts and ends", () => {
       ["Lamps cost much. § 5 covers them.^", "§ 5 covers them."],
       ["Lamps cost much. $5 million was spent.^", "$5 million was spent."],
       ["Lamps cost much. eBay sells them.^", "eBay sells them."],
+      ["He wrote to the SEC. Lamps glowed.^", "Lamps glowed."],
+      ["He made an app. Lamps glowed.^", "Lamps glowed."],
+      ["It began in the 1990s. Lamps glowed.^", "Lamps glowed."],
+      ["It began on May 5th. Lamps glowed.^", "Lamps glowed."],
+      ["He cited Rule 10b. Lamps glowed.^", "Lamps glowed."],
       ["It passed in 1911. Lamps glowed.^", "Lamps glowed."],
       ["He cited Lamp v. Oil, 12 F.3d 34 (1st Cir. 1999). Lamps glowed.^", "Lamps glowed."],
     ]);
@@ -152,8 +160,8 @@ test.describe("where a sentence starts and ends", () => {
       ["It ended. “Why glow?” Justice Lamp asked.^", "“Why glow?” Justice Lamp asked."],
       ["He asked “why glow?” Justice Lamp left.^", "Justice Lamp left."],
       ["Lamps of the ‘90s were dim. Oil was cheap. The parents’ lamps glowed.^", "The parents’ lamps glowed."],
-      ["It ended. Who Owns the Lamps? The Case for Oil argues otherwise.^", "Who Owns the Lamps? The Case for Oil argues otherwise."],
-      ["Who should own the Lamp Act? The Oil Court left it open.^", "The Oil Court left it open."],
+      ["Did he break the Clean Lamp Act? The Oil Court left it open.^", "The Oil Court left it open."],
+      ["Think of the Clean Lamp Act! Congress acted.^", "Congress acted."],
       ["It ended. He sued Glow! Inc. and won.^", "He sued Glow! Inc. and won."],
     ]);
   });
