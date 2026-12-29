@@ -29,7 +29,8 @@ and `test-browser` in Word in a web browser.
 8. **FN 1:** reply to the comment. Then resolve that comment.
 9. **FN 5, source 1:** split it in two. Right-click in the row, choose Insert, then Insert Below (or Insert Row
    Below). Type "second half" on the left of the new row and paste a screenshot on the right.
-10. **FN 3:** cut the screenshot from source 1 and paste it into source 2, under the one that is there.
+10. **FN 3:** cut the screenshot from source 1. In source 2, click just to the right of its screenshot, press Enter,
+    and paste. Both screenshots should now be there. (If you click on a picture and paste, Word replaces it.)
 11. **FN 7, Notes:** cut the note, and paste it into the Notes of FN 6.
 12. **Save and close.** Wait until Word says it is saved.
 

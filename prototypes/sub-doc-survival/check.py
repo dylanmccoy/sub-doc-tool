@@ -133,7 +133,7 @@ class SubDoc:
         utc = {e.get(CEX + "durableId"): e.get(CEX + "dateUtc") for e in cex.iter(CEX + "commentExtensible")} if cex is not None else {}
         for c in root.iter(W + "comment"):
             ps = list(c.iter(W + "p")); para = ps[-1].get(W14 + "paraId") if ps else None; i = c.get(W + "id"); s = state.get(para); entry, row = self.where.get(i, (None, None))
-            self.comments.append(dict(author=c.get(W + "author"), date=c.get(W + "date"), text=" / ".join(clean(words(p)) for p in ps), para=para, durable=durable.get(para), utc=utc.get(durable.get(para)),
+            self.comments.append(dict(author=c.get(W + "author"), date=c.get(W + "date"), text=" / ".join(filter(None, (clean(words(p)) for p in ps))), para=para, durable=durable.get(para), utc=utc.get(durable.get(para)),
                  done=s is not None and s.get(W15 + "done") in ("1", "true"), parent=s.get(W15 + "paraIdParent") if s is not None else None, entry=entry, row=row, placed=i in self.where, anchor=clean(self.anchors.get(i, ""))))
         by = {c["para"]: c for c in self.comments}
         for c in self.comments: p = by.get(c["parent"]); c["replyTo"] = p["text"] if p else None
@@ -193,7 +193,7 @@ def compare(old, new):
             if any(p in x["pictures"] for x in rows):
                 if everywhere[p] > 1: say("Sourcing", "DOUBLED", f"{name}: screenshot appears {everywhere[p]} times")
             elif everywhere[p]: say("Sourcing", "MOVED", f"{name}: screenshot is now in {place(p)}")
-            else: say("Sourcing", "MISSING", f"{name}: screenshot" + (" (a different picture is there; Word may have compressed it, so look)" if any(x["pictures"] for x in rows) else ""))
+            else: say("Sourcing", "MISSING", f"{name}: screenshot" + (" (a new picture is there: it was replaced, or Word compressed it, so look)" if any(q not in home for x in rows for q in x["pictures"]) else f" (another row's screenshot is there now, so it was probably pasted over)" if any(x["pictures"] for x in rows) else ""))
         for p in (p for x in rows for p in x["pictures"]):
             if p.startswith("not saved"): say("Sourcing", "MISSING", f"{name}: a picture is {p}")
             elif p not in home: say("Sourcing", "ADDED", f"{name}: screenshot {p}")

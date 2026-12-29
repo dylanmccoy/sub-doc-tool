@@ -10,7 +10,7 @@ Everything in it is invented. The test sub doc is `tests/fixtures/test-sub-doc.d
   every name and date. It needs only Python, and never changes a file.
 - [CHECKLIST.md](CHECKLIST.md) is for the people doing #5 Run the survival test in the real SharePoint setup.
 - `python make.py` builds the test sub doc again (needs Windows and `python-docx xlsxwriter pillow`). Don't do that
-  during #5: the checker compares against the copy in `tests/fixtures`.
+  during that test: the checker compares against the copy in `tests/fixtures`.
 - `pwsh -File word_edits.ps1 <folder>` edits copies in real desktop Word. `python damage.py` breaks copies on
   purpose, to show that the checker notices.
 
@@ -25,7 +25,8 @@ Everything in it is invented. The test sub doc is `tests/fixtures/test-sub-doc.d
 
 ## What desktop Word did (Windows, version 16.0.20625)
 
-Done by a script driving Word, on copies of the file, each saved in Word and then checked.
+Done by a script driving Word, on ten copies of the file, each saved in Word and then checked. A person also opened
+the file, pasted a screenshot, set a date, cut and pasted a screenshot between rows, replied to a comment and saved.
 
 - **Saving, typing names, dates and notes, adding a screenshot, replying, resolving, reopening and commenting:**
   the record, both markers, every screenshot and every comment came through. Comments kept their IDs and exact times.
@@ -37,8 +38,12 @@ Done by a script driving Word, on copies of the file, each saved in Word and the
 - **Wiping the left cell, or deleting its "Source 1 of 1" line, removes both markers.** The screenshot stays, in a row
   the tool can no longer identify from its markers.
 - **Word makes up a year.** The v3 date shows no year. When someone types "Oct 9", Word stores a full date with
-  a year nobody chose. The date should show its year.
+  a year nobody chose, and nothing on the page shows which year it is. The date should show its year.
+- **Pasting onto a screenshot replaces it.** Clicking a picture selects it, so the next paste overwrites it, and Word
+  gives no warning. This happened in the hand test, and the checker named the lost screenshot.
+- **Match comments by their durable ID.** When a commented screenshot was cut and pasted, its comment and replies went
+  with it. The comment kept its durable ID but got a new paragraph ID.
 - **A name or date typed in place of its prompt replaces the prompt**, because each is a real blank control.
 
-Not covered here: Word on a Mac, Word in a browser, SharePoint, two people at once, and real cut and paste. #5 covers
-those.
+Not covered here: Word on a Mac, Word in a browser, SharePoint, and two people at once. #5 Run the survival test in
+the real SharePoint setup covers those.
