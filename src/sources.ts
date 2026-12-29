@@ -39,7 +39,7 @@ function startsSource(stretches: Stretch[], i: number): boolean {
   return next !== stretch.outline && (isCitation(next, "signal") || (NAMES_A_SOURCE.test(next) && !/^(?:accord|contra)/i.test(stretch.outline)));
 }
 
-/** What shows that a stretch is meant as a citation, besides its form: a signal of its own, or the rest of its sentence. */
+/** What shows that a stretch is meant as a citation, besides its form: a signal of its own, or what it stands next to. */
 type Support = "signal" | "sentence" | undefined;
 const supportFor = ({ outline, cites }: Stretch, afterSignal: string): Support =>
   afterSignal !== outline ? "signal" : cites ? "sentence" : undefined;
