@@ -43,6 +43,7 @@ test.describe("marks beside punctuation, quotation marks and each other", () => 
     ["He said^ “stop”^ and left.", ["He said", "“stop”"], "He said “stop” and left."],
     ['He said^ "stop"^ and left.', ["He said", '"stop"'], 'He said "stop" and left.'],
     ["Lamps (new^ and old^) glow.^", ["Lamps (new", "and old)", "glow."], "Lamps (new and old) glow."],
+    ["Lamps (new^ and old^), like oils, glow.^", ["Lamps (new", "and old),", "like oils, glow."], "Lamps (new and old), like oils, glow."],
     ["Lamps^ (new and old) glow.^", ["Lamps", "(new and old) glow."], "Lamps (new and old) glow."],
     ["Lamps glow^—but dim.^", ["Lamps glow", "—but dim."], "Lamps glow—but dim."],
     ["Lamps glow. ^", ["Lamps glow."], "Lamps glow."],
@@ -65,5 +66,97 @@ test.describe("marks beside punctuation, quotation marks and each other", () => 
   test("a mark typed by the author doesn't end an ATL, because it has no entry", () => {
     const body = p(t("Lamps"), customFn(1), t(" glow."), fn(2));
     expect(readDraft(buildDraft({ body, footnotes: { 1: "Note.", 2: "Id." } })).footnotes[0]!.atl).toBe("Lamps glow.");
+  });
+});
+
+test.describe("where a sentence starts and ends", () => {
+  /** Each text has one mark, "^", and its sentence is expected in full. */
+  const check = (cases: [text: string, fullSentence: string][]) => {
+    for (const [text, fullSentence] of cases) {
+      test(text, () => expect(read(text)[0]![1]).toBe(fullSentence));
+    }
+  };
+
+  test.describe("a period in an abbreviation or citation doesn't end it", () => {
+    check([
+      ["It ended. The case of Lamp v. Oil changed that.^", "The case of Lamp v. Oil changed that."],
+      ["It ended. The case of Lamp v. The Oil Trust changed that.^", "The case of Lamp v. The Oil Trust changed that."],
+      ["It ended. The U.S. Lamp Court sat.^", "The U.S. Lamp Court sat."],
+      ["It ended. The U. S. Lamp Court sat.^", "The U. S. Lamp Court sat."],
+      ["It ended. Id. at 7 applies, as does Id. Part II.^", "Id. at 7 applies, as does Id. Part II."],
+      ["It ended. Lamp Act No. 5 and Docket No. LV-12 apply.^", "Lamp Act No. 5 and Docket No. LV-12 apply."],
+      ["It ended. Under U.S. Const. art. IV and amend. XIV lamps glow.^", "Under U.S. Const. art. IV and amend. XIV lamps glow."],
+      ["It ended. Under U.S. CONST. AMEND. XIV lamps glow.^", "Under U.S. CONST. AMEND. XIV lamps glow."],
+      ["It ended. In Lamp v. Oil, 12 F. Supp. 2d 34, 56 (D. Mass. 1999), it glowed.^", "In Lamp v. Oil, 12 F. Supp. 2d 34, 56 (D. Mass. 1999), it glowed."],
+      ["It ended. In 9 Minn. J. Int’l L. 1 and 8 Va. Env’t L.J. 2 it glowed.^", "In 9 Minn. J. Int’l L. 1 and 8 Va. Env’t L.J. 2 it glowed."],
+      ["It ended. In 12 Zorb. Lamprep. 34 it glowed.^", "In 12 Zorb. Lamprep. 34 it glowed."],
+      ["It ended. Acme Mfg. Co. and Lamp Indus. Inc. and Oil Grp. Ltd. agreed.^", "Acme Mfg. Co. and Lamp Indus. Inc. and Oil Grp. Ltd. agreed."],
+      ["It ended. See 5 Lamp Code app. A and pt. B and ch. 3.^", "See 5 Lamp Code app. A and pt. B and ch. 3."],
+      ["It ended. Many colors, e.g. The Red Lamp, i.e. Red, cf. Blue, glow.^", "Many colors, e.g. The Red Lamp, i.e. Red, cf. Blue, glow."],
+      ["It ended. Dr. He and Prof. J.R. Lamp Jr. and Sen. Oil met on Sept. 5.^", "Dr. He and Prof. J.R. Lamp Jr. and Sen. Oil met on Sept. 5."],
+      ["It ended. By Lamp et al. Oil glows at 5 p.m. Eastern time.^", "By Lamp et al. Oil glows at 5 p.m. Eastern time."],
+      // Shapes found in full-length drafts, with invented words.
+      ["It ended. Lamp et al. (2010) and Oil (1974, p. 76; 1975, pp. 4–5) agree.^", "Lamp et al. (2010) and Oil (1974, p. 76; 1975, pp. 4–5) agree."],
+      ["It ended. Pat Q. Lamp Jr.’s lamps (Project No. LV.02.1/00) glow.^", "Pat Q. Lamp Jr.’s lamps (Project No. LV.02.1/00) glow."],
+      ["It ended. Lamp Center, Inc. v. Oil and Wick Admin. was right (U.S. Department of Lamps, 1999).^", "Lamp Center, Inc. v. Oil and Wick Admin. was right (U.S. Department of Lamps, 1999)."],
+      ["It ended. It cites Lamp Co. In re Oil also applies.^", "It cites Lamp Co. In re Oil also applies."],
+    ]);
+  });
+
+  test.describe("an abbreviation or a short word can also be the last word", () => {
+    check([
+      ["He moved to the U.S. The lamps glowed.^", "The lamps glowed."],
+      ["He sued Lamp Co. In 1911 it closed.^", "In 1911 it closed."],
+      ["He sued Lamp Co. It closed.^", "It closed."],
+      ["He sold oil, wicks, etc. However, lamps glowed.^", "However, lamps glowed."],
+      ["He sued Lamp Co. See Oil Act.^", "See Oil Act."],
+      ["He saw Exhibit A. A lamp glowed.^", "A lamp glowed."],
+      ["He lit it in Part I. Lamps glowed.^", "Lamps glowed."],
+      ["He wrote to the FTC. Lamps glowed.^", "Lamps glowed."],
+      ["He left at 5 p.m. She stayed.^", "She stayed."],
+      ["The answer was no. Lamps glowed.^", "Lamps glowed."],
+      ["It was a work of art. Lamps glowed.^", "Lamps glowed."],
+      ["Oil sued me. Lamps glowed.^", "Lamps glowed."],
+      ["He could not see. Lamps glowed.^", "Lamps glowed."],
+      ["He lit it in Part IV. Lamps glowed.^", "Lamps glowed."],
+      ["It passed in 1911. Lamps glowed.^", "Lamps glowed."],
+      ["He cited Lamp v. Oil, 12 F.3d 34 (1st Cir. 1999). Lamps glowed.^", "Lamps glowed."],
+    ]);
+  });
+
+  test.describe("a quotation or a bracket is not cut in the middle", () => {
+    check([
+      ["It ended. The act says “Lamps glow. Oils burn.”^ Wicks last.", "The act says “Lamps glow. Oils burn.”"],
+      ["It ended. The act says “Lamps glow.^ Oils burn.” Wicks last.", "The act says “Lamps glow. Oils burn.”"],
+      ['It ended. The act says "Lamps glow. Oils burn."^ Wicks last.', 'The act says "Lamps glow. Oils burn."'],
+      ["It ended. The act says ‘Lamps glow. Oil’s hot.’^ Wicks last.", "The act says ‘Lamps glow. Oil’s hot.’"],
+      ["It ended. The act (passed in May. Repealed in June.) glows.^", "The act (passed in May. Repealed in June.) glows."],
+      ["The act says “Lamps glow. Oils burn.” Wicks last.^", "Wicks last."],
+      ["The act says “Lamps glow.” (Oils burn.) Wicks last.^", "Wicks last."],
+      ["“Lamps glow. Oils burn. Wicks last.^", "Wicks last."],
+      ["Lamps glow.” Oils burn. Wicks last.^", "Wicks last."],
+      ["“Lamps glow. Oils burn. The act says “Wicks last.”^", "The act says “Wicks last.”"],
+      ["It ended. “Why glow?” Justice Lamp asked.^", "“Why glow?” Justice Lamp asked."],
+      ["He asked “why glow?” Justice Lamp left.^", "Justice Lamp left."],
+      ["It ended. He sued Glow! Inc. and won.^", "He sued Glow! Inc. and won."],
+    ]);
+  });
+
+  test.describe("words left out of a quotation", () => {
+    check([
+      ["It ended. Lamps . . . Oil . . . glow.^", "Lamps . . . Oil . . . glow."],
+      ["It ended. Lamps ... Oil … Wicks glow.^", "Lamps ... Oil … Wicks glow."],
+      ["Lamps glow. . . . Oils burn.^", "Oils burn."],
+      ["Lamps glow.... Oils burn.^", "Oils burn."],
+    ]);
+  });
+
+  test.describe("a mark can stand where the space should be", () => {
+    check([
+      ["Lamps glow.^Oils burn.", "Lamps glow."],
+      ["Lamps glow.”^Oils burn.", "Lamps glow.”"],
+      ["The U.S.^Lamp Act glows.", "The U.S.Lamp Act glows."],
+      ["Lamps glow.^ [O]ils burn.", "Lamps glow."],
+    ]);
   });
 });
