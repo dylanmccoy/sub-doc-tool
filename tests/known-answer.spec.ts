@@ -235,7 +235,9 @@ test.describe("the invented pair", () => {
 
   test("the key gives the sentence and ATL of every footnote", () => {
     for (const [docx, { footnotes }] of [[pair.round1, pair.key.round1], [pair.round2, pair.key.round2]] as const) {
-      expect(readDraft(docx).footnotes.map(({ fullSentence }) => fullSentence)).toEqual(footnotes.map(({ sentence }) => sentence));
+      expect(readDraft(docx).footnotes.map(({ fullSentence, atl }) => [fullSentence, atl])).toEqual(
+        footnotes.map(({ sentence, atl }) => [sentence, atl]),
+      );
       expect(readAll(docx, footnotes.map(({ sentence }) => sentence!)).map(({ atl }) => atl)).toEqual(footnotes.map(({ atl }) => atl));
     }
   });
