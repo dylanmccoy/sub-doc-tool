@@ -44,7 +44,7 @@ test("article comments on the text, on a mark, on tracked changes and in a footn
   for (const text of words) expect(everything).not.toContain(text);
 });
 
-test("no comment from the invented drafts is in their sub docs", () => {
+test("no article comment from the invented drafts is in their sub docs", () => {
   const { round1, round2, key } = buildPair(invented);
   for (const [draft, { comments }] of [[round1, key.round1], [round2, key.round2]] as const) {
     const seen = JSON.stringify(readBack(createSubDoc({ draft }).subDoc));

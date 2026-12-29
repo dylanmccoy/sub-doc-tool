@@ -5,6 +5,7 @@ export interface Format {
   allCaps?: true;
   smallCaps?: true;
   strikethrough?: true;
+  doubleStrikethrough?: true;
   /** Word's name for the kind of line, such as "single". */
   underline?: string;
   position?: "superscript" | "subscript";

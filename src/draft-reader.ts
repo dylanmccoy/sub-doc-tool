@@ -69,7 +69,7 @@ export function readDraft(bytes: Uint8Array): Draft {
   }
 
   if (footnotes.length === 0) {
-    const allDeleted = customMarks === 0 && elements(file.document, "footnoteReference").length > 0;
+    const allDeleted = hasTrackedChanges(file.document) && elements(file.document, "footnoteReference").length > 0;
     throw new LeadError(whyNoFootnotes(customMarks > 0, hasEndnotes, allDeleted));
   }
 

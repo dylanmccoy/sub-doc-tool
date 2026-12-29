@@ -11,12 +11,13 @@ const WORD_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingm
 const escape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** Word needs these in this order. */
-const formatting = ({ bold, italic, allCaps, smallCaps, strikethrough, underline, position }: Format) =>
+const formatting = ({ bold, italic, allCaps, smallCaps, strikethrough, doubleStrikethrough, underline, position }: Format) =>
   (bold ? "<w:b/>" : "") +
   (italic ? "<w:i/>" : "") +
   (allCaps ? "<w:caps/>" : "") +
   (smallCaps ? "<w:smallCaps/>" : "") +
   (strikethrough ? "<w:strike/>" : "") +
+  (doubleStrikethrough ? "<w:dstrike/>" : "") +
   (underline ? `<w:u w:val="${escape(underline)}"/>` : "") +
   (position ? `<w:vertAlign w:val="${position}"/>` : "");
 const run = (text: string, format: Format) => {

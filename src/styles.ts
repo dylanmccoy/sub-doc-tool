@@ -3,7 +3,7 @@ import type { Format } from "./formatted-text";
 import { attr, childElements, elements, findW, valOf, W } from "./word-file";
 
 /** Settings that are on or off. In styles, they can cancel each other out. */
-const TOGGLES = ["b", "i", "caps", "smallCaps", "strike", "vanish"] as const;
+const TOGGLES = ["b", "i", "caps", "smallCaps", "strike", "dstrike", "vanish"] as const;
 type Toggle = (typeof TOGGLES)[number];
 /** What one place, such as a style, says about formatting. A setting it doesn't mention is missing. */
 type Settings = Partial<Record<Toggle, boolean> & Record<"u" | "vertAlign", string>>;
@@ -76,6 +76,7 @@ export class Styles {
         ...(isSet("caps") && { allCaps: true }),
         ...(isSet("smallCaps") && { smallCaps: true }),
         ...(isSet("strike") && { strikethrough: true }),
+        ...(isSet("dstrike") && { doubleStrikethrough: true }),
         ...(u && u !== "none" && { underline: u }),
         ...((vertAlign === "superscript" || vertAlign === "subscript") && { position: vertAlign }),
       },

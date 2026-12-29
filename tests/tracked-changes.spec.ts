@@ -66,6 +66,11 @@ test("a draft whose footnotes were all deleted says so", () => {
   );
 });
 
+test("a footnote mark the tool can't read isn't called deleted when nothing was tracked", () => {
+  const box = `<w:r><w:drawing><wp:anchor><w:txbxContent>${p(t("Lamps glow."), fn(1))}</w:txbxContent></wp:anchor></w:drawing></w:r>`;
+  expect(() => readDraft(buildDraft({ body: p(box), footnotes }))).toThrow(/^This draft has no Word footnotes/);
+});
+
 test("a deleted endnote isn't reported", () => {
   const body = p(t("Lamps glow."), fn(1), tracked("del", '<w:r><w:endnoteReference w:id="1"/></w:r>'));
   expect(readDraft(buildDraft({ body, footnotes })).warnings).toEqual([NOTICE]);

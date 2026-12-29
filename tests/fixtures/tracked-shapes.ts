@@ -138,6 +138,19 @@ export const trackedShapes: TrackedShape[] = [
     [[1, "Lamps glow at night.", "One."], [2, "Lamps glow at night.", "Two."]],
   ),
   shape(
+    "a deleted section break at the end of the article",
+    p(parMark("del", { section: section('<w:numStart w:val="9"/>') }), t("Lamps glow."), fn(1)) + section(),
+    [[1, "Lamps glow.", "One."]],
+  ),
+  shape(
+    "a paragraph joined to a section break that was kept",
+    p(parMark("del"), t("Lamps glow."), fn(1)) +
+      p(`<w:pPr>${section('<w:numStart w:val="9"/>')}</w:pPr>`, tracked("del", gone("Gone."))) +
+      p(t("The end.")) +
+      section(),
+    [[9, "Lamps glow.", "One."]],
+  ),
+  shape(
     "changed footnote settings, which are the ones that count",
     p(t("Lamps glow."), fn(1)) +
       `<w:sectPr><w:footnotePr><w:numStart w:val="5"/></w:footnotePr><w:sectPrChange ${by()}>${section('<w:numStart w:val="9"/>')}</w:sectPrChange></w:sectPr>`,

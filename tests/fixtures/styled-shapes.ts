@@ -1,8 +1,9 @@
 /**
  * Formatting that comes from styles, with what Word shows for it. Each answer was checked against desktop Word. The
- * formatting is written as Word's own names, in the order b, i, caps, smallCaps, strike, u, vertAlign.
+ * formatting is written as Word's own names, in the order b, i, caps, smallCaps, strike, dstrike, u, vertAlign.
  */
-import { fn, p, parStyle, type DraftParts } from "./draft";
+import { fn, p, parStyle, t, type DraftParts } from "./draft";
+import { gone, parMark, tracked } from "./tracked-shapes";
 
 const style = (type: "paragraph" | "character", id: string, format: string, basedOn = "") =>
   `<w:style w:type="${type}" w:styleId="${id}"><w:name w:val="${id}"/>${basedOn && `<w:basedOn w:val="${basedOn}"/>`}` +
@@ -37,6 +38,13 @@ const shape = (name: string, paragraph: string, run: string, format: string, def
     styles: (defaults && `<w:docDefaults><w:rPrDefault><w:rPr>${defaults}</w:rPr></w:rPrDefault></w:docDefaults>`) + stylesWith(normal),
   },
 });
+/** Paragraphs that are joined, because the ends of all but the last were deleted. */
+const joined = (name: string, format: string, ...paragraphs: string[]): StyledShape => ({
+  name,
+  format,
+  parts: { body: paragraphs.join("") + p(t("The end.")), footnotes: { 1: "One." }, styles: stylesWith("") },
+});
+const deletedText = tracked("del", gone("Gone."));
 const uses = (id: string) => `<w:rStyle w:val="${id}"/>`;
 
 export const styledShapes: StyledShape[] = [
@@ -59,8 +67,19 @@ export const styledShapes: StyledShape[] = [
   shape("superscript from a character style", "Normal", uses("Raised"), "vertAlign=superscript"),
   shape("superscript from a character style, undone in the text", "Normal", uses("Raised") + '<w:vertAlign w:val="baseline"/>', ""),
   shape("subscript and strikethrough", "Normal", '<w:strike/><w:vertAlign w:val="subscript"/>', "strike vertAlign=subscript"),
+  shape("double strikethrough", "Normal", "<w:dstrike/>", "dstrike"),
   shape("a paragraph that uses the default style", "Normal", "", "i", "", "<w:i/>"),
   shape("a paragraph style that the file doesn't have, which means the default one", "Missing", "", "i", "", "<w:i/>"),
+  joined("text joined to a heading, which gives it its style", "b", p(parMark("del"), t("Lamps"), fn(1)), p(parStyle("BoldPar"), t(" glow."))),
+  joined("text joined to a heading whose own words were deleted", "b", p(parMark("del"), t("Lamps"), fn(1), t(" glow.")), p(parStyle("BoldPar"), deletedText)),
+  joined("a heading joined to text whose own words were deleted", "", p(parMark("del", { style: "BoldPar" }), t("Lamps"), fn(1), t(" glow.")), p(deletedText)),
+  joined(
+    "text joined to a paragraph after a deleted heading",
+    "u=single",
+    p(parMark("del"), t("Lamps"), fn(1)),
+    p(parMark("del", { style: "BoldPar" }), deletedText),
+    p(parStyle("UnderlinedPar"), t(" glow.")),
+  ),
   shape("the document's default", "Normal", "", "b", "<w:b/>"),
   shape("the document's default with a bold character style", "Normal", uses("Bold"), "b", "<w:b/>"),
   shape("the document's default with a character style that isn't bold", "Normal", uses("NotBold"), "", "<w:b/>"),
