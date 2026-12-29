@@ -277,10 +277,10 @@ test.describe("the invented pair", () => {
     expect(formatted).toBeGreaterThan(20);
   });
 
-  test("the tool finds every source, because it is plain where each one ends", () => {
-    for (const [docx, footnotes] of [[pair.round1, pair.key.round1.footnotes.map(({ sources }) => sources)], [pair.round2, pair.key.round2.footnotes.map(texts)]] as const) {
-      expect(readDraft(docx).footnotes.map(({ sources }) => sources.map(({ text }) => text.trim()))).toEqual(footnotes);
-    }
+  test("the tool divides the footnotes that show what they cite, and keeps the others whole", () => {
+    // Most of the others are like "Patrol Log 10 (1842); Night Watch Returns 6 (1843)", which could be a list of numbers.
+    const divided = [pair.round1, pair.round2].map((docx) => readDraft(docx).footnotes.filter(({ sources }) => sources.length > 1).map(({ number }) => number));
+    expect(divided).toEqual([[3, 16, 35], [4, 15, 36]]);
   });
 
   test("the key gives the sentence and ATL of every footnote", () => {

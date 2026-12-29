@@ -6,34 +6,51 @@ import { findSentences, type Span } from "./sentences";
  * Divides a footnote into the sources it cites. Put back together, they are exactly the text that came in.
  *
  * Citations vary too much for rules to be certain, and a wrong split is worse than none. So a source ends only at a
- * semicolon between two complete citations, or at the end of one when the next sentence starts with a signal. Anything
- * else is kept together.
+ * semicolon between two complete citations that can't belong to one title, or at the end of one when the next sentence
+ * starts with a signal. Anything else is kept together.
  */
 export function splitSources(btl: FormattedText): FormattedText[] {
-  const parts = findParts(btl.text);
-  const starts = parts.filter((part, i) => i > 0 && startsSource(parts[i - 1]!, part)).map(({ start }) => start);
+  const stretches = findStretches(btl.text);
+  const starts = stretches.filter((_, i) => i > 0 && startsSource(stretches, i)).map(({ start }) => start);
   return [0, ...starts].map((start, i) => slice(btl, start, starts[i] ?? btl.text.length));
 }
 
 /** A stretch of a footnote, up to a semicolon or the end of a sentence. */
-interface Part {
+interface Stretch {
   start: number;
   /** What comes before it. */
   follows: "semicolon" | "sentence";
   outline: string;
-  /** Its sentence has had a signal, so what follows is meant as a citation. */
-  hasSignal: boolean;
+  /** Its sentence has had a signal or a certain citation, so what looks like a citation is meant as one. */
+  cites: boolean;
   /** Its sentence uses the signal "Compare", so a semicolon can separate two things that are compared. */
   compares: boolean;
 }
 
-function startsSource(before: Part, part: Part): boolean {
-  if (!isCitation(afterSignals(before.outline), before.hasSignal)) return false;
-  const next = part.outline.replace(FIRST_SIGNAL, "");
-  if (part.follows === "semicolon") return !part.compares && !HAS_REGISTER_TITLE.test(next) && isCitation(next, part.hasSignal);
+function startsSource(stretches: Stretch[], i: number): boolean {
+  const [before, stretch] = [stretches[i - 1]!, stretches[i]!];
+  const cited = afterSignals(before.outline);
+  if (!isCitation(cited, before.cites)) return false;
+  const next = withoutSignal(stretch);
+  if (stretch.follows === "semicolon") return !stretch.compares && isCitation(next, stretch.cites) && !canShareTitle(cited, stretches.slice(i));
   // "Accord" can also be the subject of a sentence.
-  return next !== part.outline && (isCitation(next, true) || (NAMES_A_SOURCE.test(next) && !/^(?:accord|contra)/i.test(part.outline)));
+  return next !== stretch.outline && (isCitation(next, true) || (NAMES_A_SOURCE.test(next) && !/^(?:accord|contra)/i.test(stretch.outline)));
 }
+
+/**
+ * Whether what is cited could be the start of a title with semicolons in it, which ends in a later stretch: "Lamp Order No. 5;
+ * Oil Order No. 6; Final Rule, 34 Lamp Reg. 5". The less a citation shows where it was published, the more could follow.
+ */
+function canShareTitle(cited: string, rest: Stretch[]): boolean {
+  // A title goes no further than the end of the sentence, or a signal in lowercase.
+  const end = rest.findIndex((stretch) => stretch.follows === "sentence" || (/^\p{Ll}/u.test(stretch.outline) && withoutSignal(stretch) !== stretch.outline));
+  const later = rest.slice(0, end < 0 ? undefined : end).map(withoutSignal);
+  if (matches(PUBLISHED, cited)) return later.length > 0 && ENDS_TITLE.test(later[0]!);
+  if (matches(NUMBERED, cited)) return !later.every(hasNoTitle);
+  return later.some((outline) => ENDS_TITLE.test(outline) || !isCitation(outline, true));
+}
+
+const withoutSignal = ({ outline }: Stretch) => outline.replace(FIRST_SIGNAL, "");
 
 /** Explanatory text can lead up to a signal, as in "On lamps, see Lamp Act § 4". */
 function afterSignals(outline: string): string {
@@ -53,12 +70,12 @@ const LATER_SIGNAL = new RegExp(`(?<![\\p{L}\\p{N}.])(?:${SEE}(?:,?\\s*${EG})?|$
 /** The end of a sentence before a signal. In some styles the signal isn't capitalized: "Lamp (n 3) 4. cf Wick (n 5)". */
 const BEFORE_SIGNAL = new RegExp(`([.?!])["'”’)\\]]*\\s+(?=${SIGNAL})`, "giu");
 
-function findParts(text: string): Part[] {
+function findStretches(text: string): Stretch[] {
   const { enclosed, unclosedFrom } = findEnclosed(text);
   // After a bracket or quotation mark that never closes, nothing is certain.
   const isOutside = (at: number) => at < unclosedFrom && !enclosed.some(({ start, end }) => start < at && at < end);
 
-  const cuts = new Map<number, Part["follows"]>();
+  const cuts = new Map<number, Stretch["follows"]>();
   const sentences = findSentences(text, []).map(({ start }) => start);
   const signals = Array.from(text.matchAll(BEFORE_SIGNAL), ({ index, 0: match, 1: mark }) => ({ index, mark, start: index + match.length }))
     .filter(({ index, mark, start }) => mark !== "." || !isAbbreviation(text.slice(0, index), text.slice(start)))
@@ -72,15 +89,15 @@ function findParts(text: string): Part[] {
   }
 
   let compares = false;
-  let hasSignal = false;
+  let cites = false;
   const starts = [0, ...[...cuts.keys()].sort((a, b) => a - b)];
   return starts.map((start, i) => {
     const follows = cuts.get(start) ?? "sentence";
     const outline = outlineOf(text, { start, end: starts[i + 1] ?? text.length }, enclosed);
     const goesOn = follows === "semicolon";
     compares = (goesOn && compares) || /(?:^C|(?<!\p{L})c)ompare(?!\p{L})/u.test(outline);
-    hasSignal = (goesOn && hasSignal) || afterSignals(outline) !== outline;
-    return { start, follows, outline, hasSignal, compares };
+    cites = (goesOn && cites) || afterSignals(outline) !== outline || isCitation(outline, false);
+    return { start, follows, outline, cites, compares };
   });
 }
 
@@ -126,7 +143,7 @@ function findEnclosed(text: string): { enclosed: Span[]; unclosedFrom: number } 
 }
 
 /**
- * What a part says outside its brackets, quotation marks and links. Those become markers for what they show: "<note>" for a
+ * What a stretch says outside its brackets, quotation marks and links. Those become markers for what they show: "<note>" for a
  * cross-reference such as "(n 3)", "<case number>", "<year>" for a date, "<published>" for a year with a publisher, court
  * or edition, "<title>" for quotation marks, "<link>", and "()" for any other brackets.
  */
@@ -141,66 +158,74 @@ function outlineOf(text: string, { start, end }: Span, enclosed: Span[]): string
   return (outline + text.slice(at, end)).replace(/<?https?:\/\/[^\s>]+>?/g, "<link>").trim();
 }
 
-const MONTH = /(?<!\p{L})(?:Jan|Feb|Mar|Apr|May|June?|July?|Aug|Sept?|Oct|Nov|Dec)(?:\p{Ll}*|\.)(?!\p{L})/gu;
 function markerFor(enclosed: string): string {
   if (!/^[([]/.test(enclosed)) return "<title>";
   if (/^\(nn? \d/.test(enclosed)) return "<note>";
   if (/^\((?:App\.? )?[Nn]os?\.? \d/.test(enclosed)) return "<case number>";
   if (!/(?<!\d)(?:1[5-9]|20)\d\d(?!\d)/.test(enclosed)) return "()";
-  return /\p{Lu}|(?<!\p{L})edn?(?!\p{L})/u.test(enclosed.replace(MONTH, "")) ? "<published>" : "<year>";
+  if (/(?<!\p{L})(?:Press|Publish\p{Ll}+|edn?)(?!\p{L})/u.test(enclosed)) return "<publisher>";
+  return /\p{Lu}/u.test(enclosed.replace(MONTHS, "")) ? "<published>" : "<year>";
 }
 
+const MONTH = "(?<!\\p{L})(?:Jan|Feb|Mar|Apr|May|June?|July?|Aug|Sept?|Oct|Nov|Dec)(?:\\p{Ll}*|\\.)(?!\\p{L})";
+const MONTHS = new RegExp(MONTH, "gu");
 const NUMBER = "(?:\\p{Lu}?\\d|[IVXLC]+(?![\\p{L}\\p{N}]))";
 const NAME = "(?:\\p{Lu}[\\p{L}\\d.'’]*|&|\\d[a-z]+\\.?)";
 /** Up to eight names, one of them abbreviated. Without that, "1820 Lamp Rates 1821" would look like a reporter. */
 const ABBREVIATED = `(?=(?:\\s+[\\p{L}&'’]+){0,7}\\s+(?:\\p{L}[\\p{L}\\d'’]*\\.|\\p{Lu}{2}))(?:\\s+${NAME}){1,8}`;
-/** "34 Lamp Rep. 5", or "34 Lamp Rep. at 5". */
-const REPORTER = `(?<![\\p{L}\\p{N}.])\\d+${ABBREVIATED}\\s+(?:at\\s+\\*?)?\\d[\\d,]*(?!\\d|\\.\\d)`;
+/** "34 Lamp Rep. 5" or "34 Lamp Rep. at 5", but not the date "5 Nov. 1802". */
+const REPORTER = `(?<![\\p{L}\\p{N}.])\\d+(?!\\s+${MONTH})${ABBREVIATED}\\s+(?:at\\s+\\*?)?\\d[\\d,]*(?!\\d|\\.\\d)`;
 /** "42 U.S.C. § 5" and other law that is cited by a number in front. */
 const CODE =
   `\\d+(?:(?:\\s+${NAME}){1,8}\\s*(?:§+|\\s(?:pts?|chs?)\\.)\\s*\\d|\\s+(?:Cong\\.\\s+Rec|Fed\\.\\s+Reg|Stat)\\.\\s+\\p{Lu}?\\d)`;
 const SHORT_FORM = "(?:<note>|(?<!\\p{L})(?:[Ii]d\\.|[Ii]bid|[Ss]upra|[Ii]nfra)(?!\\p{L}))";
+const CASE = "(?:(?<!\\p{L})vs?\\.?\\s+\\p{Lu}|^In\\s+re\\s|^Ex\\s+parte\\s|^Matter\\s+of\\s)";
 const ACT = "(?<!\\p{L})(?:Acts?|Code|Laws?|Stats?|Const|Constitution|Regs?|Regulations?|Rules?|Restatement|Ordinances?|Statutes?|Charter|Convention|Treaty|Directive|C|R)(?!\\p{L})";
-const DIVISION = "(?:§+|¶+|(?:ss?|arts?|amends?|chs?|pts?|secs?|tit)\\.?\\s)";
+const DIVISION = "(?:§+|¶+|(?<!\\p{L})(?:ss?|arts?|amends?|chs?|pts?|secs?|tit)\\.?\\s)";
 
-/**
- * The forms of a complete citation. A name with a number or a date isn't one of them, because titles have those too, and
- * lists of places and people: "Lamps After 1808; Lessons for Oil" and "Mill Town (1802); Harbor Town (1803)".
- */
-const COMPLETE = [
-  // "Lamp, supra note 3, at 5", "id. at 5" or "Lamp (n 3) 5"
-  SHORT_FORM,
-  // "Lamp v. Oil, 34 Lamp Rep. 5", "In re Lamp, 34 Lamp Rep. 5" or "Lamp v Oil (App no 12/34)"
-  `(?:(?<!\\p{L})vs?\\.?\\s+\\p{Lu}|^In\\s+re\\s|^Ex\\s+parte\\s|^Matter\\s+of\\s).*(?:${REPORTER}|<case number>|\\sNos?\\.\\s*\\d)`,
-  "ECLI:|(?<!\\p{L})[CT]-\\d+/\\d",
-  // "Lamp, 34 Lamp Rep. at 5"
-  `^[^,]+,\\s+\\d+${ABBREVIATED}\\s+at\\s+\\*?\\d`,
+/** The forms that name a law, a case or a document by its number. A title can hold these: "Oils Under Lamp Act § 5; Final Rule". */
+const NUMBERED = [
   // "42 U.S.C. § 5" or "Lamp Act, 42 U.S.C. § 5"
-  `(?:^|^[^,]+,\\s+)${CODE}`,
+  `^(?:[^,]*${ACT}[^,]*,\\s+)?${CODE}`,
   // "Lamp Act § 5", "Lamp Act of 1802, ch. 4, § 5" or "U.S. Const. art. I"
   `^[^,]*${ACT}[^,]*(?:,\\s+${DIVISION}\\s*[\\p{L}\\d]+)*,?\\s*${DIVISION}\\s*${NUMBER}`,
   "(?:Fed|Ct)\\.\\s+R\\.\\s+(?:\\p{Lu}[\\p{L}.]*\\s+)*\\d",
   "(?:Pub\\.\\s+L|Rep|Doc|Res|Order)\\.?\\s+Nos?\\.\\s*\\d",
+  `${CASE}.*\\sNos?\\.\\s*\\d`,
+].map((form) => new RegExp(form, "u"));
+
+/** The forms that show where a source was published, or which earlier one is meant. */
+const PUBLISHED = [
+  // "Lamp, supra note 3, at 5", "id. at 5" or "Lamp (n 3) 5"
+  SHORT_FORM,
+  // "Lamp v. Oil, 34 Lamp Rep. 5", "In re Lamp, 34 Lamp Rep. 5" or "Lamp v Oil (App no 12/34)"
+  `${CASE}.*(?:${REPORTER}|<case number>)`,
+  "ECLI:|(?<!\\p{L})[CT]-\\d+/\\d",
+  // "Lamp, 34 Lamp Rep. at 5"
+  `^[^,]+,\\s+\\d+${ABBREVIATED}\\s+at\\s+\\*?\\d`,
   // "Jane Doe, Lamps, 34 Lamp L. Rev. 5". Without an author it could be the rest of a title.
   `^(?!(?:An?|The)\\s)[^,]+,\\s.+,\\s+${REPORTER}`,
   // "Jane Doe, “Lamps” (1802) 34 Lamp LJ 5", or a web page
-  "(?:^|,\\s+)<title>.*<(?:year|published|link)>",
-  ",.*<link>",
+  `(?:^|,\\s+)<title>.*(?:${REPORTER}|<link>|<(?:year|published)>\\s+\\d+\\s+\\p{Lu}[^,]*\\s\\d)`,
   // "Jane Doe, Lamps (Lamp Press 1802)"
-  ",.*<published>",
-  // "Harbor Ledger 14 (1802)"
-  "[\\p{L}.'’]\\s+(?:at\\s+)?\\d[\\d\\s,–-]*<(?:year|published)>",
+  ",.*<publisher>",
+  ",.*<link>",
   "^(?:Interview|Letter|E-?mail|Memorandum|Memo|Brief|Transcript)\\s.*<(?:year|published)>",
   // "Jane Doe, Lamps, Lamp Post, May 2, 1802, at A1"
   ",.*,\\s+\\p{Lu}\\p{Ll}+\\.?\\s+\\d+,\\s+\\d{4},\\s+at\\s",
 ].map((form) => new RegExp(form, "u"));
-/** "Jane Doe, Lamps (1802)", which is also how someone could list the dates of a mayor. */
-const COMPLETE_AFTER_SIGNAL = /,.*<year>/u;
+/**
+ * "Jane Doe, Lamps 4 (1802)". "Mill Town, Ohio 4 (1802)" looks the same, so it counts only once something else shows that
+ * the sentence cites sources.
+ */
+const DATED = new RegExp(`^(?!.*${CASE}).*,.*<(?:year|published)>`, "u");
 
 /** Enough to tell which source a sentence is about, whatever else it says. */
 const NAMES_A_SOURCE = new RegExp(`${SHORT_FORM}|<link>|ECLI:|${REPORTER}|(?<![\\p{L}\\p{N}])${CODE}`, "u");
-/** Titles in the Federal Register often have semicolons, so what comes before "Fed. Reg." can be the end of one. */
-const HAS_REGISTER_TITLE = /^(?!\d)(?!Exec\.).*Fed\.\s+Reg\./u;
+/** "Final Rule, 34 Lamp Reg. 5" or "Rehearing Denied, 34 Lamp Rep. 5" can be the end of a title, or more about a case. */
+const ENDS_TITLE = new RegExp(`^(?!.*${CASE})[^,]+,\\s+(?:(?!\\d+${ABBREVIATED}\\s+at\\s)${REPORTER}|Nos?\\.\\s)`, "u");
+const WITHOUT_TITLE = new RegExp(`^\\d|${SHORT_FORM}|${CASE}`, "u");
+const HAS_REPORTER = new RegExp(REPORTER, "u");
 
 /** How a citation can start: a name, a title in quotation marks, "id.", a code, or a treatise, as in "2 Doe, Lamps § 5". */
 const STARTS_CITATION = new RegExp(`^(?:\\p{Ll}?\\p{Lu}|<title>|${SHORT_FORM}|${CODE}|\\d+\\s+\\p{Lu}[^\\d,;]*,\\s+\\p{Lu})`, "u");
@@ -225,10 +250,14 @@ const CITATION_WORDS = setOf(
     "on grounds other overruled slip op dissenting concurring opinion opinions judgment de la le les du des der den van von und di da del do el y e et",
 );
 
+const matches = (forms: RegExp[], outline: string) => forms.some((form) => form.test(outline));
+const hasNoTitle = (outline: string) =>
+  isCitation(outline, false) && (WITHOUT_TITLE.test(outline) || (matches(NUMBERED, outline) && !HAS_REPORTER.test(outline)));
+
 /** Whether this is a complete citation and nothing else, except in brackets. */
-function isCitation(outline: string, hasSignal: boolean): boolean {
+function isCitation(outline: string, cites: boolean): boolean {
   if (!STARTS_CITATION.test(outline) || GOES_ON.test(outline)) return false;
-  if (!COMPLETE.some((form) => form.test(outline)) && !(hasSignal && COMPLETE_AFTER_SIGNAL.test(outline))) return false;
+  if (!matches([...NUMBERED, ...PUBLISHED], outline) && !(cites && DATED.test(outline))) return false;
   const words = outline.replace(/<[\p{Ll} ]+>/gu, "").match(/(?<![\p{L}\p{M}\p{N}.'’-])\p{Ll}[\p{L}\p{M}'’]*/gu) ?? [];
   return words.every((word) => CITATION_WORDS.has(word.replaceAll("’", "'")) || /^\p{Ll}\p{Lu}/u.test(word));
 }
