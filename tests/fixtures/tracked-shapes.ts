@@ -103,6 +103,11 @@ export const trackedShapes: TrackedShape[] = [
     [[1, "Lamps glow.", "One."], [2, "Lamps glow.", "Two."], [3, "The end.", "Three."]],
   ),
   shape(
+    "a table cell joined to the next one",
+    table(row([cell(p(parMark("del"), t("Lamps "), fn(1))), cell(p(t("glow."), fn(2)))])) + p(t("The end.")) + section(),
+    [[1, "Lamps glow.", "One."], [2, "Lamps glow.", "Two."]],
+  ),
+  shape(
     "a deleted table row, even when the text in it isn't marked",
     p(t("Lamps glow."), fn(1)) +
       table(row([cell(p(t("Kept."))), cell(p(t("Kept.")))]), row([cell(p(t("Gone."), fn(2))), cell(p(t("Gone.")))], tracked("del"))) +

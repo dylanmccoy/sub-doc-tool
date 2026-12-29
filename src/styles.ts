@@ -30,7 +30,7 @@ export class Styles {
   private readonly defaults: Settings;
   private readonly paragraph = new Map<string, Settings>();
   private readonly character = new Map<string, Settings>();
-  /** The style of a paragraph that doesn't name one. */
+  /** The style of a paragraph that names none, or one the file doesn't have. */
   private readonly defaultParagraph: string;
 
   constructor(styles: Document | undefined) {
@@ -57,7 +57,8 @@ export class Styles {
   /** The formatting of a run, and whether it is hidden text. */
   read(run: Element, paragraph: Element): { hidden: boolean; format: Format } {
     const own = readSettings(run);
-    const byParagraph = this.paragraph.get(valOf(findW(paragraph, "pPr"), "pStyle") ?? this.defaultParagraph) ?? {};
+    const named = this.paragraph.get(valOf(findW(paragraph, "pPr"), "pStyle") ?? "");
+    const byParagraph = named ?? this.paragraph.get(this.defaultParagraph) ?? {};
     const byCharacter = this.character.get(valOf(findW(run, "rPr"), "rStyle") ?? "") ?? {};
 
     // In Word, a character style that differs from the document's default turns the paragraph's setting around. So bold

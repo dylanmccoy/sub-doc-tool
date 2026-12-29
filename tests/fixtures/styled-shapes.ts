@@ -8,8 +8,8 @@ const style = (type: "paragraph" | "character", id: string, format: string, base
   `<w:style w:type="${type}" w:styleId="${id}"><w:name w:val="${id}"/>${basedOn && `<w:basedOn w:val="${basedOn}"/>`}` +
   `<w:rPr>${format}</w:rPr></w:style>`;
 
-const styles =
-  '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>' +
+const stylesWith = (normal: string) =>
+  `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:rPr>${normal}</w:rPr></w:style>` +
   style("paragraph", "BoldPar", "<w:b/>", "Normal") +
   style("paragraph", "PlainPar", '<w:b w:val="0"/>', "BoldPar") +
   style("paragraph", "UnderlinedPar", '<w:u w:val="single"/>') +
@@ -28,13 +28,13 @@ export interface StyledShape {
   format: string;
 }
 
-const shape = (name: string, paragraph: string, run: string, format: string, defaults = ""): StyledShape => ({
+const shape = (name: string, paragraph: string, run: string, format: string, defaults = "", normal = ""): StyledShape => ({
   name,
   format,
   parts: {
     body: p(parStyle(paragraph), `<w:r><w:rPr>${run}</w:rPr><w:t>Lamps</w:t></w:r>`, fn(1)),
     footnotes: { 1: "One." },
-    styles: (defaults && `<w:docDefaults><w:rPrDefault><w:rPr>${defaults}</w:rPr></w:rPrDefault></w:docDefaults>`) + styles,
+    styles: (defaults && `<w:docDefaults><w:rPrDefault><w:rPr>${defaults}</w:rPr></w:rPrDefault></w:docDefaults>`) + stylesWith(normal),
   },
 });
 const uses = (id: string) => `<w:rStyle w:val="${id}"/>`;
@@ -59,6 +59,8 @@ export const styledShapes: StyledShape[] = [
   shape("superscript from a character style", "Normal", uses("Raised"), "vertAlign=superscript"),
   shape("superscript from a character style, undone in the text", "Normal", uses("Raised") + '<w:vertAlign w:val="baseline"/>', ""),
   shape("subscript and strikethrough", "Normal", '<w:strike/><w:vertAlign w:val="subscript"/>', "strike vertAlign=subscript"),
+  shape("a paragraph that uses the default style", "Normal", "", "i", "", "<w:i/>"),
+  shape("a paragraph style that the file doesn't have, which means the default one", "Missing", "", "i", "", "<w:i/>"),
   shape("the document's default", "Normal", "", "b", "<w:b/>"),
   shape("the document's default with a bold character style", "Normal", uses("Bold"), "b", "<w:b/>"),
   shape("the document's default with a character style that isn't bold", "Normal", uses("NotBold"), "", "<w:b/>"),
