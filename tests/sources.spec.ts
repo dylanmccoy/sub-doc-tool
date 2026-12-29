@@ -44,6 +44,10 @@ test.describe("citations separated by semicolons are separate sources", () => {
     "Doe, 'The Lamp Act's \"Glow\" Rule: Do Lamps Glow? Did They Ever?' (1802) 4 Inv LJ 5; |Roe, 'Oils' in Poe (ed), Wicks (Lamp Press 1803) 5–6.",
     "Lamp v Oil (dec) (App no 12/34) ICT 5 May 1802 [6, 7]; |Joined Cases C-1/02 & C-2/02 Wick [1803] ECLI:EU:C:1803:2 [8]; |Glass (n 7) para 9 a contrario; |Wax (n 8) paras 1–2 & dissenting opinions.",
     "ibid; |Lamp (n 3).",
+    "Id.; |Roe, Oils 5 (1803); |supra note 3; |Ibid.; |Poe, Wicks 6 (1804).",
+    "47 L.F.R. pt. 73 (1820); |47 L.F.R. pt. 6 (1820); |Roe, Oils 5 (1803).",
+    "Doe, Lamps 4 (1802); |accord, e.g., Roe, Oils 5 (1803); |contra Poe, Wicks 6 (1804).",
+    "Jane Doe, The Lamp Accord, 12 Inv. L. Rev. 4 (1816); |John Roe, How Lamps Compare, 13 Inv. L.J. 5 (1817); |Poe, Wicks (1818).",
   ]);
 });
 
@@ -55,7 +59,9 @@ test.describe("a new sentence that starts with a signal starts a new source", ()
     "eg Lamp (n 3) 4. |See, eg Wick (n 5) 6; |Glass (n 7).",
     "Doe, Lamps 4 (1802). |See generally Roe, Oils (1803). |Accord Poe, Wicks 6 (1804). |Contra id. at 9.",
     "Doe, Lamps 4 (1802) (“They glow.”). |See, e.g., Roe, Oils 5 (1803).",
-    "Lamp v. Oil Co. |See Wick v. Glass Co., 2 Inv. Rep. 3 (1802).",
+    "Lamp v. Oil, 1 Inv. Rep. 2 (1801), aff’g Lamp v. Oil Co. |See Wick v. Glass Co., 2 Inv. Rep. 3 (1802).",
+    "Id. |See also Roe, Oils 5 (1803). |But see Lamp v. Oil, 1 Inv.3d 2 (2d Cir. 1802).",
+    "Doe, Lamps 4 (1802). |Contra, e.g., Roe, Oils 5 (1803). |See in particular Poe, Wicks 6 (1804).",
   ]);
 });
 
@@ -67,6 +73,7 @@ test.describe("semicolons inside brackets, quotations and explanatory text don't
     "Doe, 'Lamps 1 (1801); Wicks 2 (1802)' (1803) 4; |Roe, Oils 5 (1804).",
     "Doe, ‘Lamps 1 (1801); Wicks 2 (1802)’ (1803) 4; |Roe, Oils 5 (1804).",
     "Doe, 'Others' Lamps 1 (1801); Wicks 2 (1802)' (1803) 4.",
+    "Doe, Lamps 4 (1802) (discussing 1) the Lamp Act § 4; Oil Act § 5; and 2) Wick Act § 6).",
     "Lamps glowed; Congress taxed them. See Lamp Act (n 3) 4.",
     "Lamps glowed in Lamp (n 3); and dimmed in Wick (n 5).",
     "Lamps glowed in Lamp (n 3); Congress dimmed them in the Wick Act (n 5).",
@@ -97,6 +104,21 @@ test.describe("a footnote with no citation is one source with its whole text", (
 test.describe("sources are kept together when it isn't certain where one ends", () => {
   check([
     "Lamp Act 1802 (n 3) § 4; § 5; Schedule 2 (1803).",
+    // A title that isn't in quotation marks, with a semicolon in it.
+    "Jane Doe, The Great Lamp Fire of 1802; Its Causes and Legacy, 12 Inv. L. Rev. 4 (1850).",
+    "Jane Doe, Lamp Reform After 1808; Lessons for Oil Markets, 12 Inv. L. Rev. 4 (1850).",
+    "Jane Doe, Lamps at 50; Oils at 10, 12 Inv. L. Rev. 4 (1850).",
+    "Jane Doe, Lamp v. Oil; The Long Glow, 12 Inv. L. Rev. 4 (1850).",
+    "Jane Doe, Lamp Act § 5; Its Causes and Legacy, 12 Inv. L. Rev. 4 (1850).",
+    "Lamp Program; Oil Rates for Fiscal Year 1820; Lamp Quality Requirements, 84 Fed. Reg. 42,044 (Aug. 16, 1819).",
+    "1820 Lamp Program Rates 1821; Lamp Quality Requirements, 84 Fed. Reg. 42,044 (Aug. 16, 1819).",
+    // Another part of the same source.
+    "Lamp Act of 1802, 12 Stat. 3. See especially § 5.",
+    "Lamp Act of 1802, 12 Stat. 3. See § 5 of that Act.",
+    "Lamp Act of 1802, 12 Stat. 3. See in particular the text of § 5.",
+    "Lamp Act of 1802, 12 Stat. 3. Compare that reasoning with § 5.",
+    "Restatement (Second) of Lamps § 4 (Lamp L. Inst. 1805); Illustration 2; Reporter’s Note 3 (1806).",
+    "Lamp Act § 4 (1802); Subsection 5; Proviso (b) to § 5.",
     // The same case in two reporters.
     "Lamp v. Oil, 1 Inv.3d 2; 3 L.S. 4 (1803).",
     "The three acts are the Lamp Act (1802); the Oil Act (1803); and the Wax Act (1804).",
