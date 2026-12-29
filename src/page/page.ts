@@ -1,16 +1,55 @@
-import { createSubDoc } from "../create-sub-doc";
+import type { Job } from "../assignments";
+import { createSubDoc, type CreateSubDocResult } from "../create-sub-doc";
 import { LeadError } from "../lead-error";
 
 const form = document.querySelector("form")!;
 const input = document.querySelector<HTMLInputElement>("#draft")!;
-const button = document.querySelector("button")!;
+const customFields = document.querySelector<HTMLTextAreaElement>("#custom-fields")!;
+const lineTemplate = document.querySelector("template")!;
+const assignmentCheck = document.querySelector("#assignment-check")!;
 const messages = document.querySelector("#messages")!;
 
+const element = (tag: string, text: string) => Object.assign(document.createElement(tag), { textContent: text });
+
 function show(...lines: string[]) {
-  messages.replaceChildren(
-    ...lines.map((line) => Object.assign(document.createElement("p"), { textContent: line })),
-  );
+  messages.replaceChildren(...lines.map((line) => element("p", line)));
 }
+
+/** Sets up the lines for one job, and returns a function that reads what the lead typed in them. */
+function setUpJob(job: Job) {
+  const fieldset = document.querySelector(`#${job.toLowerCase()}`)!;
+  const lines = fieldset.querySelector(".lines")!;
+  const addButton = fieldset.querySelector<HTMLButtonElement>(":scope > button")!;
+  const inputs = (line: Element) => ({
+    person: line.querySelector<HTMLInputElement>(".person")!,
+    footnotes: line.querySelector<HTMLInputElement>(".footnotes")!,
+  });
+
+  const addLine = () => {
+    const line = (lineTemplate.content.cloneNode(true) as DocumentFragment).firstElementChild!;
+    const { person, footnotes } = inputs(line);
+    person.setAttribute("aria-label", `${job} person`);
+    footnotes.setAttribute("aria-label", `${job} footnotes`);
+    line.querySelector("button")!.addEventListener("click", () => {
+      line.remove();
+      addButton.focus();
+      settingsChanged();
+    });
+    lines.append(line);
+    return person;
+  };
+  addLine();
+  addButton.addEventListener("click", () => addLine().focus());
+
+  return () =>
+    Array.from(lines.children, (line) => {
+      const { person, footnotes } = inputs(line);
+      return { person: person.value, footnotes: footnotes.value };
+    });
+}
+
+const readCc = setUpJob("CC");
+const readQc = setUpJob("QC");
 
 function download(bytes: Uint8Array, name: string) {
   const type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -29,32 +68,83 @@ async function readFile(file: File): Promise<Uint8Array> {
   }
 }
 
-async function create(file: File) {
+const run = async (file: File) =>
+  createSubDoc({ draft: await readFile(file), cc: readCc(), qc: readQc(), customFields: customFields.value.split("\n") });
+
+let latestCheck = 0;
+
+/** Goes through the same steps as creating the sub doc, so that the lead sees gaps, overlaps and problems first. */
+async function check() {
+  const thisCheck = ++latestCheck;
+  const file = input.files?.[0];
+  let found: Node[] = [];
   try {
-    const { subDoc, entryCount, warnings } = createSubDoc({ draft: await readFile(file) });
+    if (file) found = describeAssignments(await run(file));
+  } catch (error) {
+    if (error instanceof LeadError) found = [element("p", error.message)];
+    else console.error(error);
+  }
+  if (thisCheck === latestCheck) assignmentCheck.replaceChildren(...found);
+}
+
+function describeAssignments({ assignmentWarnings }: CreateSubDocResult): Node[] {
+  if (assignmentWarnings.length === 0) {
+    return [element("p", "Every footnote has one person for CC and one person for QC.")];
+  }
+  const list = document.createElement("ul");
+  list.append(...assignmentWarnings.map((warning) => element("li", warning)));
+  return [
+    element("h2", "Check the assignments"),
+    list,
+    element(
+      "p",
+      "You can create the sub doc anyway. An entry with nobody says Unassigned, and one with several people lists them all.",
+    ),
+  ];
+}
+
+async function create(file: File) {
+  latestCheck++; // A check that is still running must not replace what this shows.
+  try {
+    const result = await run(file);
+    assignmentCheck.replaceChildren(...describeAssignments(result));
     const name = `${file.name.replace(/\.[^.]*$/, "")} - sub doc, round 1.docx`;
-    download(subDoc, name);
-    const entries = entryCount === 1 ? "1 entry" : `${entryCount} entries`;
+    download(result.subDoc, name);
+    const entries = result.entryCount === 1 ? "1 entry" : `${result.entryCount} entries`;
     show(
       `Sub doc created with ${entries}, one per numbered footnote. Your browser is saving it as “${name}”. If you ` +
         "already have a file with that name, the new one usually gets a number.",
-      ...warnings,
+      ...result.warnings,
     );
   } catch (error) {
+    assignmentCheck.replaceChildren();
     if (error instanceof LeadError) return show(error.message);
     console.error(error);
     show("Something went wrong in the tool, so no sub doc was made. Your draft wasn't changed.");
   }
 }
 
-input.addEventListener("change", () => show());
+function settingsChanged() {
+  show();
+  void check();
+}
+
+function setDisabled(disabled: boolean) {
+  for (const control of form.elements) (control as HTMLInputElement).disabled = disabled;
+}
+
+form.addEventListener("change", settingsChanged);
+form.addEventListener("keydown", (event) => {
+  // Otherwise the browser would create the sub doc while the lead is still filling in names.
+  if (event.key === "Enter" && (event.target as HTMLInputElement).type === "text") event.preventDefault();
+});
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const file = input.files?.[0];
   if (!file) return show("Select an article draft first.");
-  input.disabled = button.disabled = true;
+  setDisabled(true);
   show("Creating the sub doc…");
   await new Promise((painted) => setTimeout(painted, 50));
   await create(file);
-  input.disabled = button.disabled = false;
+  setDisabled(false);
 });
