@@ -17,6 +17,8 @@ export interface Paragraph extends FormattedText {
   marks: Mark[];
   hasHiddenText: boolean;
   hasEndnotes: boolean;
+  /** Where it is stored, which is several places if it was joined with the ones after it. */
+  elements: Element[];
   /** Set on the last paragraph of every section but the final one. */
   sectPr?: Element;
 }
@@ -61,7 +63,7 @@ export function readParagraphs(root: Element, styles: Styles): Paragraph[] {
       if (isEndDeleted(el)) return;
       paragraphs.push(readParagraph(joined, styles));
       joined = [];
-    } else if (el.localName !== "Fallback" && !isDeletedFromTable(el)) childElements(el).forEach(visit);
+    } else if (!isRepeat(el) && !isDeletedFromTable(el)) childElements(el).forEach(visit);
   };
   visit(root);
   if (joined.length > 0) paragraphs.push(readParagraph(joined, styles));
@@ -75,6 +77,12 @@ const isDeletedFromTable = (el: Element) =>
   (isW(el, "tr") && findW(findW(el, "trPr"), "del") !== undefined) ||
   (isW(el, "tc") && findW(findW(el, "tcPr"), "cellDel") !== undefined);
 
+/** The same content again, for older versions of Word. */
+const isRepeat = (el: Element) => el.localName === "Fallback";
+
+/** Whether an element isn't there once tracked changes are accepted, or only repeats what is beside it. */
+export const isGone = (el: Element) => isDeletion(el) || isDeletedFromTable(el) || isRepeat(el);
+
 /** Reads one paragraph, which can be stored as several that were joined. The last one gives its style and section. */
 function readParagraph(joined: Element[], styles: Styles): Paragraph {
   const last = joined.at(-1)!;
@@ -84,6 +92,7 @@ function readParagraph(joined: Element[], styles: Styles): Paragraph {
     marks: [],
     hasHiddenText: false,
     hasEndnotes: false,
+    elements: joined,
     // A deleted section break takes its settings with it.
     sectPr: isEndDeleted(last) ? undefined : findW(findW(last, "pPr"), "sectPr"),
   };
@@ -96,7 +105,7 @@ function readParagraph(joined: Element[], styles: Styles): Paragraph {
   const visit = (el: Element) => {
     const name = el.localName!;
     if (el.namespaceURI !== W) {
-      if (name === "Fallback") return; // The same content again, for older versions of Word.
+      if (isRepeat(el)) return;
       if (name === "oMath") return show(hasRuns(el) ? "[equation]" : "");
     }
     if (isW(el, "r")) return readRun(el);

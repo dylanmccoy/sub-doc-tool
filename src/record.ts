@@ -1,6 +1,7 @@
 import { version } from "../package.json";
 import type { Footnote } from "./draft-reader";
 import type { FormattedText } from "./formatted-text";
+import { LeadError } from "./lead-error";
 
 /** The namespace that tells the record apart from other data in a Word file. It must never change. */
 export const RECORD = "urn:sub-doc-tool:record";
@@ -39,6 +40,30 @@ export const newRecord = (content: Omit<SubDocRecord, "format" | "toolVersion">)
   toolVersion: version,
   ...content,
 });
+
+/** Reads what recordToXml wrote. The lead sees the message if it can't be used. */
+export function readRecord(json: string): SubDocRecord {
+  let record: Partial<SubDocRecord> | null = null;
+  try {
+    record = JSON.parse(json);
+  } catch {
+    // Handled below, like a record that has the wrong contents.
+  }
+  if (typeof record?.format !== "number") throw damagedRecord();
+  if (record.format > FORMAT) {
+    throw new LeadError(
+      `This sub doc was made with a newer version of the tool (${record.toolVersion}). Use that version or a later one.`,
+    );
+  }
+  if (!Array.isArray(record.footnotes) || !record.settings) throw damagedRecord();
+  return record as SubDocRecord;
+}
+
+const damagedRecord = () =>
+  new LeadError(
+    "The information this tool stored in this sub doc is damaged, so the tool can't use it. Select an earlier copy of " +
+      "the sub doc.",
+  );
 
 /** Only plain characters are left as they are, so that nothing Word does to text or XML can change the rest. */
 export const recordToXml = (record: SubDocRecord) => {

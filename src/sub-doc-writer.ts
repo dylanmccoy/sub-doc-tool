@@ -2,13 +2,16 @@ import { strToU8, zipSync } from "fflate";
 import { version } from "../package.json";
 import type { Job } from "./assignments";
 import type { Footnote } from "./draft-reader";
-import { lines, pieces, trim, type Format, type FormatSpan, type FormattedText } from "./formatted-text";
+import { GAP, NO_PROOF, NOTES, PROMPTS, SIGN_OFF_HEADER, toolFields } from "./entry-fields";
+import { lines, pieces, type Format, type FormattedText } from "./formatted-text";
 import { LABEL_COLORS, type Label } from "./labels";
 import { markerNames, type SourceIds } from "./markers";
 import { newRecord, RECORD, recordToXml, type RecordedFootnote, type RecordedSource } from "./record";
+import { fingerprint, type Screenshot } from "./screenshots";
 import { W } from "./word-file";
 
 const OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006";
+const DRAWING = "http://schemas.openxmlformats.org/drawingml/2006";
 const W15 = "http://schemas.microsoft.com/office/word/2012/wordml";
 const MC = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 const PACKAGE = "http://schemas.openxmlformats.org/package/2006";
@@ -38,7 +41,7 @@ const paragraph = (runs: string, style?: string) => `<w:p>${style ? `<w:pPr><w:p
 /** A name, then its text on the same line. The gap between them is plain, so that what people type there is plain too. */
 const field = (name: string, { text, formats }: FormattedText = { text: "", formats: [] }, style?: string, mark = (label: string, rest: string) => label + rest) =>
   lines({ text, formats })
-    .map((line, i) => paragraph(i === 0 ? mark(styledRun(name, "FieldLabel"), run("  ", {}) + formattedRuns(line)) : formattedRuns(line), style))
+    .map((line, i) => paragraph(i === 0 ? mark(styledRun(name, "FieldLabel"), run(GAP, {}) + formattedRuns(line)) : formattedRuns(line), style))
     .join("");
 
 export interface Entry extends Omit<Footnote, "sources">, Pick<RecordedFootnote, "id"> {
@@ -51,7 +54,10 @@ export interface Entry extends Omit<Footnote, "sources">, Pick<RecordedFootnote,
   change?: Change;
 }
 
-export type EntrySource = FormattedText & Pick<RecordedSource, "id">;
+export interface EntrySource extends FormattedText, Pick<RecordedSource, "id"> {
+  /** Goes on the right side of its row, in this order. */
+  screenshots?: Screenshot[];
+}
 
 export interface Change {
   label: Label;
@@ -101,13 +107,13 @@ class Controls {
     return `<w:sdt><w:sdtPr>${properties}</w:sdtPr><w:sdtContent>${text ? run(text, {}) : styledRun(prompt, "PlaceholderText")}</w:sdtContent></w:sdt>`;
   }
 
-  name = (person: string) => this.control("<w:text/>", person, "Unassigned: type a name");
+  name = (person: string) => this.control("<w:text/>", person, PROMPTS.name);
   /** It shows the year, because Word stores one even when someone types only a month and day. */
   date = () =>
     this.control(
       '<w:date><w:dateFormat w:val="MMM d, yyyy"/><w:lid w:val="en-US"/><w:storeMappedDataAs w:val="dateTime"/><w:calendar w:val="gregorian"/></w:date>',
       "",
-      "pick a date",
+      PROMPTS.date,
     );
 
   /**
@@ -127,6 +133,27 @@ class Controls {
   };
 }
 
+/** Collects the files of the screenshots, and makes the XML that shows them. */
+class Pictures {
+  readonly files: { name: string; linkId: string; screenshot: Screenshot }[] = [];
+
+  show(screenshot: Screenshot): string {
+    const number = this.files.length + 1;
+    const name = `screenshot${number}.${screenshot.type}`;
+    const linkId = `rIdScreenshot${number}`;
+    this.files.push({ name, linkId, screenshot });
+    const size = `cx="${Math.round(screenshot.width)}" cy="${Math.round(screenshot.height)}"`;
+    return (
+      `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent ${size}/>` +
+      `<wp:docPr id="${number}" name="Screenshot ${number}"/><a:graphic><a:graphicData uri="${DRAWING}/picture">` +
+      `<pic:pic><pic:nvPicPr><pic:cNvPr id="${number}" name="${name}"/><pic:cNvPicPr/></pic:nvPicPr>` +
+      `<pic:blipFill><a:blip r:embed="${linkId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
+      `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext ${size}/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>` +
+      "</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"
+    );
+  }
+}
+
 /** A sign-off is done once it has a date. */
 function signOffTable({ cc, qc }: Entry, controls: Controls): string {
   const row = (cells: string[], background: string) =>
@@ -136,7 +163,7 @@ function signOffTable({ cc, qc }: Entry, controls: Controls): string {
     (people.length > 0 ? people : [""]).map((person) =>
       row([run("1", {}), run(job, { bold: true }), controls.name(person), controls.date()], CURRENT_ROUND),
     );
-  const header = row(["Round", "Job", "Who", "Date done"].map((name) => styledRun(name, "FieldLabel")), "F2F2F2");
+  const header = row(SIGN_OFF_HEADER.map((name) => styledRun(name, "FieldLabel")), "F2F2F2");
   return table(SIGN_OFF_COLUMNS, [header, ...signOffs("CC", cc), ...signOffs("QC", qc)]);
 }
 
@@ -152,26 +179,17 @@ function heading({ number, change }: Entry): string {
   );
 }
 
-function entry(one: Entry, { showFullSentence = true, customFields = [] }: SubDocSettings, controls: Controls): string {
-  const { id, number, atl, fullSentence, btl, formats, sources } = one;
-  const whyNoAtl = fullSentence
-    ? "(This footnote comes before all the text in its paragraph.)"
-    : "(This footnote's paragraph has no visible text.)";
-  const orWhyNot = (text: string, formats: FormatSpan[], why: string) => (text ? { text, formats } : { text: why, formats: [] });
-  const noBtl = "(This footnote has no visible text.)";
-
-  const rows = sources.map((source, i) => {
-    const part = trim(source);
+function entry(one: Entry, { showFullSentence = true, customFields = [] }: SubDocSettings, controls: Controls, pictures: Pictures): string {
+  const rows = one.sources.map((source, i) => {
+    const fields = toolFields(one, one.sources, i, showFullSentence);
+    const marker = controls.marker({ footnoteId: one.id, sourceId: source.id });
     const left =
-      // The number is on every row, because a tall screenshot can push a row to a page without the heading.
-      field(`FN ${number} ATL`, orWhyNot(atl, formats.atl, whyNoAtl), "ATL") +
-      (i === 0 ? field("BTL", orWhyNot(btl, formats.btl, noBtl)) : "") +
-      (showFullSentence && fullSentence !== atl ? field("Full sentence", { text: fullSentence, formats: formats.fullSentence }) : "") +
-      // A part can hold several sources, when it isn't certain where one ends, or none. So its name doesn't count sources.
-      field(`BTL part ${i + 1} of ${sources.length}`, orWhyNot(part.text, part.formats, noBtl), "BTLPart", controls.marker({ footnoteId: id, sourceId: source.id })) +
+      fields.map(({ name, content, style }, at) => field(name, content, style, at === fields.length - 1 ? marker : undefined)).join("") +
       signOffTable(one, controls) +
-      [...customFields, "Notes"].map((name) => field(name, undefined, "ToFillIn")).join("");
-    const right = paragraph(run("No proof yet. Paste the screenshot over this line.", {}), "NoProof");
+      [...customFields, NOTES].map((name) => field(name, undefined, "ToFillIn")).join("");
+    const right =
+      source.screenshots?.map((screenshot) => paragraph(pictures.show(screenshot))).join("") ||
+      paragraph(run(NO_PROOF, {}), "NoProof");
     return `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cell(SIDE_WIDTHS[0]!, left)}${cell(SIDE_WIDTHS[1]!, right)}</w:tr>`;
   });
   return heading(one) + table(SIDE_WIDTHS, rows);
@@ -204,7 +222,7 @@ const footnoteRecord = ({ id, number, atl, fullSentence, btl, formats, sources, 
   fullSentence,
   btl,
   formats,
-  sources: sources.map(({ id, text, formats }) => ({ id, text, formats, cc, qc, screenshots: [] })),
+  sources: sources.map(({ id, text, formats, screenshots = [] }) => ({ id, text, formats, cc, qc, screenshots: screenshots.map(({ bytes }) => fingerprint(bytes)) })),
 });
 
 /** Writes a Word sub doc with one entry per footnote, each on its own page, and in it one row per source. */
@@ -212,10 +230,13 @@ export function writeSubDoc(entries: Entry[], settings: SubDocSettings = {}): Ui
   const { showFullSentence = true, customFields = [] } = settings;
   const record = newRecord({ round: 1, settings: { showFullSentence, customFields }, footnotes: entries.map(footnoteRecord) });
   const controls = new Controls();
+  const pictures = new Pictures();
+  const body = entries.map((one) => entry(one, settings, controls, pictures)).join("");
   const parts: Record<string, string> = {
     "[Content_Types].xml": `<Types xmlns="${PACKAGE}/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
 <Default Extension="xml" ContentType="application/xml"/>
+${[...new Set(pictures.files.map(({ screenshot }) => screenshot.type))].map((type) => `<Default Extension="${type}" ContentType="image/${type}"/>`).join("")}
 <Override PartName="/word/document.xml" ContentType="${WORD_TYPE}.document.main+xml"/>
 <Override PartName="/word/styles.xml" ContentType="${WORD_TYPE}.styles+xml"/>
 <Override PartName="/word/settings.xml" ContentType="${WORD_TYPE}.settings+xml"/>
@@ -230,18 +251,22 @@ export function writeSubDoc(entries: Entry[], settings: SubDocSettings = {}): Ui
 <Relationship Id="rId1" Type="${OFFICE}/relationships/styles" Target="styles.xml"/>
 <Relationship Id="rId2" Type="${OFFICE}/relationships/settings" Target="settings.xml"/>
 <Relationship Id="rId3" Type="${OFFICE}/relationships/customXml" Target="../customXml/item1.xml"/>
+${pictures.files.map(({ name, linkId }) => `<Relationship Id="${linkId}" Type="${OFFICE}/relationships/image" Target="media/${name}"/>`).join("")}
 </Relationships>`,
     "customXml/item1.xml": recordToXml(record),
     "customXml/itemProps1.xml": `<ds:datastoreItem ds:itemID="{6F1B7C52-3D0A-4E5B-9C55-0A4D5E1F2B34}" xmlns:ds="${OFFICE}/customXml"><ds:schemaRefs><ds:schemaRef ds:uri="${RECORD}"/></ds:schemaRefs></ds:datastoreItem>`,
     "customXml/_rels/item1.xml.rels": `<Relationships xmlns="${PACKAGE}/relationships">
 <Relationship Id="rId1" Type="${OFFICE}/relationships/customXmlProps" Target="itemProps1.xml"/>
 </Relationships>`,
-    "word/document.xml": `<w:document xmlns:w="${W}" xmlns:w15="${W15}" xmlns:mc="${MC}" mc:Ignorable="w15"><w:body>${entries.map((one) => entry(one, settings, controls)).join("")}<w:sectPr><w:pgSz w:w="${PAGE.width}" w:h="${PAGE.height}" w:orient="landscape"/><w:pgMar w:top="${PAGE.margin}" w:right="${PAGE.margin}" w:bottom="${PAGE.margin}" w:left="${PAGE.margin}" w:header="${PAGE.margin}" w:footer="${PAGE.margin}" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+    "word/document.xml": `<w:document xmlns:w="${W}" xmlns:w15="${W15}" xmlns:mc="${MC}" xmlns:r="${OFFICE}/relationships" xmlns:wp="${DRAWING}/wordprocessingDrawing" xmlns:a="${DRAWING}/main" xmlns:pic="${DRAWING}/picture" mc:Ignorable="w15"><w:body>${body}<w:sectPr><w:pgSz w:w="${PAGE.width}" w:h="${PAGE.height}" w:orient="landscape"/><w:pgMar w:top="${PAGE.margin}" w:right="${PAGE.margin}" w:bottom="${PAGE.margin}" w:left="${PAGE.margin}" w:header="${PAGE.margin}" w:footer="${PAGE.margin}" w:gutter="0"/></w:sectPr></w:body></w:document>`,
     "word/styles.xml": styles,
-    // Without this setting, Word opens the file in Compatibility Mode.
-    "word/settings.xml": `<w:settings xmlns:w="${W}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`,
+    // Without the first setting, Word opens the file in Compatibility Mode. Without the second, it can change screenshots.
+    "word/settings.xml": `<w:settings xmlns:w="${W}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat><w:doNotAutoCompressPictures/></w:settings>`,
     "docProps/core.xml": `<cp:coreProperties xmlns:cp="${PACKAGE}/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:description>Made with sub-doc-tool ${version}</dc:description></cp:coreProperties>`,
   };
   const header = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
-  return zipSync(Object.fromEntries(Object.entries(parts).map(([name, xml]) => [name, strToU8(header + xml)])));
+  return zipSync({
+    ...Object.fromEntries(Object.entries(parts).map(([name, xml]) => [name, strToU8(header + xml)])),
+    ...Object.fromEntries(pictures.files.map(({ name, screenshot }) => [`word/media/${name}`, screenshot.bytes])),
+  });
 }

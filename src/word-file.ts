@@ -5,7 +5,7 @@ import { LeadError } from "./lead-error";
 export const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const STRICT_W = "http://purl.oclc.org/ooxml/wordprocessingml/main";
 
-const NOT_WORD = "This isn't a Word document. Select the article draft, saved as a Word Document (.docx).";
+const notWord = (wanted: string) => new LeadError(`This isn't a Word document. Select the ${wanted}, saved as a Word Document (.docx).`);
 
 export const damaged = () =>
   new LeadError(
@@ -13,34 +13,46 @@ export const damaged = () =>
       "(.docx), then select that copy.",
   );
 
+interface Link {
+  id: string;
+  type: string;
+  target: string;
+  isExternal: boolean;
+}
+
 /** Reads the XML parts of a Word file, following the links between them. */
 export class WordFile {
   readonly document: Document;
   private readonly documentPath: string;
+  private documentLinks?: Map<string, Link>;
 
-  private constructor(private readonly files: Record<string, Uint8Array>) {
+  private constructor(private readonly files: Record<string, Uint8Array>, wanted: string) {
     const path = files["_rels/.rels"] && this.targets("", "officeDocument")[0];
-    if (!path || !/\.xml$/i.test(path)) throw new LeadError(NOT_WORD);
+    if (!path || !/\.xml$/i.test(path)) throw notWord(wanted);
     this.documentPath = path;
     this.document = this.parse(path);
-    if (!isW(this.document.documentElement!, "document")) throw new LeadError(NOT_WORD);
+    if (!isW(this.document.documentElement!, "document")) throw notWord(wanted);
   }
 
-  static open(bytes: Uint8Array): WordFile {
+  /**
+   * Messages ask for the wanted file by name. Pictures take much more memory than the rest, so they are left out unless
+   * they are needed.
+   */
+  static open(bytes: Uint8Array, { wanted = "article draft", withPictures = false } = {}): WordFile {
     if (bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0) {
       throw new LeadError(
         "This file is in an older format (.doc) or has a password. Open it in Word, remove any password, save it as a " +
           "Word Document (.docx), then select that copy.",
       );
     }
-    if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw new LeadError(NOT_WORD); // Word files are zip files: "PK"
+    if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw notWord(wanted); // Word files are zip files: "PK"
     let files: Record<string, Uint8Array>;
     try {
-      files = unzipSync(bytes, { filter: (file) => /\.(xml|rels)$/i.test(file.name) });
+      files = unzipSync(bytes, { filter: (file) => withPictures || /\.(xml|rels)$/i.test(file.name) });
     } catch {
       throw damaged();
     }
-    return new WordFile(files);
+    return new WordFile(files, wanted);
   }
 
   /** A part the main document links to, such as "footnotes" or "settings". */
@@ -52,15 +64,35 @@ export class WordFile {
     return this.targets(this.documentPath, kind).map((path) => this.parse(path));
   }
 
+  /** A file that the main document links to by ID. It has no bytes if it isn't stored in the Word file. */
+  linked(id: string): { target: string; bytes?: Uint8Array } | undefined {
+    this.documentLinks ??= new Map(this.links(this.documentPath).map((link) => [link.id, link]));
+    const link = this.documentLinks.get(id);
+    return link && { target: link.target, bytes: link.isExternal ? undefined : this.files[link.target] };
+  }
+
   private targets(source: string, kind: string): string[] {
+    return this.links(source)
+      .filter((link) => link.type.endsWith(`/${kind}`) && !link.isExternal)
+      .map((link) => link.target);
+  }
+
+  private links(source: string): Link[] {
     const folder = source.slice(0, source.lastIndexOf("/") + 1);
     const relsPath = `${folder}_rels/${source.slice(folder.length)}.rels`;
     if (!this.files[relsPath]) return [];
     return Array.from(this.parse(relsPath).getElementsByTagName("Relationship"))
-      .filter((el) => el.getAttribute("Type")?.endsWith(`/${kind}`))
-      .map((el) => el.getAttribute("Target") ?? "")
-      .filter(Boolean)
-      .map((target) => (target.startsWith("/") ? target.slice(1) : resolvePath(folder + target)));
+      .filter((el) => el.getAttribute("Target"))
+      .map((el) => {
+        const target = el.getAttribute("Target")!;
+        const isExternal = el.getAttribute("TargetMode") === "External";
+        return {
+          id: el.getAttribute("Id") ?? "",
+          type: el.getAttribute("Type") ?? "",
+          target: isExternal ? target : target.startsWith("/") ? target.slice(1) : resolvePath(folder + target),
+          isExternal,
+        };
+      });
   }
 
   private parse(path: string): Document {

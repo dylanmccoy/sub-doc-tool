@@ -1,9 +1,14 @@
+import { createHash } from "node:crypto";
 import { expect, test } from "@playwright/test";
+import { strFromU8, strToU8, unzipSync } from "fflate";
 import { version } from "../package.json";
 import { createSubDoc } from "../src/create-sub-doc";
+import { LeadError } from "../src/lead-error";
 import { readSubDoc } from "../src/sub-doc-reader";
-import { writeSubDoc } from "../src/sub-doc-writer";
+import type { Screenshot } from "../src/screenshots";
+import { writeSubDoc, type EntrySource } from "../src/sub-doc-writer";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
+import { editBody, editPart } from "./support/edit-word";
 
 const italic = (text: string) => t(text).replace("<w:r>", "<w:r><w:rPr><w:i/></w:rPr>");
 /** FN 1 cites two sources, and FN 2 cites one. */
@@ -65,4 +70,190 @@ test("characters that Word or XML could change are stored exactly", () => {
   const { record } = readSubDoc(writeSubDoc([entry], { customFields: [odd] }));
   const { atl, fullSentence, btl, sources: stored } = record.footnotes[0]!;
   expect([atl, fullSentence, btl, stored[0]!.text, stored[0]!.cc[0], record.settings.customFields[0]]).toEqual(Array(6).fill(odd));
+});
+
+const NONE = { atl: [], fullSentence: [], btl: [] };
+/** A footnote with one source for each text given. Its IDs are far from its number, because later rounds change numbers. */
+const entry = (number: number, ...sources: string[]) => ({
+  id: `f${number + 20}`,
+  number,
+  atl: `Lamp ${number} glows.`,
+  fullSentence: `Lamp ${number} glows.`,
+  btl: sources.join(""),
+  formats: NONE,
+  sources: sources.map((text, i): EntrySource => ({ id: `s${number * 10 + i}`, text, formats: [] })),
+  cc: ["Ana Lark"],
+  qc: [] as string[],
+});
+const ids = (footnote: number, source: number) => ({ footnoteId: `f${footnote + 20}`, sourceId: `s${source}` });
+
+/** A made-up picture. Word isn't asked to show it, so any bytes do. */
+const picture = (name: string): Screenshot => ({ bytes: strToU8(`picture ${name}`), type: "png", width: 914400, height: 457200 });
+const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+
+test("a fingerprint of each screenshot the tool puts in is stored with its source, and matches the screenshot in the row", () => {
+  const [a, b, c] = ["a", "b", "c"].map(picture) as [Screenshot, Screenshot, Screenshot];
+  const one = entry(1, "Doe 5; ", "Roe 6.");
+  one.sources[0]!.screenshots = [a, b];
+  const two = entry(2, "Id.");
+  two.sources[0]!.screenshots = [c];
+  const { record, rows } = readSubDoc(writeSubDoc([one, two]));
+
+  const fingerprints = [[a, b], [], [c]].map((shots) => shots.map(({ bytes }) => sha256(bytes)));
+  expect(record.footnotes.flatMap(({ sources }) => sources.map(({ screenshots }) => screenshots))).toEqual(fingerprints);
+  expect(rows.map((row) => row.screenshots.map(({ fingerprint }) => fingerprint))).toEqual(fingerprints);
+  expect(rows.map((row) => row.screenshots.map(({ bytes }) => bytes))).toEqual([[a.bytes, b.bytes], [], [c.bytes]]);
+  expect(rows.map((row) => row.markers)).toEqual([[1, 10], [1, 11], [2, 20]].map(([f, s]) => [{ ...ids(f!, s!), isCopy: false }]));
+});
+
+test("Word is told not to compress screenshots when it saves, since that would change their fingerprints", () => {
+  const settings = strFromU8(unzipSync(writeSubDoc([entry(1, "Id.")]))["word/settings.xml"]!);
+  expect(settings).toContain("</w:compat><w:doNotAutoCompressPictures/>");
+});
+
+test.describe("what people add to a row", () => {
+  const signOff = (job: string, name: string, date = "", storedDate?: string) => ({ round: "1", job, name, date, ...(storedDate && { storedDate }) });
+  const UNTOUCHED = {
+    heading: "FN 1",
+    markers: [{ ...ids(1, 10), isCopy: false }],
+    signOffs: [signOff("CC", "Ana Lark"), signOff("QC", "")],
+    customFields: [{ name: "Topic", text: "" }],
+    notes: "",
+    otherText: [] as string[],
+    screenshots: [] as unknown[],
+    linkedPictures: [] as string[],
+  };
+  const written = () => writeSubDoc([{ ...entry(1, "Id."), fullSentence: "Lamp 1 glows and dims.", btl: "First.\nSecond." }], { customFields: ["Topic"] });
+
+  /** The end of the line where a field is filled in. */
+  const blank = (name: string) => `>${name}</w:t></w:r><w:r><w:t xml:space="preserve">  </w:t></w:r></w:p>`;
+  const typeIn = (name: string, ...more: string[]) => (xml: string) =>
+    xml.replace(blank(name), blank(name).replace(/<\/w:p>$/, () => `${more.join("")}</w:p>`));
+  const PROOF = /<w:p><w:pPr><w:pStyle w:val="NoProof"\/><\/w:pPr>.*?<\/w:p>/;
+  const datePrompt = '<w:r><w:rPr><w:rStyle w:val="PlaceholderText"/></w:rPr><w:t xml:space="preserve">pick a date</w:t></w:r>';
+  const date = (attribute: string, content: string) => (xml: string) =>
+    xml.replace("<w:showingPlcHdr/><w:date>", `<w:date${attribute}>`).replace(datePrompt, content);
+  const ins = (content: string) => `<w:ins w:id="90" w:author="Ana">${content}</w:ins>`;
+  const del = (text: string) => `<w:del w:id="91" w:author="Ana"><w:r><w:delText>${text}</w:delText></w:r></w:del>`;
+  const textBox = (text: string) =>
+    `<w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wp:anchor><w:txbxContent>${p(t(text))}</w:txbxContent></wp:anchor></w:drawing></mc:Choice>` +
+    `<mc:Fallback><w:pict><w:txbxContent>${p(t(text))}</w:txbxContent></w:pict></mc:Fallback></mc:AlternateContent></w:r>`;
+
+  const cases: [name: string, edit: (xml: string) => string, expected: Partial<typeof UNTOUCHED>][] = [
+    ["a note", typeIn("Notes", t("See p. 4.")), { notes: "See p. 4." }],
+    ["a note of several lines", typeIn("Notes", t("One."), "</w:p><w:p>", t("Two."), "<w:r><w:br/></w:r>", t("Three.")), { notes: "One.\nTwo.\nThree." }],
+    ["a note typed on the line below its name", typeIn("Notes", "</w:p><w:p>", t("Below.")), { notes: "Below." }],
+    ["a note after its gap became a no-break space", (xml) => typeIn("Notes", t("Kept."))(xml).replace('>Notes</w:t></w:r><w:r><w:t xml:space="preserve">  <', '>Notes</w:t></w:r><w:r><w:t>\u00a0 <'), { notes: "Kept." }],
+    ["a note in a table", typeIn("Notes", "</w:p><w:tbl><w:tr><w:tc>", p(t("A1")), "</w:tc><w:tc>", p(t("B1")), "</w:tc></w:tr></w:tbl><w:p>"), { notes: "A1\nB1" }],
+    ["a note with the same words as a prompt", typeIn("Notes", t("We should pick a date for this.")), { notes: "We should pick a date for this." }],
+    ["a note that starts with the name of a field", typeIn("Notes", t("x"), "</w:p><w:p>", t("Topic  is wide")), { notes: "x\nTopic  is wide" }],
+    ["a note typed with Track Changes on", typeIn("Notes", ins(t("New.")), del("Old.")), { notes: "New." }],
+    ["a custom field", typeIn("Topic", t("Taxes")), { customFields: [{ name: "Topic", text: "Taxes" }] }],
+    ["a name in place of another", (xml) => xml.replace(">Ana Lark<", ">Di Reed<"), { signOffs: [signOff("CC", "Di Reed"), signOff("QC", "")] }],
+    ["a name in several runs", (xml) => xml.replace('<w:t xml:space="preserve">Ana Lark</w:t></w:r>', '<w:t xml:space="preserve">Ana </w:t></w:r><w:r><w:t>Reed</w:t></w:r>'), { signOffs: [signOff("CC", "Ana Reed"), signOff("QC", "")] }],
+    ["a name that was cleared, so Word shows its own prompt", (xml) => xml.replace(">Ana Lark<", ">Click or tap here to enter text.<"), { signOffs: [signOff("CC", ""), signOff("QC", "")] }],
+    ["a name typed beside the prompt", (xml) => xml.replace("Unassigned: type a name</w:t></w:r></w:sdtContent></w:sdt>", (all) => all + t(" Di Reed")), { signOffs: [signOff("CC", "Ana Lark"), signOff("QC", "Di Reed")] }],
+    ["a picked date", date(' w:fullDate="2026-10-06T00:00:00Z"', t("Oct 6, 2026")), { signOffs: [signOff("CC", "Ana Lark", "Oct 6, 2026", "2026-10-06"), signOff("QC", "")] }],
+    ["a typed date that Word didn't store", date("", t("Oct 9")), { signOffs: [signOff("CC", "Ana Lark", "Oct 9"), signOff("QC", "")] }],
+    ["a date that was cleared after it was picked", date(' w:fullDate="2026-10-06T00:00:00Z"', t("Click or tap to enter a date.")), {}],
+    ["words beside the screenshot", (xml) => xml.replace(PROOF, (all) => all + p(t("Page 4 is cut off."))), { otherText: ["Page 4 is cut off."] }],
+    ["words after the line that asks for a screenshot", (xml) => xml.replace("over this line.<", "over this line. Not online.<"), { otherText: ["Not online."] }],
+    ["words between the tool's fields", (xml) => xml.replace("Second.</w:t></w:r></w:p>", (all) => all + p(t("Check this."))), { otherText: ["Check this."] }],
+    ["an edit to the visible BTL", (xml) => xml.replace(">First.<", ">First edition.<"), { otherText: ["BTL  First edition."] }],
+    ["a text box over the screenshot", (xml) => xml.replace(PROOF, p(textBox("Look here."))), { otherText: ["Look here."] }],
+    ["a line added to the sign-offs that isn't one", (xml) => xml.replace(">QC</w:t>", ">CC and QC</w:t>"), { signOffs: [signOff("CC", "Ana Lark")], otherText: ["1", "CC and QC"] }],
+    ["a picture that Word shows from a website", (xml) => xml.replace(PROOF, p('<w:r><w:drawing><wp:inline><a:blip r:link="rIdWeb"/></wp:inline></w:drawing></w:r>')), { linkedPictures: ["https://example.com/a.png"] }],
+    ["the name of the notes field deleted, with the note kept", (xml) => typeIn("Notes", t("Kept."))(xml).replace(">Notes<", "><"), { customFields: [{ name: "Topic", text: "Kept." }] }],
+  ];
+
+  test("nothing yet", () => {
+    expect(readSubDoc(written()).rows).toEqual([UNTOUCHED]);
+  });
+  for (const [name, edit, expected] of cases) {
+    test(name, () => {
+      const linked = editPart(written(), "word/_rels/document.xml.rels", (xml) =>
+        xml.replace("</Relationships>", '<Relationship Id="rIdWeb" Type="x/image" Target="https://example.com/a.png" TargetMode="External"/></Relationships>'),
+      );
+      expect(readSubDoc(editBody(linked, edit)).rows).toEqual([{ ...UNTOUCHED, ...expected }]);
+    });
+  }
+});
+
+test.describe("rows that people copied, added or cleared", () => {
+  const base = () => writeSubDoc([entry(1, "Doe 5; ", "Roe 6."), entry(2, "Id.")]);
+  const ROW = /<w:tr><w:trPr><w:cantSplit\/>.*?<\/w:tc><\/w:tr>(?=<w:tr><w:trPr><w:cantSplit|<\/w:tbl>(?:<w:p><w:pPr><w:pStyle w:val="Heading2"|<w:sectPr))/g;
+  const withoutBookmark = (row: string) => row.replace(/<w:bookmark(Start|End)[^>]*>/g, "");
+  const markersOf = (edit: (rows: string[]) => string[]) => {
+    const edited = editBody(base(), (xml) => {
+      const rows = xml.match(ROW)!;
+      expect(rows).toHaveLength(3);
+      let i = 0;
+      const changed = edit([...rows]);
+      return xml.replace(ROW, () => changed[i++]!);
+    });
+    return readSubDoc(edited).rows.map(({ heading, markers }) => [heading, ...markers.map(({ sourceId, isCopy }) => sourceId + (isCopy ? " copy" : ""))]);
+  };
+
+  test("a copied row is told from the original, wherever it was pasted", () => {
+    expect(markersOf(([a, b, c]) => [a!, b!, withoutBookmark(a!) + c!])).toEqual([["FN 1", "s10"], ["FN 1", "s11"], ["FN 2", "s10 copy"], ["FN 2", "s20"]]);
+  });
+  test("when nothing shows which row is the original, both are copies", () => {
+    expect(markersOf(([a, b, c]) => [withoutBookmark(a!) + withoutBookmark(a!), b!, c!])).toEqual([["FN 1", "s10 copy"], ["FN 1", "s10 copy"], ["FN 1", "s11"], ["FN 2", "s20"]]);
+  });
+  test("a row that lost one of its markers is still the original", () => {
+    expect(markersOf(([a, b, c]) => [withoutBookmark(a!), b!.replace(/<w:tag [^>]*>/, ""), c!])).toEqual([["FN 1", "s10"], ["FN 1", "s11"], ["FN 2", "s20"]]);
+  });
+  test("a row someone added has no marker and stays below the row it follows", () => {
+    const added = `<w:tr><w:tc>${p(t("Mine"))}</w:tc><w:tc>${p()}</w:tc></w:tr>`;
+    expect(markersOf(([a, b, c]) => [a! + added, b!, c!])).toEqual([["FN 1", "s10"], ["FN 1"], ["FN 1", "s11"], ["FN 2", "s20"]]);
+  });
+  test("a merged row has the markers of both", () => {
+    expect(markersOf(([a, b, c]) => [a!.replace("</w:tc>", `${/<w:bookmarkStart.*?<\/w:sdt>/.exec(b!)![0]}</w:tc>`), "", c!])).toEqual([["FN 1", "s10", "s11"], ["FN 2", "s20"]]);
+  });
+  test("a row deleted with Track Changes on is gone", () => {
+    expect(markersOf(([a, b, c]) => [a!, b!.replace("<w:cantSplit/>", '<w:cantSplit/><w:del w:id="9" w:author="Ana"/>'), c!])).toEqual([["FN 1", "s10"], ["FN 2", "s20"]]);
+  });
+});
+
+test("words and screenshots that people put between entries are found too", () => {
+  const a = picture("a");
+  const one = entry(1, "Id.");
+  one.sources[0]!.screenshots = [a];
+  const edited = editBody(writeSubDoc([one, entry(2, "Id.")]), (xml) => {
+    const [drawing] = /<w:r><w:drawing>.*?<\/w:drawing><\/w:r>/.exec(xml)!;
+    return xml.replace(/<\/w:tbl>(?=<w:p><w:pPr><w:pStyle w:val="Heading2")/, `</w:tbl>${p()}${p(t("Loose note."))}${p(drawing)}`);
+  });
+  const { rows, outsideRows } = readSubDoc(edited);
+  expect(rows).toHaveLength(2);
+  const shot = { fingerprint: sha256(a.bytes), bytes: a.bytes };
+  expect(outsideRows).toEqual([
+    { heading: "FN 1", otherText: ["Loose note."], screenshots: [], linkedPictures: [] },
+    { heading: "FN 1", otherText: [], screenshots: [shot], linkedPictures: [] },
+  ]);
+});
+
+test.describe("a file that isn't a usable sub doc gets a clear message", () => {
+  const good = writeSubDoc([entry(1, "Id.")]);
+  const record = "customXml/item1.xml";
+  const DAMAGED = "The information this tool stored in this sub doc is damaged, so the tool can't use it. Select an earlier copy of the sub doc.";
+  const cases: [name: string, file: () => Uint8Array, message: string][] = [
+    ["not a Word file", () => strToU8("made up"), "This isn't a Word document. Select the current sub doc, saved as a Word Document (.docx)."],
+    [
+      "an article draft",
+      () => draft,
+      "This Word document doesn't have the information this tool stores in a sub doc. Select a sub doc made with version 0.7.0 of the tool or later.",
+    ],
+    [
+      "a newer version's sub doc",
+      () => editPart(good, record, (xml) => xml.replace('"format":1', '"format":2').replace(`"toolVersion":"${version}"`, '"toolVersion":"9.1.0"')),
+      "This sub doc was made with a newer version of the tool (9.1.0). Use that version or a later one.",
+    ],
+    ["a record cut short", () => editPart(good, record, (xml) => xml.replace(/"footnotes".*(?=<)/, "")), DAMAGED],
+    ["a record that isn't one", () => editPart(good, record, (xml) => xml.replace(/\{.*\}/, "[]")), DAMAGED],
+  ];
+  for (const [name, file, message] of cases) {
+    test(name, () => {
+      expect(() => readSubDoc(file())).toThrow(new LeadError(message));
+    });
+  }
 });
