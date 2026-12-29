@@ -18,7 +18,7 @@ export const markerNames = ({ footnoteId, sourceId }: SourceIds) => ({
 export const headingBookmark = (footnoteId: string) => `_sd_${footnoteId}`;
 export const readHeadingBookmark = (name: string | null) => /^_sd_(f\d+)$/.exec(name ?? "")?.[1];
 
-/** Reads either name, or returns nothing if it isn't one of the tool's markers. */
+/** Reads either of a row's names, or returns nothing if it isn't one. */
 export function readMarkerName(name: string | null): SourceIds | undefined {
   const [, footnoteId, sourceId] = /^(?:sd:|_sd_)(f\d+)[._](s\d+)$/.exec(name ?? "") ?? [];
   return footnoteId && sourceId ? { footnoteId, sourceId } : undefined;

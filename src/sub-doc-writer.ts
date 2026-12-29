@@ -85,7 +85,7 @@ const table = (widths: number[], rows: string[]) =>
   `<w:tblGrid>${widths.map((width) => `<w:gridCol w:w="${width}"/>`).join("")}</w:tblGrid>${rows.join("")}</w:tbl>`;
 const sum = (numbers: number[]) => numbers.reduce((total, number) => total + number, 0);
 
-/** Makes blanks that people fill in or replace, and the markers of rows. Each needs its own ID in the file. */
+/** Makes blanks that people fill in or replace, and the markers of rows and headings. Each needs its own ID in the file. */
 class Controls {
   private count = 0;
   private bookmarkCount = 0;

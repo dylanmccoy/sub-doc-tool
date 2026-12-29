@@ -252,7 +252,7 @@ test.describe("rows that people copied, added or cleared", () => {
   test("a merged row has the markers of both", () => {
     expect(markersOf(([a, b, c]) => [a!.replace("</w:tc>", `${/<w:bookmarkStart.*?<\/w:sdt>/.exec(b!)![0]}</w:tc>`), "", c!])).toEqual([["FN 1", "s10", "s11"], ["FN 2", "s20"]]);
   });
-  test.describe("a row cleared with Track Changes on, which marks the end of each cell as deleted too,", () => {
+  test.describe("a row with every paragraph end in it deleted with Track Changes on", () => {
     const deleted = '<w:del w:id="9" w:author="Ana"/>';
     const clear = (row: string) =>
       row

@@ -88,6 +88,7 @@ const ALL_PROMPTS = [...Object.values(PROMPTS), ...WORD_PROMPTS];
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 /** The lines that have words, without the spaces around them. */
 const withWords = (lines: string[]) => lines.map((line) => line.trim()).filter(Boolean);
+const linesOf = (paragraphs: Paragraph[]) => withWords(paragraphs.flatMap(({ text }) => text.split("\n")));
 
 /** A heading and what follows it, up to the next one. */
 interface Section {
@@ -267,11 +268,11 @@ class BodyReader {
   /** What paragraphs leave out: words in text boxes and footnotes, and that something is drawn, such as an arrow. */
   private detachedLines(root: Element): string[] {
     return visible(root).flatMap((el) => {
-      if (el.localName === "txbxContent") return withWords(this.paragraphs(el).flatMap(({ text }) => text.split("\n")));
+      if (el.localName === "txbxContent") return linesOf(this.paragraphs(el));
       if (isW(el, "footnoteReference") || isW(el, "endnoteReference")) {
         const note = this.footnotes.get(`${el.localName} ${attr(el, "id")}`);
         // A picture in a footnote isn't among the row's screenshots, so the words say that there is one.
-        return note ? withWords(readParagraphs(note, this.styles).flatMap(({ text }) => text.split("\n"))) : [];
+        return note ? linesOf(readParagraphs(note, this.styles)) : [];
       }
       const isDrawing = isW(el, "drawing") || isW(el, "pict");
       return isDrawing && !visible(el).some((part) => part.localName! in PICTURE_LINKS || part.localName === "txbxContent") ? ["[drawing]"] : [];
