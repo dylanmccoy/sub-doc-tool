@@ -9,7 +9,7 @@ turn the full sentence off, enter who does CC and QC, and add custom fields. The
 underlining, small caps, all caps, strikethrough, superscript and subscript.
 
 A footnote that cites several sources is divided into them, and each source gets its own room for sourcing. When the tool
-isn't sure where one source ends, it keeps those citations together.
+isn't sure where one source ends, it keeps those sources together.
 
 Tracked changes are read as if they were all accepted, including the footnote numbers. Article comments are left out.
 

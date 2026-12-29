@@ -93,9 +93,9 @@ test("each source has its own text and its own room for sourcing when a footnote
     ["CC", ["Unassigned"]],
     ["QC", ["Unassigned"]],
     ["Topic", [""]],
-    ["Source 1 of 2", ["{i:See} Lamp 4;"]],
-    ["Sourcing for source 1", ["", "", ""]],
-    ["Source 2 of 2", ["Wick 5.", "Same."]],
-    ["Sourcing for source 2", ["", "", ""]],
+    ["BTL, part 1 of 2", ["{i:See} Lamp 4;"]],
+    ["Sourcing for part 1", ["", "", ""]],
+    ["BTL, part 2 of 2", ["Wick 5.", "Same."]],
+    ["Sourcing for part 2", ["", "", ""]],
   ]);
 });

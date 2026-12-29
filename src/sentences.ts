@@ -107,7 +107,7 @@ function findEnclosed(paragraph: string): Span[] {
 }
 
 /** A volume, a reporter or journal, then a page, as in "12 Harv. L. Rev. 34", whether or not the name is a known one. */
-const CITATION = /(?<![\p{L}\p{N}])\d+\s+(?:\p{Lu}[\p{L}'’.]*\.\s*|&\s+){1,7}\d/gu;
+const CITATION = /(?<![\p{L}\p{N}])\d+\s+(?:\p{Lu}[\p{L}'’.]*\.(?![\p{L}'’.])\s*|&\s+){1,7}\d/gu;
 
 function findCitations(paragraph: string): Span[] {
   return Array.from(paragraph.matchAll(CITATION), ({ 0: text, index }) => ({ start: index, end: index + text.length }));

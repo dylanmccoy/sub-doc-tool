@@ -26,7 +26,7 @@ test.describe("citations separated by semicolons are separate sources", () => {
     "Lamp (n 3) 4; |ibid 5; |Wick (n 5) paras 6–7, 9.",
     "Doe, ‘Why Tax Lamps?’ (1802) 4 Inv LJ 5, 6; |Roe and Poe, Oils (2nd edn, Lamp Press 1803) 7.",
     "Case C-1/02 Lamp v Oil [1802] ECLI:EU:C:1802:1 [4–5]; |Wick v Glass (App no 12/34) 5 May 1803 [6].",
-    "Doe, ‘Lamps’ (1 May 1802) <https://lamps.example/a;b> accessed 2 June 1803; |Roe, Oils (1803).",
+    "Doe, ‘Lamps’ (1 May 1802) <https://lamps.example/a;b> accessed 2 June 1803; |Roe, Oils 5 (1803).",
     "Lamp v. Oil, 1 Inv. Rep. 2 (1801), aff’d, 3 Inv. Rep. 4 (1802); |Wick v. Glass, 5 Inv. Rep. 6 (1803).",
     "Letter from Inspector A to the Mayor (May 1, 1807); |Oil Merchants’ Report 7 (1804); |Mayors’ Daybook 36 (1807).",
     "Doe, Lamps 4 (1802);\n|Roe, Oils 5 (1803).",
@@ -45,9 +45,12 @@ test.describe("citations separated by semicolons are separate sources", () => {
     "Lamp v Oil (dec) (App no 12/34) ICT 5 May 1802 [6, 7]; |Joined Cases C-1/02 & C-2/02 Wick [1803] ECLI:EU:C:1803:2 [8]; |Glass (n 7) para 9 a contrario; |Wax (n 8) paras 1–2 & dissenting opinions.",
     "ibid; |Lamp (n 3).",
     "Id.; |Roe, Oils 5 (1803); |supra note 3; |Ibid.; |Poe, Wicks 6 (1804).",
+    "See Doe, Lamps (1802); |Roe, Oils (2d ed. 1803); |Poe, Wicks (1804).",
+    "See, for example, Lamp v. Oil, 1 L.S. 2 (1801), rev’d on other grounds, 3 L.S. 4 (1802); |Wick v. Glass, No. 12-345, slip op. at 5 (D. Inv. 1803); |Oil Act § 6.",
+    "L.C.C. § 2-207; |Inv. Lamp Code Ann. § 19.02 (Lamp Press 1820); |Lamp Act 1802, s 4; |Doe, Lamps § 2:3 (5th ed. 1820).",
     "47 L.F.R. pt. 73 (1820); |47 L.F.R. pt. 6 (1820); |Roe, Oils 5 (1803).",
     "Doe, Lamps 4 (1802); |accord, e.g., Roe, Oils 5 (1803); |contra Poe, Wicks 6 (1804).",
-    "Jane Doe, The Lamp Accord, 12 Inv. L. Rev. 4 (1816); |John Roe, How Lamps Compare, 13 Inv. L.J. 5 (1817); |Poe, Wicks (1818).",
+    "Jane Doe, The Lamp Accord, 12 Inv. L. Rev. 4 (1816); |John Roe, How Lamps Compare, 13 Inv. L.J. 5 (1817); |Poe, Wicks 6 (1818).",
   ]);
 });
 
@@ -74,6 +77,8 @@ test.describe("semicolons inside brackets, quotations and explanatory text don't
     "Doe, ‘Lamps 1 (1801); Wicks 2 (1802)’ (1803) 4; |Roe, Oils 5 (1804).",
     "Doe, 'Others' Lamps 1 (1801); Wicks 2 (1802)' (1803) 4.",
     "Doe, Lamps 4 (1802) (discussing 1) the Lamp Act § 4; Oil Act § 5; and 2) Wick Act § 6).",
+    "Doe, «Lamps 1 (1801); Wicks 2 (1802)» 4 (1803).",
+    "Doe, „Lamps 1 (1801); Wicks 2 (1802)“ 4 (1803).",
     "Lamps glowed; Congress taxed them. See Lamp Act (n 3) 4.",
     "Lamps glowed in Lamp (n 3); and dimmed in Wick (n 5).",
     "Lamps glowed in Lamp (n 3); Congress dimmed them in the Wick Act (n 5).",
@@ -96,7 +101,17 @@ test.describe("signals and explanatory text stay with the citation they belong t
 });
 
 test.describe("a footnote with no citation is one source with its whole text", () => {
-  check(["The author thanks the lamp makers.", "Lamps glowed; oils burned; wicks lasted. Nobody knew why.", "Emphasis added."]);
+  check([
+    "The author thanks the lamp makers.",
+    "Lamps glowed; oils burned; wicks lasted. Nobody knew why.",
+    "Emphasis added.",
+    // Dates in brackets don't make a list of places, people or events a list of sources.
+    "Mill Town (1802); Harbor Town (1803); New Town (1804).",
+    "The Mayors: Doe (1802–05); Roe (1805–09); Poe (1809–12).",
+    "The lamp acts were passed in this order. Mill Town (1802); Harbor Town (1803).",
+    "Lamp Justices Doe (appointed 1802); Roe (appointed 1803); Poe (appointed 1804).",
+    "Mill Town, 5 (1802); Harbor Town, 6 (1803).",
+  ]);
 
   test("even when it has no text", () => expect(cut(p(t(" ")))).toEqual([{ text: "", formats: [] }]));
 });
@@ -110,8 +125,17 @@ test.describe("sources are kept together when it isn't certain where one ends", 
     "Jane Doe, Lamps at 50; Oils at 10, 12 Inv. L. Rev. 4 (1850).",
     "Jane Doe, Lamp v. Oil; The Long Glow, 12 Inv. L. Rev. 4 (1850).",
     "Jane Doe, Lamp Act § 5; Its Causes and Legacy, 12 Inv. L. Rev. 4 (1850).",
-    "Lamp Program; Oil Rates for Fiscal Year 1820; Lamp Quality Requirements, 84 Fed. Reg. 42,044 (Aug. 16, 1819).",
-    "1820 Lamp Program Rates 1821; Lamp Quality Requirements, 84 Fed. Reg. 42,044 (Aug. 16, 1819).",
+    "Jane Doe, Lamps Under § 5; A Study, 12 Inv. L. Rev. 4 (1850).",
+    "Jane Doe, Lamps Under 12 L.S.C. § 5; Lessons for Oil, Wax, and Wicks, 12 Inv. L. Rev. 4 (1850).",
+    "Jane Doe, Lamp v. Oil (1802); A Look Back, 12 Inv. L. Rev. 4 (1850).",
+    "LAMPS FROM 1802 TO 1810; A HISTORY 5 (1850).",
+    // Titles in the Federal Register often have one.
+    "Lamp Program; Oil Rates for 1820; Wax Reports, 5 Fed. Reg. 6 (May 1, 1819).",
+    "1820 Lamp Rates 1821; Wax Reports, 5 Fed. Reg. 6 (May 1, 1819).",
+    "Lamp Plan; Mill Town 1812 LM2.5 Plan; Second Plan, 5 Fed. Reg. 6 (May 1, 1820).",
+    "Lamp Standards (1820); Final Rule, 5 Fed. Reg. 6 (May 1, 1820).",
+    "Lamp Standards, 42 L.F.R. pt. 5; Final Rule, 5 Fed. Reg. 6 (May 1, 1820).",
+    "Lamp Standards Under 42 L.S.C. § 5; Oil Standards, 5 Fed. Reg. 6 (May 1, 1820).",
     // Another part of the same source.
     "Lamp Act of 1802, 12 Stat. 3. See especially § 5.",
     "Lamp Act of 1802, 12 Stat. 3. See § 5 of that Act.",
@@ -119,6 +143,11 @@ test.describe("sources are kept together when it isn't certain where one ends", 
     "Lamp Act of 1802, 12 Stat. 3. Compare that reasoning with § 5.",
     "Restatement (Second) of Lamps § 4 (Lamp L. Inst. 1805); Illustration 2; Reporter’s Note 3 (1806).",
     "Lamp Act § 4 (1802); Subsection 5; Proviso (b) to § 5.",
+    "L.C.C. § 2-207; Official Comment ¶ 1; Official Comment 2 (1803).",
+    "Lamp Act, 42 L.S.C. § 5; Subch. II, § 7; Subtitle B, § 5; Tit. VI, § 7; Division B, § 5.",
+    "Restatement (Second) of Lamps § 4; Introductory Note (1805).",
+    "Lamp v. Oil, 12 L.S. 34, 36 (1804); Doe, J., dissenting, at 40.",
+    "Lamp v. Oil, 12 L.S. 34 (1804); Cert. denied, 13 L.S. 5 (1805).",
     // The same case in two reporters.
     "Lamp v. Oil, 1 Inv.3d 2; 3 L.S. 4 (1803).",
     "The three acts are the Lamp Act (1802); the Oil Act (1803); and the Wax Act (1804).",
@@ -150,4 +179,10 @@ test("the sources put back together are exactly the BTL, with its formatting", (
   ]);
   expect(sources.map(({ text }) => text).join("")).toBe(btl);
   expect(formats.btl).toHaveLength(3);
+});
+
+test("a long run of abbreviations doesn't slow it down", () => {
+  const started = Date.now();
+  expect(cut(p(t(`12 ${"L.".repeat(400)} ${"LAMP ".repeat(400)}; Doe, Lamps 4 (1802).`)))).toHaveLength(1);
+  expect(Date.now() - started).toBeLessThan(2000);
 });

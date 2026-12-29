@@ -46,8 +46,9 @@ export interface SubDocSettings {
 
 /** Blank lines to put sourcing on. */
 const ROOM = "\n\n";
-const sourceFields = ({ text, formats }: FormattedText, number: number, count: number) =>
-  field(`Source ${number} of ${count}`, text, formats) + field(`Sourcing for source ${number}`, ROOM);
+/** A part can hold more than one source, when it isn't certain where one ends. So its name doesn't count sources. */
+const partFields = ({ text, formats }: FormattedText, number: number, count: number) =>
+  field(`BTL, part ${number} of ${count}`, text, formats) + field(`Sourcing for part ${number}`, ROOM);
 
 const entry = (
   { number, atl, fullSentence, btl, formats, sources, cc, qc }: Entry,
@@ -64,7 +65,7 @@ const entry = (
     field("CC", cc.join("\n") || "Unassigned") +
     field("QC", qc.join("\n") || "Unassigned") +
     customFields.map((name) => field(name, "")).join("") +
-    (sources.length > 1 ? sources.map((source, i) => sourceFields(trim(source), i + 1, sources.length)).join("") : field("Sourcing", ROOM))
+    (sources.length > 1 ? sources.map((source, i) => partFields(trim(source), i + 1, sources.length)).join("") : field("Sourcing", ROOM))
   );
 };
 
