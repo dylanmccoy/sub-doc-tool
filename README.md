@@ -4,7 +4,10 @@ A tool for law review source substantiation. The lead opens one HTML file in a b
 the article, and downloads a Word sub doc with one entry for each numbered footnote. Nothing is installed or
 uploaded, and the draft is never changed.
 
-Status: first working version. It creates a basic round 1 sub doc. Later rounds, assignments, article comments and
+Each entry shows the ATL, the BTL and, when the ATL is only part of its sentence, the full sentence. The lead can
+turn the full sentence off on the page.
+
+Status: early version. It creates a basic round 1 sub doc. Later rounds, assignments, article comments and
 the final format are still to come.
 
 ## Use it

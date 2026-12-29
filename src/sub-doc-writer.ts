@@ -15,11 +15,23 @@ const paragraph = (text = "", style?: string) =>
 const field = (name: string, text: string) =>
   paragraph(name, "FieldName") + text.split("\n").map((line) => paragraph(line)).join("");
 
-const entry = ({ number, fullSentence, btl }: Footnote) =>
-  paragraph(`FN ${number}`, "Heading2") +
-  field("Full sentence", fullSentence || "(This footnote's paragraph has no visible text.)") +
-  field("BTL", btl || "(This footnote has no visible text.)") +
-  field("Sourcing", "\n\n");
+export interface SubDocSettings {
+  /** Show the full sentence in entries whose ATL is only part of it. On unless it is set to false. */
+  showFullSentence?: boolean;
+}
+
+const entry = ({ number, atl, fullSentence, btl }: Footnote, showFullSentence: boolean) => {
+  const whyNoAtl = fullSentence
+    ? "(This footnote comes before all the text in its paragraph.)"
+    : "(This footnote's paragraph has no visible text.)";
+  return (
+    paragraph(`FN ${number}`, "Heading2") +
+    field("ATL", atl || whyNoAtl) +
+    field("BTL", btl || "(This footnote has no visible text.)") +
+    (showFullSentence && fullSentence !== atl ? field("Full sentence", fullSentence) : "") +
+    field("Sourcing", "\n\n")
+  );
+};
 
 const styles = `<w:styles xmlns:w="${W}">
 <w:docDefaults>
@@ -32,7 +44,7 @@ const styles = `<w:styles xmlns:w="${W}">
 </w:styles>`;
 
 /** Writes a Word sub doc with one entry per footnote, each on its own page. */
-export function writeSubDoc(footnotes: Footnote[]): Uint8Array {
+export function writeSubDoc(footnotes: Footnote[], { showFullSentence = true }: SubDocSettings = {}): Uint8Array {
   const parts: Record<string, string> = {
     "[Content_Types].xml": `<Types xmlns="${PACKAGE}/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
@@ -50,7 +62,7 @@ export function writeSubDoc(footnotes: Footnote[]): Uint8Array {
 <Relationship Id="rId1" Type="${OFFICE}/relationships/styles" Target="styles.xml"/>
 <Relationship Id="rId2" Type="${OFFICE}/relationships/settings" Target="settings.xml"/>
 </Relationships>`,
-    "word/document.xml": `<w:document xmlns:w="${W}"><w:body>${footnotes.map(entry).join("")}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1008" w:right="1152" w:bottom="1008" w:left="1152" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+    "word/document.xml": `<w:document xmlns:w="${W}"><w:body>${footnotes.map((note) => entry(note, showFullSentence)).join("")}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1008" w:right="1152" w:bottom="1008" w:left="1152" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`,
     "word/styles.xml": styles,
     // Without this setting, Word opens the file in Compatibility Mode.
     "word/settings.xml": `<w:settings xmlns:w="${W}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`,

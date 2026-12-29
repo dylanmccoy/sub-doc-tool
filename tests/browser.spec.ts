@@ -53,6 +53,24 @@ test("open from disk, select a draft, download the sub doc, with no network requ
   expect(readdirSync("dist")).toEqual(["sub-doc-tool.html"]);
 });
 
+test("the full sentence is on by default, and the lead can turn it off", async ({ page }) => {
+  const withFullSentence = async () => {
+    const downloading = page.waitForEvent("download");
+    await createButton(page).click();
+    const entries = readBack(readFileSync(await (await downloading).path()));
+    return entries.filter((entry) => entry.fields["Full sentence"]).map((entry) => entry.heading);
+  };
+  const option = page.getByLabel("Show the full sentence when the ATL is only part of it");
+  await page.getByLabel("Article draft").setInputFiles(draftFile);
+
+  await expect(option).toBeChecked();
+  expect(await withFullSentence()).toEqual(["FN 2"]);
+
+  await option.uncheck();
+  await expect(messages(page)).toBeEmpty();
+  expect(await withFullSentence()).toEqual([]);
+});
+
 /** Tries each way a page can load or send something, and returns the policy rules that stopped it. */
 const tryNetwork = (page: Page, port: number) =>
   page.evaluate(async (host) => {

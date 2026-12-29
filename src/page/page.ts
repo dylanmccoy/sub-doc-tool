@@ -3,6 +3,7 @@ import { LeadError } from "../lead-error";
 
 const form = document.querySelector("form")!;
 const input = document.querySelector<HTMLInputElement>("#draft")!;
+const fullSentence = document.querySelector<HTMLInputElement>("#full-sentence")!;
 const button = document.querySelector("button")!;
 const messages = document.querySelector("#messages")!;
 
@@ -31,7 +32,7 @@ async function readFile(file: File): Promise<Uint8Array> {
 
 async function create(file: File) {
   try {
-    const { subDoc, entryCount, warnings } = createSubDoc({ draft: await readFile(file) });
+    const { subDoc, entryCount, warnings } = createSubDoc({ draft: await readFile(file), showFullSentence: fullSentence.checked });
     const name = `${file.name.replace(/\.[^.]*$/, "")} - sub doc, round 1.docx`;
     download(subDoc, name);
     const entries = entryCount === 1 ? "1 entry" : `${entryCount} entries`;
@@ -47,14 +48,14 @@ async function create(file: File) {
   }
 }
 
-input.addEventListener("change", () => show());
+form.addEventListener("change", () => show());
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const file = input.files?.[0];
   if (!file) return show("Select an article draft first.");
-  input.disabled = button.disabled = true;
+  input.disabled = fullSentence.disabled = button.disabled = true;
   show("Creating the sub doc…");
   await new Promise((painted) => setTimeout(painted, 50));
   await create(file);
-  input.disabled = button.disabled = false;
+  input.disabled = fullSentence.disabled = button.disabled = false;
 });
