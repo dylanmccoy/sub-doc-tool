@@ -7,7 +7,7 @@ const NEVER_LAST = setOf(
 
 /** These are abbreviations in front of a number or letter, as in "No. 5" or "art. IV". Several are also ordinary words. */
 const REFERENCE = setOf(
-  "no nos art arts sec secs ch chs cl cls pt pts para paras fig figs vol vols app apps ex exs tit bk amend amends " +
+  "no nos art arts sec secs ch chs cl cls pt pts para paras fig figs vol vols app ex exs tit bk amend amends " +
     "pp n nn illus col cols subd subds reg regs sched scheds div subch subpt subsec",
 );
 
@@ -36,11 +36,12 @@ const STARTER = new RegExp(
   "^(?:" +
     "(?:The|This|These|Those|That|There|It|Its|He|She|They|We|You|His|Her|Their|Our|But|And|Yet|So|Also|If|On|At|As|For|" +
     "From|To|By|With|When|While|Where|Whether|What|Who|Why|How|After|Although|Because|Before|During|Since|Though|Through|" +
-    "Until|Upon|Once|Unless|Despite|However|Moreover|Thus|Therefore|Then|Indeed|Instead|Nor|Not|Now|Here|Such|Some|Most|" +
-    "Many|Several|Each|Every|Another|Only|Even|See|Accord|Compare|Contra)(?![\\p{L}\\p{N}'’-])|" +
+    "Until|Upon|Once|Unless|Despite|However|Moreover|Thus|Therefore|Then|Indeed|Instead|Nor|Not|See|Accord|Compare|" +
+    "Contra)(?![\\p{L}\\p{N}'’-])|" +
     "In(?!\\s+re\\b)(?![\\p{L}\\p{N}'’-])|" +
     "(?:Id|Cf)\\.|" +
-    "(?:A|An|I|Under)\\s+\\p{Ll}|" +
+    // Before a capital these are often part of a name, as in "U.S. Most Favored Nation".
+    "(?:A|An|I|Under|Now|Here|Such|Some|Most|Many|Several|Each|Every|Another|Only|Even)\\s+\\p{Ll}|" +
     "(?:First|Second|Third|Finally|Additionally|Accordingly|Consequently|Similarly|Conversely|Nevertheless|Nonetheless|" +
     "Furthermore|Meanwhile),)",
   "u",

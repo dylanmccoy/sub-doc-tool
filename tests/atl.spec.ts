@@ -123,6 +123,7 @@ test.describe("where a sentence starts and ends", () => {
       ["It ended. See Figs. A and B and Pts. I and II and Sched. B on oil.^", "See Figs. A and B and Pts. I and II and Sched. B on oil."],
       ["It ended. Under Reg. A oils burn.^", "Under Reg. A oils burn."],
       ["It ended. Under CAL. WATER CODE § 5 oils burn.^", "Under CAL. WATER CODE § 5 oils burn."],
+      ["It ended. The U.S. Most Favored Lamp rule glows.^", "The U.S. Most Favored Lamp rule glows."],
       // Shapes found in full-length drafts, with everything in them invented.
       ["It ended. Lamp et al. (1901) and Oil (1902, p. 11; 1903, pp. 8–9) agree.^", "Lamp et al. (1901) and Oil (1902, p. 11; 1903, pp. 8–9) agree."],
       ["It ended. Pat Q. Lamp Jr.’s lamps (Permit No. Q/7) glow.^", "Pat Q. Lamp Jr.’s lamps (Permit No. Q/7) glow."],
@@ -169,6 +170,8 @@ test.describe("where a sentence starts and ends", () => {
       ["He left Ohio. $5 million was spent.^", "$5 million was spent."],
       ["The answer was no. I left.^", "I left."],
       ["He made an app. U.S. lamps glowed.^", "U.S. lamps glowed."],
+      ["He used apps. A lamp glowed.^", "A lamp glowed."],
+      ["He sued Lamp Co. Most lamps glowed.^", "Most lamps glowed."],
       ["It passed in 1911. Lamps glowed.^", "Lamps glowed."],
       ["He cited Lamp v. Oil, 12 F.3d 34 (1st Cir. 1999). Lamps glowed.^", "Lamps glowed."],
     ]);
