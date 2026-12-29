@@ -279,8 +279,14 @@ test.describe("the invented pair", () => {
 
   test("the tool divides the footnotes that show what they cite, and keeps the others whole", () => {
     // Most of the others are like "Patrol Log 10 (1842); Night Watch Returns 6 (1843)", which could be a list of numbers.
-    const divided = [pair.round1, pair.round2].map((docx) => readDraft(docx).footnotes.filter(({ sources }) => sources.length > 1).map(({ number }) => number));
-    expect(divided).toEqual([[3, 16, 35], [4, 15, 36]]);
+    const drafts = [
+      { docx: pair.round1, answers: pair.key.round1.footnotes.map(({ sources }) => sources), divided: [3, 16, 35] },
+      { docx: pair.round2, answers: pair.key.round2.footnotes.map(texts), divided: [4, 15, 36] },
+    ];
+    for (const { docx, answers, divided } of drafts) {
+      const expected = answers.map((sources, i) => (divided.includes(i + 1) ? sources : [sources.join(" ")]));
+      expect(readDraft(docx).footnotes.map(({ sources }) => sources.map(({ text }) => text.trim()))).toEqual(expected);
+    }
   });
 
   test("the key gives the sentence and ATL of every footnote", () => {

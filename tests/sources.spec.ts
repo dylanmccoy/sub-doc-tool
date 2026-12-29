@@ -46,7 +46,7 @@ test.describe("citations separated by semicolons are separate sources", () => {
     "Lamp v Oil (dec) (App no 12/34) ICT 5 May 1802 [6, 7]; |Joined Cases C-1/02 & C-2/02 Wick [1803] ECLI:EU:C:1803:2 [8]; |Glass (n 7) para 9 a contrario; |Wax (n 8) paras 1–2 & dissenting opinions.",
     "ibid; |Lamp (n 3).",
     "Id.; |Roe, Oils 5 (1803); |supra note 3; |Ibid.; |Poe, Wicks 6 (1804).",
-    "See Doe, Lamps (1802); |Roe, Oils (2d ed. 1803); |Poe, Wicks (1804).",
+    "See Doe, Lamps (1802); |Roe, Oils (2d ed. 1803); |see also Poe, Wicks (1804).",
     "See, for example, Lamp v. Oil, 1 L.S. 2 (1801), rev’d on other grounds, 3 L.S. 4 (1802); |Wick v. Glass, No. 12-345, slip op. at 5 (D. Inv. 1803); |Oil Act § 6.",
     "L.C.C. § 2-207; |Inv. Lamp Code Ann. § 19.02 (Lamp Press 1820); |Lamp Act 1802, s 4; |see also Doe, Lamps § 2:3 (5th ed. 1820).",
     "47 L.F.R. pt. 73 (1820); |47 L.F.R. pt. 6 (1820); |see Roe, Oils 5 (1803).",
@@ -127,6 +127,9 @@ test.describe("a footnote with no citation is one source with its whole text", (
     "Doe, “Lamp Song” (1802); Roe, “Oil Song” (1803).",
     "Mill Town v. Harbor Town, 5 Nov. 1802; Oil Town v. Wax Town, 6 Nov. 1803.",
     "Lamp Act Votes 12; Oil Act Votes 14.",
+    "Letter Carriers 12 (1802); Letter Sorters 14 (1803).",
+    "Brief Strikes 12 (1802); Brief Lockouts 14 (1803).",
+    "Doe, Editor (Mill Town Press 1802–05); Roe, Editor (Harbor Town Press 1805–09).",
   ]);
 
   test("even when it has no text", () => expect(cut(p(t(" ")))).toEqual([{ text: "", formats: [] }]));
@@ -158,6 +161,8 @@ test.describe("sources are kept together when it isn't certain where one ends", 
     "Lamp v. Oil Co., No. 5; Wick v. Oil Co., No. 6; Proposed Judgments, 5 Fed. Reg. 6 (May 1, 1820).",
     "Lamp Order No. 5; Lamp Act § 5, 5 Fed. Reg. 6 (May 1, 1820).",
     "See Lamp Order No. 5; Oil Order No. 6; A History 12 (1850).",
+    "Lamp Order No. 5; Oil Order No. 6, 84 Federal Register 5 (May 1, 1820).",
+    "Lamp Order No. 5; Oil Order No. 6, https://lamps.example/a.",
     // The same in the title of an article or a book.
     "Jane Doe, 12 L.S.C. § 5; Lamp Act § 6; A Study, 12 Inv. L. Rev. 4 (1850).",
     "Jane Doe, Lamp v. Oil, 12 Inv. Rep. 34 (1804); A Look Back, 12 Inv. L. Rev. 4 (1850).",
@@ -180,6 +185,12 @@ test.describe("sources are kept together when it isn't certain where one ends", 
     "Lamp v. Oil, 12 L.S. 34 (1804); Cert. denied, 13 L.S. 5 (1805).",
     "Lamp v. Oil, 12 L.S. 34 (1804); Rehearing Denied, 13 L.S. 5 (1805).",
     "Lamp v. Oil, 12 L.S. 34 (1804); Appeal Dismissed, No. 5 (1805).",
+    "Lamp v. Oil, 12 L.S. 34 (1804); Affirmed, Harbor Court (1805).",
+    "Lamp v. Oil, 12 L.S. 34 (1804); Affirmed, Harbor Court 5 (1805).",
+    "Doe, Lamps (Lamp Press 1802); Reprinted, Oil Press (1803).",
+    "Doe, Lamps (Lamp Press 1802); Reprinted in Roe, Oils 5 (Oil Press 1803).",
+    // About a person or a place in the source.
+    "Lamp v. Oil, 12 L.S. 34 (1804); Doe, Mayor of Mill Town (1802–05).",
     // The same case in two reporters.
     "Lamp v. Oil, 1 Inv.3d 2; 3 L.S. 4 (1803).",
     "The three acts are the Lamp Act (1802); the Oil Act (1803); and the Wax Act (1804).",

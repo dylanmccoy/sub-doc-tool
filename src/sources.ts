@@ -30,12 +30,17 @@ interface Stretch {
 function startsSource(stretches: Stretch[], i: number): boolean {
   const [before, stretch] = [stretches[i - 1]!, stretches[i]!];
   const cited = afterSignals(before.outline);
-  if (!isCitation(cited, before.cites)) return false;
+  if (!isCitation(cited, supportFor(before, cited))) return false;
   const next = withoutSignal(stretch);
-  if (stretch.follows === "semicolon") return !stretch.compares && isCitation(next, stretch.cites) && !canShareTitle(cited, stretches.slice(i));
+  if (stretch.follows === "semicolon") return !stretch.compares && isCitation(next, supportFor(stretch, next)) && !canShareTitle(cited, stretches.slice(i));
   // "Accord" can also be the subject of a sentence.
-  return next !== stretch.outline && (isCitation(next, true) || (NAMES_A_SOURCE.test(next) && !/^(?:accord|contra)/i.test(stretch.outline)));
+  return next !== stretch.outline && (isCitation(next, "signal") || (NAMES_A_SOURCE.test(next) && !/^(?:accord|contra)/i.test(stretch.outline)));
 }
+
+/** What shows that a stretch is meant as a citation, besides its form: a signal of its own, or the rest of its sentence. */
+type Support = "signal" | "sentence" | undefined;
+const supportFor = ({ outline, cites }: Stretch, afterSignal: string): Support =>
+  afterSignal !== outline ? "signal" : cites ? "sentence" : undefined;
 
 /**
  * Whether what is cited could be the start of a title with semicolons in it, which ends in a later stretch: "Lamp Order No. 5;
@@ -46,8 +51,8 @@ function canShareTitle(cited: string, rest: Stretch[]): boolean {
   const end = rest.findIndex((stretch) => stretch.follows === "sentence" || (/^\p{Ll}/u.test(stretch.outline) && withoutSignal(stretch) !== stretch.outline));
   const later = rest.slice(0, end < 0 ? undefined : end).map(withoutSignal);
   if (matches(PUBLISHED, cited)) return later.length > 0 && ENDS_TITLE.test(later[0]!);
-  if (matches(NUMBERED, cited)) return !later.every(hasNoTitle);
-  return later.some((outline) => ENDS_TITLE.test(outline) || !isCitation(outline, true));
+  if (matches(NUMBERED, cited)) return !later.every(cannotEndTitle);
+  return later.some((outline) => ENDS_TITLE.test(outline) || !isCitation(outline, "sentence"));
 }
 
 const withoutSignal = ({ outline }: Stretch) => outline.replace(FIRST_SIGNAL, "");
@@ -96,7 +101,7 @@ function findStretches(text: string): Stretch[] {
     const outline = outlineOf(text, { start, end: starts[i + 1] ?? text.length }, enclosed);
     const goesOn = follows === "semicolon";
     compares = (goesOn && compares) || /(?:^C|(?<!\p{L})c)ompare(?!\p{L})/u.test(outline);
-    cites = (goesOn && cites) || afterSignals(outline) !== outline || isCitation(outline, false);
+    cites = (goesOn && cites) || afterSignals(outline) !== outline || isCitation(outline);
     return { start, follows, outline, cites, compares };
   });
 }
@@ -163,7 +168,7 @@ function markerFor(enclosed: string): string {
   if (/^\(nn? \d/.test(enclosed)) return "<note>";
   if (/^\((?:App\.? )?[Nn]os?\.? \d/.test(enclosed)) return "<case number>";
   if (!/(?<!\d)(?:1[5-9]|20)\d\d(?!\d)/.test(enclosed)) return "()";
-  if (/(?<!\p{L})(?:Press|Publish\p{Ll}+|edn?)(?!\p{L})/u.test(enclosed)) return "<publisher>";
+  if (/(?<!\p{L})(?:Press|Publish\p{Ll}+|edn?)\.?,?\s+\d{4}[)\]]$/u.test(enclosed)) return "<publisher>";
   return /\p{Lu}/u.test(enclosed.replace(MONTHS, "")) ? "<published>" : "<year>";
 }
 
@@ -210,22 +215,25 @@ const PUBLISHED = [
   // "Jane Doe, Lamps (Lamp Press 1802)"
   ",.*<publisher>",
   ",.*<link>",
-  "^(?:Interview|Letter|E-?mail|Memorandum|Memo|Brief|Transcript)\\s.*<(?:year|published)>",
+  "^(?:Interview|Letter|E-?mail|Memorandum|Memo|Brief|Transcript)\\s(?:from|to|with|of|for|by|in|on)\\s.*<(?:year|published)>",
   // "Jane Doe, Lamps, Lamp Post, May 2, 1802, at A1"
   ",.*,\\s+\\p{Lu}\\p{Ll}+\\.?\\s+\\d+,\\s+\\d{4},\\s+at\\s",
 ].map((form) => new RegExp(form, "u"));
 /**
  * "Jane Doe, Lamps 4 (1802)". "Mill Town, Ohio 4 (1802)" looks the same, so it counts only once something else shows that
- * the sentence cites sources.
+ * the sentence cites sources. Without a page, as in "Affirmed, Harbor Court (1805)", it needs a signal of its own.
  */
-const DATED = new RegExp(`^(?!.*${CASE}).*,.*<(?:year|published)>`, "u");
+const DATED = new RegExp(`^(?!.*${CASE}).*,.*\\s\\d[\\d\\s,–-]*<(?:year|published)>`, "u");
+const DATED_AFTER_SIGNAL = new RegExp(`^(?!.*${CASE}).*,.*<(?:year|published)>`, "u");
 
 /** Enough to tell which source a sentence is about, whatever else it says. */
 const NAMES_A_SOURCE = new RegExp(`${SHORT_FORM}|<link>|ECLI:|${REPORTER}|(?<![\\p{L}\\p{N}])${CODE}`, "u");
 /** "Final Rule, 34 Lamp Reg. 5" or "Rehearing Denied, 34 Lamp Rep. 5" can be the end of a title, or more about a case. */
 const ENDS_TITLE = new RegExp(`^(?!.*${CASE})[^,]+,\\s+(?:(?!\\d+${ABBREVIATED}\\s+at\\s)${REPORTER}|Nos?\\.\\s)`, "u");
+/** A form that can't be the rest of a title: one that starts with a number, a short form or a case. */
 const WITHOUT_TITLE = new RegExp(`^\\d|${SHORT_FORM}|${CASE}`, "u");
-const HAS_REPORTER = new RegExp(REPORTER, "u");
+/** A number, then where it was published, as in "Oil Order No. 6, 84 Lamp Register 5". So the number can be in a title. */
+const NUMBER_THEN_PUBLISHED = new RegExp(`${REPORTER}|[\\d>][^\\s,:]*[,:]\\s+(?!${CODE})(?:\\p{Lu}|\\d+\\s+\\p{Lu})|<link>`, "u");
 
 /** How a citation can start: a name, a title in quotation marks, "id.", a code, or a treatise, as in "2 Doe, Lamps § 5". */
 const STARTS_CITATION = new RegExp(`^(?:\\p{Ll}?\\p{Lu}|<title>|${SHORT_FORM}|${CODE}|\\d+\\s+\\p{Lu}[^\\d,;]*,\\s+\\p{Lu})`, "u");
@@ -236,7 +244,8 @@ const GOES_ON = new RegExp(
     "Clauses?|Cls?|(?:Sub)?[Pp]aragraphs?|Paras?|Amendments?|Amends?|Volumes?|Vols?|Books?|Nos?|Protocols?|Pages?|Illustrations?|Illus|" +
     `Provisos?|Preamble|Pmbl)\\.?\\s+(?:${NUMBER}|[(<]|\\p{Lu}(?![\\p{L}\\p{N}]))|` +
     "(?:\\p{Lu}[\\p{Ll}'’]+\\s+)?(?:Notes?|Comments?|Cmts?)\\.?\\s+(?:[\\d(<¶]|\\p{Lu}(?!\\p{L}))|" +
-    "[^,]+,\\s+(?:C\\.\\s?)?JJ?\\.|(?:Cert|Aff['’]d|Rev['’]d|Vacated|Remanded|Overruled|Its|Their|His|Her|Or|And|But|Why|How|What|When|Where|Whether|Who)(?!\\p{L}))",
+    "[^,]+,\\s+(?:C\\.\\s?)?JJ?\\.|(?:Cert|Aff['’]d|Rev['’]d|Vacated|Remanded|Overruled|Affirmed|Reversed|Rehearing|Reh['’]g|" +
+    "Appeal|Modified|Superseded|Amended|Repealed|Codified|Reprinted|Translated|Its|Their|His|Her|Or|And|But|Why|How|What|When|Where|Whether|Who)(?!\\p{L}))",
   "u",
 );
 
@@ -251,13 +260,15 @@ const CITATION_WORDS = setOf(
 );
 
 const matches = (forms: RegExp[], outline: string) => forms.some((form) => form.test(outline));
-const hasNoTitle = (outline: string) =>
-  isCitation(outline, false) && (WITHOUT_TITLE.test(outline) || (matches(NUMBERED, outline) && !HAS_REPORTER.test(outline)));
+/** Whether this is certainly a citation of its own, and not where a title from before it ends. */
+const cannotEndTitle = (outline: string) =>
+  isCitation(outline) && (WITHOUT_TITLE.test(outline) || (matches(NUMBERED, outline) && !NUMBER_THEN_PUBLISHED.test(outline)));
 
 /** Whether this is a complete citation and nothing else, except in brackets. */
-function isCitation(outline: string, cites: boolean): boolean {
+function isCitation(outline: string, support?: Support): boolean {
   if (!STARTS_CITATION.test(outline) || GOES_ON.test(outline)) return false;
-  if (!matches([...NUMBERED, ...PUBLISHED], outline) && !(cites && DATED.test(outline))) return false;
+  const dated = support && (support === "signal" ? DATED_AFTER_SIGNAL : DATED).test(outline);
+  if (!dated && !matches([...NUMBERED, ...PUBLISHED], outline)) return false;
   const words = outline.replace(/<[\p{Ll} ]+>/gu, "").match(/(?<![\p{L}\p{M}\p{N}.'’-])\p{Ll}[\p{L}\p{M}'’]*/gu) ?? [];
   return words.every((word) => CITATION_WORDS.has(word.replaceAll("’", "'")) || /^\p{Ll}\p{Lu}/u.test(word));
 }
