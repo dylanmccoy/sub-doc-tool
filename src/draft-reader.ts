@@ -1,13 +1,20 @@
 import type { Document, Element } from "@xmldom/xmldom";
 import { LeadError } from "./lead-error";
-import { findHidingStyles, hasTrackedChanges, readParagraphs, type HidingStyles, type Paragraph } from "./paragraphs";
-import { attachedText, type AttachedText } from "./sentences";
+import { joinLines, slice, trim, type FormatSpan } from "./formatted-text";
+import { hasTrackedChanges, readParagraphs, type Paragraph } from "./paragraphs";
+import { attachedText } from "./sentences";
+import { Styles } from "./styles";
 import { attr, damaged, elements, findW, valOf, WordFile } from "./word-file";
 
-export interface Footnote extends AttachedText {
+export interface Footnote {
   number: number;
+  /** The part of the sentence after the previous footnote, if there is one. */
+  atl: string;
+  fullSentence: string;
   /** The text of the footnote, with a line break between paragraphs. */
   btl: string;
+  /** Where each of those texts is formatted. */
+  formats: Record<"atl" | "fullSentence" | "btl", FormatSpan[]>;
 }
 
 export interface Draft {
@@ -20,7 +27,7 @@ export function readDraft(bytes: Uint8Array): Draft {
   const notesPart = file.related("footnotes");
   const notes = new Map((notesPart ? elements(notesPart, "footnote") : []).map((el) => [attr(el, "id"), el]));
   const settings = file.related("settings");
-  const hidingStyles = findHidingStyles(file.related("styles"));
+  const styles = new Styles(file.related("styles"));
 
   const footnotes: Footnote[] = [];
   let customMarks = 0;
@@ -30,13 +37,17 @@ export function readDraft(bytes: Uint8Array): Draft {
     hasHiddenText ||= paragraphs.some((par) => par.hasHiddenText);
     hasEndnotes ||= paragraphs.some((par) => par.hasEndnotes);
   };
-  for (const { paragraphs, sectPr } of readSections(file.document, hidingStyles)) {
+  for (const { paragraphs, sectPr } of readSections(file.document, styles)) {
     lookForWarnings(paragraphs);
-    const numbered = paragraphs.flatMap(({ text, marks }) => {
+    const numbered = paragraphs.flatMap(({ marks, ...paragraph }) => {
       const inParagraph = marks.filter((mark) => !mark.custom);
       customMarks += marks.length - inParagraph.length;
-      const attached = attachedText(text.replaceAll("\n", " "), inParagraph.map((mark) => mark.offset));
-      return inParagraph.map(({ id }, i) => ({ id, ...attached[i]! }));
+      const onOneLine = { text: paragraph.text.replaceAll("\n", " "), formats: paragraph.formats };
+      const attached = attachedText(onOneLine.text, inParagraph.map((mark) => mark.offset));
+      return inParagraph.map(({ id }, i) => {
+        const { atl, fullSentence } = attached[i]!;
+        return { id, atl: slice(onOneLine, atl.start, atl.end), fullSentence: slice(onOneLine, fullSentence.start, fullSentence.end) };
+      });
     });
     if (numbered.length === 0) continue;
 
@@ -44,13 +55,15 @@ export function readDraft(bytes: Uint8Array): Draft {
     numbered.forEach(({ id, atl, fullSentence }, i) => {
       const stored = notes.get(id);
       if (!stored) throw damaged();
-      const note = readParagraphs(stored, hidingStyles);
+      const note = readParagraphs(stored, styles);
       lookForWarnings(note);
+      const btl = trim(joinLines(note));
       footnotes.push({
         number: firstNumber + i,
-        atl,
-        fullSentence,
-        btl: note.map((par) => par.text).join("\n").trim(),
+        atl: atl.text,
+        fullSentence: fullSentence.text,
+        btl: btl.text,
+        formats: { atl: atl.formats, fullSentence: fullSentence.formats, btl: btl.formats },
       });
     });
   }
@@ -100,12 +113,12 @@ function whyNoFootnotes(hasCustomMarks: boolean, hasEndnotes: boolean, allDelete
   );
 }
 
-function readSections(document: Document, hidingStyles: HidingStyles): { paragraphs: Paragraph[]; sectPr?: Element }[] {
+function readSections(document: Document, styles: Styles): { paragraphs: Paragraph[]; sectPr?: Element }[] {
   const body = findW(document.documentElement!, "body");
   if (!body) throw damaged();
   const sections: { paragraphs: Paragraph[]; sectPr?: Element }[] = [];
   let paragraphs: Paragraph[] = [];
-  for (const paragraph of readParagraphs(body, hidingStyles)) {
+  for (const paragraph of readParagraphs(body, styles)) {
     paragraphs.push(paragraph);
     if (paragraph.sectPr) {
       sections.push({ paragraphs, sectPr: paragraph.sectPr });

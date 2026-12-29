@@ -1,19 +1,33 @@
 import { strToU8, zipSync } from "fflate";
 import { version } from "../package.json";
 import type { Footnote } from "./draft-reader";
+import { lines, pieces, type Format, type FormatSpan, type FormattedText } from "./formatted-text";
 import { W } from "./word-file";
 
 const OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006";
 const PACKAGE = "http://schemas.openxmlformats.org/package/2006";
 const WORD_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml";
 
-const escape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const escape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-const run = (text: string) => `<w:r><w:t xml:space="preserve">${escape(text)}</w:t></w:r>`;
-const paragraph = (text = "", style?: string) =>
-  `<w:p>${style ? `<w:pPr><w:pStyle w:val="${style}"/></w:pPr>` : ""}${text ? run(text) : ""}</w:p>`;
-const field = (name: string, text: string) =>
-  paragraph(name, "FieldName") + text.split("\n").map((line) => paragraph(line)).join("");
+/** Word needs these in this order. */
+const formatting = ({ bold, italic, allCaps, smallCaps, strikethrough, underline, position }: Format) =>
+  (bold ? "<w:b/>" : "") +
+  (italic ? "<w:i/>" : "") +
+  (allCaps ? "<w:caps/>" : "") +
+  (smallCaps ? "<w:smallCaps/>" : "") +
+  (strikethrough ? "<w:strike/>" : "") +
+  (underline ? `<w:u w:val="${escape(underline)}"/>` : "") +
+  (position ? `<w:vertAlign w:val="${position}"/>` : "");
+const run = (text: string, format: Format) => {
+  const properties = formatting(format);
+  return `<w:r>${properties && `<w:rPr>${properties}</w:rPr>`}<w:t xml:space="preserve">${escape(text)}</w:t></w:r>`;
+};
+const formattedParagraph = (content: FormattedText, style?: string) =>
+  `<w:p>${style ? `<w:pPr><w:pStyle w:val="${style}"/></w:pPr>` : ""}${pieces(content).map(({ text, format }) => run(text, format)).join("")}</w:p>`;
+const paragraph = (text: string, style?: string) => formattedParagraph({ text, formats: [] }, style);
+const field = (name: string, text: string, formats: FormatSpan[] = []) =>
+  paragraph(name, "FieldName") + lines({ text, formats }).map((line) => formattedParagraph(line)).join("");
 
 export interface Entry extends Footnote {
   /** The people assigned to the cite check. */
@@ -30,7 +44,7 @@ export interface SubDocSettings {
 }
 
 const entry = (
-  { number, atl, fullSentence, btl, cc, qc }: Entry,
+  { number, atl, fullSentence, btl, formats, cc, qc }: Entry,
   { showFullSentence = true, customFields = [] }: SubDocSettings,
 ) => {
   const whyNoAtl = fullSentence
@@ -38,9 +52,9 @@ const entry = (
     : "(This footnote's paragraph has no visible text.)";
   return (
     paragraph(`FN ${number}`, "Heading2") +
-    field("ATL", atl || whyNoAtl) +
-    field("BTL", btl || "(This footnote has no visible text.)") +
-    (showFullSentence && fullSentence !== atl ? field("Full sentence", fullSentence) : "") +
+    field("ATL", atl || whyNoAtl, formats.atl) +
+    field("BTL", btl || "(This footnote has no visible text.)", formats.btl) +
+    (showFullSentence && fullSentence !== atl ? field("Full sentence", fullSentence, formats.fullSentence) : "") +
     field("CC", cc.join("\n") || "Unassigned") +
     field("QC", qc.join("\n") || "Unassigned") +
     customFields.map((name) => field(name, "")).join("") +

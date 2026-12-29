@@ -1,7 +1,7 @@
 import { isAbbreviation } from "./abbreviations";
 
 /** Part of a paragraph, as offsets into its text. */
-interface Span {
+export interface Span {
   start: number;
   end: number;
 }
@@ -9,8 +9,8 @@ interface Span {
 /** The article text one footnote is attached to. */
 export interface AttachedText {
   /** The part of the sentence after the previous footnote, if there is one. */
-  atl: string;
-  fullSentence: string;
+  atl: Span;
+  fullSentence: Span;
 }
 
 // Punctuation right after a mark closes the words before it. A quote with a letter after it opens or shortens a word.
@@ -21,21 +21,27 @@ function skipClosing(paragraph: string, mark: number): number {
   return mark + CLOSING.exec(paragraph)![0].length;
 }
 
+const trimSpan = (paragraph: string, { start, end }: Span): Span => {
+  const text = paragraph.slice(start, end);
+  const from = start + text.length - text.trimStart().length;
+  return { start: from, end: Math.max(from, start + text.trimEnd().length) };
+};
+
 /** Finds what each footnote mark in a paragraph is attached to. The marks are offsets into its text, in order. */
 export function attachedText(paragraph: string, marks: number[]): AttachedText[] {
   const sentences = findSentences(paragraph, marks);
-  let previous: { atl: string; end: number; sentence: Span } | undefined;
+  let previous: { atl: Span; end: number; sentence: Span } | undefined;
   return marks.map((mark) => {
     // A mark after "end. " still belongs to the sentence before it.
     const last = Math.max(0, paragraph.slice(0, mark).trimEnd().length - 1);
     const sentence = sentences.find(({ end }) => end > last) ?? sentences.at(-1)!;
     const start = Math.max(sentence.start, previous?.end ?? 0);
     const end = Math.max(start, skipClosing(paragraph, mark));
-    let atl = paragraph.slice(start, end).trim();
+    let atl = trimSpan(paragraph, { start, end });
     // Marks with no words between them cover the same words.
-    if (previous?.sentence === sentence && !/[\p{L}\p{N}]/u.test(atl)) atl = previous.atl;
+    if (previous?.sentence === sentence && !/[\p{L}\p{N}]/u.test(paragraph.slice(atl.start, atl.end))) atl = previous.atl;
     previous = { atl, end, sentence };
-    return { atl, fullSentence: paragraph.slice(sentence.start, sentence.end).trim() };
+    return { atl, fullSentence: trimSpan(paragraph, sentence) };
   });
 }
 

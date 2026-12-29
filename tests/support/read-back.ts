@@ -16,13 +16,20 @@ export interface SeenEntry {
 const all = (node: Document | Element, name: string) => Array.from(node.getElementsByTagNameNS(W, name));
 const val = (el?: Element) => el?.getAttributeNS(W, "val") ?? null;
 
-function seenText(par: Element): string {
-  return all(par, "t")
-    .map((el) => el.textContent ?? "")
+function seenText(par: Element, showFormatting: boolean): string {
+  return all(par, "r")
+    .map((run) => {
+      const text = all(run, "t").map((el) => el.textContent ?? "").join("");
+      const format = showFormatting ? Array.from(all(run, "rPr")[0]?.childNodes ?? [], (node) => formatName(node as Element)) : [];
+      return format.length > 0 ? `{${format.join(" ")}:${text}}` : text;
+    })
     .join("");
 }
 
-export function readBack(subDoc: Uint8Array): SeenEntry[] {
+const formatName = (el: Element) => (val(el) === null ? el.localName! : `${el.localName}=${val(el)}`);
+
+/** With showFormatting, formatted words look like "{i:See} {b smallCaps:Ledger}", in Word's own names. */
+export function readBack(subDoc: Uint8Array, { showFormatting = false } = {}): SeenEntry[] {
   const files = unzipSync(subDoc);
   const part = (name: string) => new DOMParser().parseFromString(strFromU8(files[name]!), "text/xml");
   const styles = new Map(all(part("word/styles.xml"), "style").map((s) => [s.getAttributeNS(W, "styleId"), s]));
@@ -32,7 +39,7 @@ export function readBack(subDoc: Uint8Array): SeenEntry[] {
   for (const par of all(part("word/document.xml"), "p")) {
     const style = styles.get(val(all(par, "pStyle")[0]) ?? "");
     const styleName = style ? val(all(style, "name")[0]) : null;
-    const text = seenText(par);
+    const text = seenText(par, showFormatting);
     const has = (name: string) => all(par, name).length > 0 || (style !== undefined && all(style, name).length > 0);
     if (styleName?.startsWith("heading")) {
       entries.push({ heading: text, inNavigation: has("outlineLvl"), startsNewPage: has("pageBreakBefore"), fields: {} });

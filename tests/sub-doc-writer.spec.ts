@@ -7,6 +7,7 @@ const entry = (number: number, atl = "Lamps glow.", btl = "Id.", fullSentence = 
   atl,
   fullSentence,
   btl,
+  formats: { atl: [], fullSentence: [], btl: [] },
   cc: [],
   qc: [],
 });
