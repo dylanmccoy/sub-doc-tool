@@ -127,7 +127,7 @@ test.describe("where a sentence starts and ends", () => {
       // Shapes found in full-length drafts, with everything in them invented.
       ["It ended. Lamp et al. (1901) and Oil (1902, p. 11; 1903, pp. 8–9) agree.^", "Lamp et al. (1901) and Oil (1902, p. 11; 1903, pp. 8–9) agree."],
       ["It ended. Pat Q. Lamp Jr.’s lamps (Permit No. Q/7) glow.^", "Pat Q. Lamp Jr.’s lamps (Permit No. Q/7) glow."],
-      ["It ended. Lamp Center, Inc. v. Oil and Wick Admin. was right (U.S. Lamp Office, 1904).^", "Lamp Center, Inc. v. Oil and Wick Admin. was right (U.S. Lamp Office, 1904)."],
+      ["It ended. Glow Works, Inc. v. Oil and Wick Admin. was right (U.S. Lamp Office, 1904).^", "Glow Works, Inc. v. Oil and Wick Admin. was right (U.S. Lamp Office, 1904)."],
       ["It ended. It cites Lamp Co. In re Oil also applies.^", "It cites Lamp Co. In re Oil also applies."],
     ]);
   });
@@ -172,6 +172,10 @@ test.describe("where a sentence starts and ends", () => {
       ["He made an app. U.S. lamps glowed.^", "U.S. lamps glowed."],
       ["He used apps. A lamp glowed.^", "A lamp glowed."],
       ["He sued Lamp Co. Most lamps glowed.^", "Most lamps glowed."],
+      ["He moved to the U.S. Now, lamps glow.^", "Now, lamps glow."],
+      ["He moved to the U.S. Many, however, left.^", "Many, however, left."],
+      ["He moved to the U.S. Some 50 lamps glow.^", "Some 50 lamps glow."],
+      ["He moved to the U.S. Such “lamps” glow.^", "Such “lamps” glow."],
       ["It passed in 1911. Lamps glowed.^", "Lamps glowed."],
       ["He cited Lamp v. Oil, 12 F.3d 34 (1st Cir. 1999). Lamps glowed.^", "Lamps glowed."],
     ]);

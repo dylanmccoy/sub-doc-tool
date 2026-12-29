@@ -41,7 +41,8 @@ const STARTER = new RegExp(
     "In(?!\\s+re\\b)(?![\\p{L}\\p{N}'’-])|" +
     "(?:Id|Cf)\\.|" +
     // Before a capital these are often part of a name, as in "U.S. Most Favored Nation".
-    "(?:A|An|I|Under|Now|Here|Such|Some|Most|Many|Several|Each|Every|Another|Only|Even)\\s+\\p{Ll}|" +
+    "(?:Now|Here|Such|Some|Most|Many|Several|Each|Every|Another|Only|Even)(?![\\p{L}\\p{N}'’-]|\\s+\\p{Lu})|" +
+    "(?:A|An|I|Under)\\s+\\p{Ll}|" +
     "(?:First|Second|Third|Finally|Additionally|Accordingly|Consequently|Similarly|Conversely|Nevertheless|Nonetheless|" +
     "Furthermore|Meanwhile),)",
   "u",
