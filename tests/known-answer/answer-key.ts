@@ -40,7 +40,7 @@ export interface AnsweredFootnote extends Omit<Footnote, "sources"> {
 /** The right answer if the tool says Unsure. Every source then needs new sign-offs. */
 export interface UnsureAnswer {
   because: string;
-  /** The round 1 footnotes it is matched to, whose sourcing it includes. */
+  /** The round 1 footnotes it is matched to. `sources` says which of their sourcing belongs in its entry. */
   previous: number[];
   /**
    * The round 1 source that each of its sources matches, or null if it has none. If the source's text also changed,
