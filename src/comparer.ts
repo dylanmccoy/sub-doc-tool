@@ -166,11 +166,12 @@ class Differences {
       const notes = mentionedFootnotes(text).filter((number) => !this.isSameNote(number));
       const neighbor = mentionedNeighbors(text).some((steps) => b === undefined || !this.isSameNeighbor(b, n, steps));
       const followsAnother = mayDiffer || b === undefined || !this.isSameNeighbor(b, n, -1);
-      // In a footnote's first source, the source cited just before is in the footnote before it.
-      const refersBack = PREVIOUS_SOURCE.test(footnote.sources[0]!.text);
+      // Up to the first source that is certainly named, "Id." can refer to a source in an earlier footnote.
+      const named = footnote.sources.findIndex(({ text }) => citesItself(text));
+      const refersBack = footnote.sources.slice(0, named < 0 ? undefined : named + 1).some(({ text }) => PREVIOUS_SOURCE.test(text));
       this.mayCiteAnother.push({ notes, neighbor, previousSource: refersBack && followsAnother });
-      // An "Id." after a footnote that cites nothing itself refers to a source before that one.
-      mayDiffer = b === undefined || notes.length > 0 || neighbor || (followsAnother && (refersBack || !citesItself(footnote.btl)));
+      // An "Id." after a footnote that names no source refers to one before that footnote.
+      mayDiffer = b === undefined || notes.length > 0 || neighbor || (followsAnother && (refersBack || named < 0)) || (named < 0 && hasPlaceholder(footnote.btl));
     });
   }
 

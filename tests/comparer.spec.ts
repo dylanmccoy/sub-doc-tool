@@ -4,6 +4,7 @@ import { compare } from "../src/comparer";
 import { readDraft, type Footnote } from "../src/draft-reader";
 import type { AnswerKey } from "./known-answer/answer-key";
 import { findLocalArticle, makeFullLengthPair } from "./known-answer/full-length";
+import { splitSources } from "../src/sources";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
 
 /** A footnote as "sentence | BTL", or "ATL | full sentence | BTL". */
@@ -12,7 +13,7 @@ function footnotes(...all: string[]): Footnote[] {
     const parts = one.split(" | ");
     const [atl, btl] = [parts[0]!.trim(), parts.at(-1)!];
     const fullSentence = parts.length === 3 ? parts[1]! : atl;
-    return { number: i + 1, atl, fullSentence, btl, formats: { atl: [], fullSentence: [], btl: [] }, sources: [{ text: btl, formats: [] }] };
+    return { number: i + 1, atl, fullSentence, btl, formats: { atl: [], fullSentence: [], btl: [] }, sources: splitSources({ text: btl, formats: [] }) };
   });
 }
 
@@ -134,7 +135,32 @@ const cases: [name: string, before: string[], now: string[], expected: string[]]
     ["Lamps glow. | Moss, Tar 7 (1805).", `Oils burn. | ${btl}`, "Tar sticks. | Id. at 7."],
     ["- > 1 New", "2 > 2 Unchanged", "3 > 3 Changed", "1 > - Deleted"],
   ]),
-  ...["Roe, Wicks 9 (1850).", "See Lamp v. Oil, 34 Inv. Rep. 5 (1850).", "42 U.S.C. § 5.", "Lamps glow. See Roe, Wicks 9 (1850).", "Lamp Act § 5."].map((btl): (typeof cases)[number] => [
+  ...["See infra Part II.", "See supra Part I.A.", "See infra Table 1.", "See infra Appendix A.", "Supra Part II, supra note 9.", "See supra note 9 and accompanying text.", "See (n 9).", "See infra Part II (discussing Lamp v. Oil, 34 Inv. Rep. 5 (1850))."].map((btl): (typeof cases)[number] => [
+    `an Id. behind words that only point to a place in the article: ${btl}`,
+    ["Lamps glow. | Doe, Lamps 5 (1801).", `Oils burn. | ${btl}`, "Tar sticks. | Id. at 7."],
+    ["Lamps glow. | Moss, Tar 7 (1805).", `Oils burn. | ${btl}`, "Tar sticks. | Id. at 7."],
+    ["- > 1 New", "2 > 2 Unchanged", "3 > 3 Changed", "1 > - Deleted"],
+  ]),
+  ...["See infra Part II; id. at 7.", "See infra Part II. See also id. at 7."].map((btl): (typeof cases)[number] => [
+    `an Id. behind a pointer in the same footnote: ${btl}`,
+    ["Lamps glow. | Doe, Lamps 5 (1801).", `Oils burn. | ${btl}`],
+    ["Lamps glow. | Moss, Tar 7 (1805).", `Oils burn. | ${btl}`],
+    ["- > 1 New", "2 > 2 Changed", "1 > - Deleted"],
+  ]),
+  [
+    "an Id. behind a source of its own footnote",
+    ["Lamps glow. | Doe, Lamps 5 (1801).", "Oils burn. | See infra Part II; Roe, supra note 9, at 4; id. at 7."],
+    ["Lamps glow. | Moss, Tar 7 (1805).", "Oils burn. | See infra Part II; Roe, supra note 9, at 4; id. at 7."],
+    ["- > 1 New", "2 > 2 Unchanged", "1 > - Deleted"],
+  ],
+  [
+    "an Id. behind a footnote with nothing but content the tool can't compare",
+    ["Lamps glow. | [content not copied]", "Oils burn. | Id. at 7."],
+    ["Lamps glow. | [content not copied]", "Oils burn. | Id. at 7."],
+    ["1 > 1 Changed", "2 > 2 Changed"],
+  ],
+  ["an Id without its period", ["Lamps glow. | Doe 5.", "Oils burn. | Id at 7."], ["Lamps glow. | Roe 6.", "Oils burn. | Id at 7."], ["- > 1 New", "2 > 2 Changed", "1 > - Deleted"]],
+  ...["Roe, supra note 9, at 4.", "Roe, Moss & Hale, supra note 9.", "Roe, ‘Wicks’ (n 9) 5.", "See infra Part II; Roe, supra note 9.", "Roe, Wicks 9 (1850).", "See Lamp v. Oil, 34 Inv. Rep. 5 (1850).", "42 U.S.C. § 5.", "Lamps glow. See Roe, Wicks 9 (1850).", "Lamp Act § 5."].map((btl): (typeof cases)[number] => [
     `an Id. behind a footnote that cites something of its own: ${btl}`,
     ["Lamps glow. | Doe, Lamps 5 (1801).", `Oils burn. | ${btl}`, "Tar sticks. | Id. at 7."],
     [`Oils burn. | ${btl}`, "Tar sticks. | Id. at 7."],
@@ -177,7 +203,7 @@ const cases: [name: string, before: string[], now: string[], expected: string[]]
     ["Wax melts. | Roe 6.", "Lamps glow. | Doe 5.", `Oils burn. | ${btl}`],
     ["- > 1 New", "1 > 2 Renumbered", "2 > 3 Renumbered"],
   ]),
-  ...["See the case cited in the preceding note.", "See the previous footnote.", "See the last two notes.", "See the note above."].map((btl): (typeof cases)[number] => [
+  ...["See the case cited in the preceding note.", "See the previous footnote.", "See the last two notes.", "See the note above.", "See the above note.", "See the note just above.", "See the note directly above.", "See the note before this one."].map((btl): (typeof cases)[number] => [
     `a mention of the footnote before it, which was replaced: ${btl}`,
     ["Lamps glow. | Doe 5.", `Oils burn. | ${btl}`, "Wax melts. | Moss 7."],
     ["Lamps glow. | Roe 6.", `Oils burn. | ${btl}`, "Wax melts. | Moss 7."],
@@ -188,6 +214,18 @@ const cases: [name: string, before: string[], now: string[], expected: string[]]
     ["Lamps glow. | See the next note.", "Oils burn. | See the preceding note.", "Wax melts. | See the preceding note."],
     ["Lamps glow. | See the next note.", "Tar sticks. | Roe 6.", "Oils burn. | See the preceding note.", "Wax melts. | See the preceding note."],
     ["1 > 1 Changed", "- > 2 New", "2 > 3 Changed", "3 > 4 Renumbered"],
+  ],
+  [
+    "a mention of the note after this one, when a footnote was added there",
+    ["Lamps glow. | See the note after this one.", "Oils burn. | Doe 5."],
+    ["Lamps glow. | See the note after this one.", "Wax melts. | Roe 6.", "Oils burn. | Doe 5."],
+    ["1 > 1 Changed", "- > 2 New", "2 > 3 Renumbered"],
+  ],
+  [
+    "the second of two cross-references, whose footnote was replaced",
+    ["Lamps glow. | Doe 5.", "Oils burn. | Roe 6.", "Wax melts. | See n. 1 and n. 2."],
+    ["Lamps glow. | Doe 5.", "Tar sticks. | Moss 7.", "Wax melts. | See n. 1 and n. 2."],
+    ["1 > 1 Unchanged", "- > 2 New", "3 > 3 Changed", "2 > - Deleted"],
   ],
   ["a mention of a footnote before the first one", ["Lamps glow. | See the preceding note."], ["Lamps glow. | See the preceding note."], ["1 > 1 Unchanged"]],
   [

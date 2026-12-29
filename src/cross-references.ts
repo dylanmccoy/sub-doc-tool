@@ -90,12 +90,12 @@ const ANY_NOTE = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:foot)?note(s)?\s*(${N
  * the text says where it is, as in "34, n. 3 above".
  */
 const SHORT_NOTE = new RegExp(
-  String.raw`(?<![\p{L}\p{N}])(?:(?<!\d[\s,]*(?:(?:&|and)\s*)?)|(?=f?n[ns]?\.?\s*${NUMBERS}\s+(?:above|below|supra|infra)))f?n([ns])?\.?\s*(${NUMBERS})`,
+  String.raw`(?<![\p{L}\p{N}])(?:(?<!(?<!\d|(?<!\p{L})f?n[ns]?\.?\s*)\d+[\s,]*(?:(?:&|and)\s*)?)|(?=f?n[ns]?\.?\s*${NUMBERS}\s+(?:above|below|supra|infra)))f?n([ns])?\.?\s*(${NUMBERS})`,
   "giu",
 );
 /** "the preceding note", "the next two footnotes" or "the note above". Groups 2 and 3 are there for more than one. */
 const NEIGHBOR =
-  /(?<!\p{L})(?:(preceding|previous|prior|foregoing|last|next|following|subsequent|succeeding)\s+(?:\p{L}+\s+)?(?:foot)?note(s)?|(?:foot)?note(s)?\s+(?:immediately\s+)?(above|below))(?!\p{L})/giu;
+  /(?<!\p{L})(?:(preceding|previous|prior|foregoing|last|next|following|subsequent|succeeding|(?:above|below)(?!\s+(?:foot)?notes?\s*\d))\s+(?:\p{L}+\s+)?(?:foot)?note(s)?|(?:foot)?note(s)?\s+(?:(?:immediately|just|directly|right)\s+)?(above|below|(?:before|after)\s+this))(?!\p{L})/giu;
 const TO = /^\s*(?:to|through|[-\u2010-\u2015\u2212])\s*$/;
 
 /**
@@ -126,7 +126,7 @@ export function mentionedFootnotes(text: string): number[] {
  */
 export function mentionedNeighbors(text: string): number[] {
   return Array.from(text.matchAll(NEIGHBOR)).flatMap(([, place, isPlural, isPluralBeside, beside]) => {
-    const direction = /^(?:next|following|subsequent|succeeding|below)$/i.test(place ?? beside!) ? 1 : -1;
+    const direction = /^(?:next|following|subsequent|succeeding|below|after\s+this)$/i.test(place ?? beside!) ? 1 : -1;
     return (isPlural || isPluralBeside ? [1, 2, 3, 4, 5] : [1]).map((steps) => steps * direction);
   });
 }
