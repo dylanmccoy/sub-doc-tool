@@ -1,0 +1,1488 @@
+{
+  "round1": {
+    "footnotes": [
+      {
+        "number": 1,
+        "sentence": "Lanterns were first taxed in 1802.",
+        "atl": "Lanterns were first taxed in 1802.",
+        "sources": [
+          "Lantern Act of 1802, ch. 4, § 2."
+        ]
+      },
+      {
+        "number": 2,
+        "sentence": "The clerk of each town kept a record of every lamp.",
+        "atl": "The clerk of each town kept a record of every lamp.",
+        "sources": [
+          "See Harbor Town Ledger 14 (1803)."
+        ]
+      },
+      {
+        "number": 3,
+        "sentence": "A few towns refused to pay.",
+        "atl": "A few towns refused to pay.",
+        "sources": [
+          "Example v. Sample, 12 Inv. Rep. 34, 36 (1804);",
+          "see also Mill Town v. Doe, 13 Inv. Rep. 90 (1805)."
+        ]
+      },
+      {
+        "number": 4,
+        "sentence": "Their reasons were practical.",
+        "atl": "Their reasons were practical.",
+        "sources": [
+          "Id. at 92."
+        ]
+      },
+      {
+        "number": 5,
+        "sentence": "Oil had become costly.",
+        "atl": "Oil had become costly.",
+        "sources": [
+          "Oil Merchants' Report 7 (1804)."
+        ]
+      },
+      {
+        "number": 6,
+        "sentence": "The price doubled in one winter.",
+        "atl": "The price doubled in one winter.",
+        "sources": [
+          "Id. at 9."
+        ]
+      },
+      {
+        "number": 7,
+        "sentence": "Glass was taxed in the same way.",
+        "atl": "Glass was taxed in the same way.",
+        "sources": [
+          "Glass Duty Order 3 (1806)."
+        ]
+      },
+      {
+        "number": 8,
+        "sentence": "Several inspectors objected to the tax.",
+        "atl": "Several inspectors objected to the tax.",
+        "sources": [
+          "Letter from Inspector A to the Mayor (May 1, 1807)."
+        ]
+      },
+      {
+        "number": 9,
+        "sentence": "Their letters were read aloud in the town hall.",
+        "atl": "Their letters were read aloud in the town hall.",
+        "sources": [
+          "Town Hall Minutes 12 (1807);",
+          "Mayor's Daybook 36 (1807)."
+        ]
+      },
+      {
+        "number": 10,
+        "sentence": "The mayor never answered them.",
+        "atl": "The mayor never answered them.",
+        "sources": [
+          "Mayor's Daybook 40 (1807)."
+        ]
+      },
+      {
+        "number": 11,
+        "sentence": "A committee on brass fittings met twice.",
+        "atl": "A committee on brass fittings met twice.",
+        "sources": [
+          "Brass Committee Notes 2 (1808)."
+        ]
+      },
+      {
+        "number": 12,
+        "sentence": "Wicks were inspected every spring by the town.",
+        "atl": "Wicks were inspected every spring by the town.",
+        "sources": [
+          "Wick Rules 3 (1808)."
+        ]
+      },
+      {
+        "number": 13,
+        "sentence": "The tax reached ships in 1820.",
+        "atl": "The tax reached ships in 1820.",
+        "sources": [
+          "Ship Lamp Act § 1 (1820);",
+          "Harbor Rules 8 (1821)."
+        ]
+      },
+      {
+        "number": 14,
+        "sentence": "Harbor lamps were exempt.",
+        "atl": "Harbor lamps were exempt.",
+        "sources": [
+          "Harbor Rules 9 (1821);",
+          "Pilot's Guide 30 (1822);",
+          "Dock Notices 4 (1823)."
+        ]
+      },
+      {
+        "number": 15,
+        "sentence": "Ferry lamps were not.",
+        "atl": "Ferry lamps were not.",
+        "sources": [
+          "Ferry Orders 5 (1824);",
+          "River Almanac 61 (1825);",
+          "Crossing Tables 17 (1826)."
+        ]
+      },
+      {
+        "number": 16,
+        "sentence": "Courts later split on the question.",
+        "atl": "Courts later split on the question.",
+        "sources": [
+          "See Lamp Co. v. Wick, 20 Inv. Rep. 101 (1830);",
+          "Oil Co. v. Glass, 21 Inv. Rep. 7 (1831)."
+        ]
+      },
+      {
+        "number": 17,
+        "sentence": "The highest court settled it.",
+        "atl": "The highest court settled it.",
+        "sources": [
+          "In re Lanterns, 30 Inv. Rep. 1 (1840);",
+          "Court Calendar 3 (1840);",
+          "Bar Journal 77 (1841)."
+        ]
+      },
+      {
+        "number": 18,
+        "sentence": "Enforcement was uneven from the start.",
+        "atl": "Enforcement was uneven from the start.",
+        "sources": [
+          "Patrol Log 10 (1842);",
+          "Night Watch Returns 6 (1843);",
+          "Constable's Accounts 19 (1844)."
+        ]
+      },
+      {
+        "number": 19,
+        "sentence": "Fines were rare.",
+        "atl": "Fines were rare.",
+        "sources": [
+          "Fine Book 2 (1845);",
+          "Treasurer's Summary 8 (1846)."
+        ]
+      },
+      {
+        "number": 20,
+        "sentence": "Candle makers asked for the same rules.",
+        "atl": "Candle makers asked for the same rules.",
+        "sources": [
+          "Candle Makers' Petition 1 (1847)."
+        ]
+      },
+      {
+        "number": 21,
+        "sentence": "Candle makers asked for the same rules.",
+        "atl": "Candle makers asked for the same rules.",
+        "sources": [
+          "Chandlers' Reply 5 (1848)."
+        ]
+      },
+      {
+        "number": 22,
+        "sentence": "Wax was costly, but tallow was cheap.",
+        "atl": "Wax was costly,",
+        "sources": [
+          "Wax Prices 11 (1849)."
+        ]
+      },
+      {
+        "number": 23,
+        "sentence": "Wax was costly, but tallow was cheap.",
+        "atl": "but tallow was cheap.",
+        "sources": [
+          "Tallow Market Survey 23 (1850)."
+        ]
+      },
+      {
+        "number": 24,
+        "sentence": "The statute defined a lantern broadly.",
+        "atl": "The statute defined a lantern broadly.",
+        "sources": [
+          "Lantern Act of 1802, ch. 4, § 1 (defining lantern; excluding candles)."
+        ]
+      },
+      {
+        "number": 25,
+        "sentence": "It covered any lamp carried by hand.",
+        "atl": "It covered any lamp carried by hand.",
+        "sources": [
+          "Hand Lamp Circular 2 (1851)."
+        ]
+      },
+      {
+        "number": 26,
+        "sentence": "It also covered lamps on carts.",
+        "atl": "It also covered lamps on carts.",
+        "sources": [
+          "Cart Lamp Circular 4 (1852)."
+        ]
+      },
+      {
+        "number": 27,
+        "sentence": "Smugglers carried dark lanterns, and the watch pursued them.",
+        "atl": "Smugglers carried dark lanterns,",
+        "sources": [
+          "Coast Patrol Diary 88 (1853)."
+        ]
+      },
+      {
+        "number": 28,
+        "sentence": "Smugglers carried dark lanterns, and the watch pursued them.",
+        "atl": "and the watch pursued them.",
+        "sources": [
+          "Watch Orders 15 (1854)."
+        ]
+      },
+      {
+        "number": 29,
+        "sentence": "The watch wore blue coats, which the town paid for.",
+        "atl": "The watch wore blue coats,",
+        "sources": [
+          "Uniform List 1 (1855)."
+        ]
+      },
+      {
+        "number": 30,
+        "sentence": "The watch wore blue coats, which the town paid for.",
+        "atl": "which the town paid for.",
+        "sources": [
+          "Cloth Invoices 9 (1855)."
+        ]
+      },
+      {
+        "number": 31,
+        "sentence": "Refusals continued for years.",
+        "atl": "Refusals continued for years.",
+        "sources": [
+          "Example, supra note 3, at 36."
+        ]
+      },
+      {
+        "number": 32,
+        "sentence": "Each refusal was recorded.",
+        "atl": "Each refusal was recorded.",
+        "sources": [
+          "Refusal Register 50 (1856);",
+          "Mill Town, supra note 3, at 91."
+        ]
+      },
+      {
+        "number": 33,
+        "sentence": "Glass makers joined the protest.",
+        "atl": "Glass makers joined the protest.",
+        "sources": [
+          "Glass Guild Notice 6 (1857);",
+          "Glass Duty Order, supra note 7."
+        ]
+      },
+      {
+        "number": 34,
+        "sentence": "Historians still cite the first act.",
+        "atl": "Historians still cite the first act.",
+        "sources": [
+          "Lantern Act of 1802, supra note 1, § 2."
+        ]
+      },
+      {
+        "number": 35,
+        "sentence": "The records fill many volumes.",
+        "atl": "The records fill many volumes.",
+        "sources": [
+          "See supra notes 1, 13–15;",
+          "infra note 43."
+        ]
+      },
+      {
+        "number": 36,
+        "sentence": "Most volumes survive.",
+        "atl": "Most volumes survive.",
+        "sources": [
+          "Id."
+        ]
+      },
+      {
+        "number": 37,
+        "sentence": "The tax was unpopular in the north.",
+        "atl": "The tax was unpopular in the north.",
+        "sources": [
+          "Northern Gazette 3 (1858)."
+        ]
+      },
+      {
+        "number": 38,
+        "sentence": "Few people kept receipts.",
+        "atl": "Few people kept receipts.",
+        "sources": [
+          "Receipt Survey 12 (1859)."
+        ]
+      },
+      {
+        "number": 39,
+        "sentence": "Some burned them.",
+        "atl": "Some burned them.",
+        "sources": [
+          "Fire Warden's Report 20 (1860);",
+          "Ash Collector's Diary 2 (1861)."
+        ]
+      },
+      {
+        "number": 40,
+        "sentence": "The harbor master kept a list.",
+        "atl": "The harbor master kept a list.",
+        "sources": [
+          "Harbor Master's List 1 (1862)."
+        ]
+      },
+      {
+        "number": 41,
+        "sentence": "The last inspection was in 1910.",
+        "atl": "The last inspection was in 1910.",
+        "sources": [
+          "Final Inspection Record 5 (1910)."
+        ]
+      },
+      {
+        "number": 42,
+        "sentence": "The tax finally ended in 1911.",
+        "atl": "The tax finally ended in 1911.",
+        "sources": [
+          "Repeal Act § 1 (1911)."
+        ]
+      },
+      {
+        "number": 43,
+        "sentence": "A museum now holds the lamps.",
+        "atl": "A museum now holds the lamps.",
+        "sources": [
+          "Museum Catalog 40 (1951)."
+        ]
+      },
+      {
+        "number": 44,
+        "sentence": "Visitors may light one on request.",
+        "atl": "Visitors may light one on request.",
+        "sources": [
+          "Visitor Rules 2 (1952)."
+        ]
+      }
+    ],
+    "comments": [
+      {
+        "durableId": "15CED2B0",
+        "author": "Editor A",
+        "date": "2026-01-05T10:00:00Z",
+        "text": "Is this the earliest tax?",
+        "resolved": false,
+        "words": "first taxed",
+        "footnotes": [
+          1
+        ]
+      },
+      {
+        "durableId": "15A5B855",
+        "author": "Editor B",
+        "date": "2026-01-06T11:00:00Z",
+        "text": "Every lamp, or only lit ones?",
+        "resolved": false,
+        "words": "kept a record",
+        "footnotes": [
+          2
+        ]
+      },
+      {
+        "durableId": "1032C724",
+        "author": "Editor B",
+        "date": "2026-01-06T11:30:00Z",
+        "text": "Say how many are left.",
+        "resolved": false,
+        "words": "mostly lost",
+        "footnotes": []
+      },
+      {
+        "durableId": "102E9957",
+        "author": "Editor A",
+        "date": "2026-01-07T12:00:00Z",
+        "text": "Check the date in this footnote.",
+        "resolved": false,
+        "words": "",
+        "footnotes": [
+          8
+        ]
+      }
+    ]
+  },
+  "round2": {
+    "footnotes": [
+      {
+        "number": 1,
+        "sentence": "Lanterns were first taxed in 1802.",
+        "atl": "Lanterns were first taxed in 1802.",
+        "previous": [
+          1
+        ],
+        "label": "Unchanged",
+        "change": "A reply was added to its article comment",
+        "sources": [
+          {
+            "text": "Lantern Act of 1802, ch. 4, § 2.",
+            "previous": {
+              "footnote": 1,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          }
+        ]
+      },
+      {
+        "number": 2,
+        "sentence": "The clerk of each town kept a record of every lamp.",
+        "atl": "The clerk of each town kept a record of every lamp.",
+        "previous": [
+          2
+        ],
+        "label": "Unchanged",
+        "change": "Its article comment was resolved",
+        "sources": [
+          {
+            "text": "See Harbor Town Ledger 14 (1803).",
+            "previous": {
+              "footnote": 2,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          }
+        ]
+      },
+      {
+        "number": 3,
+        "sentence": "Newspapers printed the totals.",
+        "atl": "Newspapers printed the totals.",
+        "previous": [],
+        "label": "New",
+        "change": "Added with a new sentence",
+        "sources": [
+          {
+            "text": "Evening Lamp 1 (Mar. 3, 1804);",
+            "needsNewSignOffs": true
+          },
+          {
+            "text": "Morning Wick 2 (Mar. 4, 1804).",
+            "needsNewSignOffs": true
+          }
+        ]
+      },
+      {
+        "number": 4,
+        "sentence": "A few towns refused to pay.",
+        "atl": "A few towns refused to pay.",
+        "previous": [
+          3
+        ],
+        "label": "Renumbered",
+        "change": "None of its own",
+        "sources": [
+          {
+            "text": "Example v. Sample, 12 Inv. Rep. 34, 36 (1804);",
+            "previous": {
+              "footnote": 3,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          },
+          {
+            "text": "see also Mill Town v. Doe, 13 Inv. Rep. 90 (1805).",
+            "previous": {
+              "footnote": 3,
+              "source": 2
+            },
+            "needsNewSignOffs": false
+          }
+        ]
+      },
+      {
+        "number": 5,
+        "sentence": "Their reasons were practical.",
+        "atl": "Their reasons were practical.",
+        "previous": [
+          4
+        ],
+        "label": "Renumbered",
+        "change": "None of its own; Id. still follows the same footnote",
+        "sources": [
+          {
+            "text": "Id. at 92.",
+            "previous": {
+              "footnote": 4,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          }
+        ]
+      },
+      {
+        "number": 6,
+        "sentence": "The price doubled in one winter.",
+        "atl": "The price doubled in one winter.",
+        "previous": [
+          6
+        ],
+        "label": "Changed",
+        "change": "Id. now follows a different footnote",
+        "sources": [
+          {
+            "text": "Id. at 9.",
+            "previous": {
+              "footnote": 6,
+              "source": 1
+            },
+            "needsNewSignOffs": true
+          }
+        ]
+      },
+      {
+        "number": 7,
+        "sentence": "Most inspectors objected to the tax.",
+        "atl": "Most inspectors objected to the tax.",
+        "previous": [
+          8
+        ],
+        "label": "Changed",
+        "change": "One word of the sentence changed; its article comment was deleted",
+        "sources": [
+          {
+            "text": "Letter from Inspector A to the Mayor (May 1, 1807).",
+            "previous": {
+              "footnote": 8,
+              "source": 1
+            },
+            "needsNewSignOffs": true
+          }
+        ]
+      },
+      {
+        "number": 8,
+        "sentence": "Their letters were read aloud in the town hall.",
+        "atl": "Their letters were read aloud in the town hall.",
+        "previous": [
+          9
+        ],
+        "label": "Changed",
+        "change": "The page number of the second source changed",
+        "sources": [
+          {
+            "text": "Town Hall Minutes 12 (1807);",
+            "previous": {
+              "footnote": 9,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          },
+          {
+            "text": "Mayor's Daybook 38 (1807).",
+            "previous": {
+              "footnote": 9,
+              "source": 2
+            },
+            "needsNewSignOffs": true
+          }
+        ]
+      },
+      {
+        "number": 9,
+        "sentence": "The mayor never answered them.",
+        "atl": "The mayor never answered them.",
+        "previous": [
+          10
+        ],
+        "label": "Changed",
+        "change": "Footnote rewritten on the same sentence",
+        "sources": [
+          {
+            "text": "Council Correspondence, Box 4 (1809) (holding no reply).",
+            "needsNewSignOffs": true
+          }
+        ]
+      },
+      {
+        "number": 10,
+        "sentence": "Tin shades came into fashion later.",
+        "atl": "Tin shades came into fashion later.",
+        "previous": [],
+        "label": "New",
+        "change": "Sentence and footnote replaced a completely different pair",
+        "sources": [
+          {
+            "text": "Tinsmith's Pattern Book 60 (1870).",
+            "needsNewSignOffs": true
+          }
+        ]
+      },
+      {
+        "number": 11,
+        "sentence": "Each spring, town officers checked the wicks.",
+        "atl": "Each spring, town officers checked the wicks.",
+        "previous": [
+          12
+        ],
+        "label": "Changed",
+        "unsureIsFineBecause": "The sentence and the footnote were both partly reworded, so it could be an edit or a replacement.",
+        "change": "Sentence and footnote both reworded",
+        "sources": [
+          {
+            "text": "Rules for Wicks and Fees 9 (2d ed. 1809).",
+            "previous": {
+              "footnote": 12,
+              "source": 1
+            },
+            "needsNewSignOffs": true
+          }
+        ]
+      },
+      {
+        "number": 12,
+        "sentence": "The tax reached ships in 1820.",
+        "atl": "The tax reached ships in 1820.",
+        "previous": [
+          13
+        ],
+        "label": "Changed",
+        "change": "Source added between two others",
+        "sources": [
+          {
+            "text": "Ship Lamp Act § 1 (1820);",
+            "previous": {
+              "footnote": 13,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          },
+          {
+            "text": "Sailor's Handbook 44 (1820);",
+            "needsNewSignOffs": true
+          },
+          {
+            "text": "Harbor Rules 8 (1821).",
+            "previous": {
+              "footnote": 13,
+              "source": 2
+            },
+            "needsNewSignOffs": false
+          }
+        ]
+      },
+      {
+        "number": 13,
+        "sentence": "Harbor lamps were exempt.",
+        "atl": "Harbor lamps were exempt.",
+        "previous": [
+          14
+        ],
+        "label": "Changed",
+        "change": "Middle source removed",
+        "sources": [
+          {
+            "text": "Harbor Rules 9 (1821);",
+            "previous": {
+              "footnote": 14,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          },
+          {
+            "text": "Dock Notices 4 (1823).",
+            "previous": {
+              "footnote": 14,
+              "source": 3
+            },
+            "needsNewSignOffs": false
+          }
+        ]
+      },
+      {
+        "number": 14,
+        "sentence": "Ferry lamps were not.",
+        "atl": "Ferry lamps were not.",
+        "previous": [
+          15
+        ],
+        "label": "Changed",
+        "change": "Sources reordered",
+        "sources": [
+          {
+            "text": "Crossing Tables 17 (1826);",
+            "previous": {
+              "footnote": 15,
+              "source": 3
+            },
+            "needsNewSignOffs": false
+          },
+          {
+            "text": "Ferry Orders 5 (1824);",
+            "previous": {
+              "footnote": 15,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          },
+          {
+            "text": "River Almanac 61 (1825).",
+            "previous": {
+              "footnote": 15,
+              "source": 2
+            },
+            "needsNewSignOffs": false
+          }
+        ]
+      },
+      {
+        "number": 15,
+        "sentence": "Courts later split on the question.",
+        "atl": "Courts later split on the question.",
+        "previous": [
+          16
+        ],
+        "label": "Changed",
+        "change": "Signal of the first source changed",
+        "sources": [
+          {
+            "text": "But see Lamp Co. v. Wick, 20 Inv. Rep. 101 (1830);",
+            "previous": {
+              "footnote": 16,
+              "source": 1
+            },
+            "needsNewSignOffs": true
+          },
+          {
+            "text": "Oil Co. v. Glass, 21 Inv. Rep. 7 (1831).",
+            "previous": {
+              "footnote": 16,
+              "source": 2
+            },
+            "needsNewSignOffs": false
+          }
+        ]
+      },
+      {
+        "number": 16,
+        "sentence": "The highest court settled it.",
+        "atl": "The highest court settled it.",
+        "previous": [
+          17
+        ],
+        "label": "Changed",
+        "change": "Sources reordered, one edited, one removed and one added",
+        "sources": [
+          {
+            "text": "Bar Journal 77 (1841);",
+            "previous": {
+              "footnote": 17,
+              "source": 3
+            },
+            "needsNewSignOffs": false
+          },
+          {
+            "text": "In re Lanterns, 30 Inv. Rep. 1, 4 (1840);",
+            "previous": {
+              "footnote": 17,
+              "source": 1
+            },
+            "needsNewSignOffs": true
+          },
+          {
+            "text": "Lamp Law Digest 12 (1842).",
+            "needsNewSignOffs": true
+          }
+        ]
+      },
+      {
+        "number": 17,
+        "sentence": "Enforcement was uneven from the start.",
+        "atl": "Enforcement was uneven from the start.",
+        "previous": [
+          18
+        ],
+        "label": "Changed",
+        "change": "Split: the last of three sources moved to its own footnote",
+        "sources": [
+          {
+            "text": "Patrol Log 10 (1842);",
+            "previous": {
+              "footnote": 18,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          },
+          {
+            "text": "Night Watch Returns 6 (1843).",
+            "previous": {
+              "footnote": 18,
+              "source": 2
+            },
+            "needsNewSignOffs": false
+          }
+        ]
+      },
+      {
+        "number": 18,
+        "sentence": "Enforcement was uneven from the start.",
+        "atl": "Enforcement was uneven from the start.",
+        "previous": [],
+        "splitFrom": 18,
+        "label": "New",
+        "change": "Split off the footnote before it",
+        "sources": [
+          {
+            "text": "Constable's Accounts 19 (1844).",
+            "needsNewSignOffs": true
+          }
+        ]
+      },
+      {
+        "number": 19,
+        "sentence": "Fines were rare.",
+        "atl": "Fines were rare.",
+        "previous": [
+          19
+        ],
+        "label": "Changed",
+        "unsureIsFineBecause": "Each half has one of the two sources, so either could be the old footnote.",
+        "change": "Split in half",
+        "sources": [
+          {
+            "text": "Fine Book 2 (1845).",
+            "previous": {
+              "footnote": 19,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          }
+        ]
+      },
+      {
+        "number": 20,
+        "sentence": "Fines were rare.",
+        "atl": "Fines were rare.",
+        "previous": [],
+        "splitFrom": 19,
+        "label": "New",
+        "unsureIsFineBecause": "Each half has one of the two sources, so either could be the old footnote.",
+        "change": "Split off the footnote before it",
+        "sources": [
+          {
+            "text": "Treasurer's Summary 8 (1846).",
+            "needsNewSignOffs": true
+          }
+        ]
+      },
+      {
+        "number": 21,
+        "sentence": "Candle makers asked for the same rules.",
+        "atl": "Candle makers asked for the same rules.",
+        "previous": [
+          20,
+          21
+        ],
+        "label": "Changed",
+        "change": "Two footnotes on the same words combined",
+        "sources": [
+          {
+            "text": "Candle Makers' Petition 1 (1847);",
+            "previous": {
+              "footnote": 20,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          },
+          {
+            "text": "Chandlers' Reply 5 (1848).",
+            "previous": {
+              "footnote": 21,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          }
+        ]
+      },
+      {
+        "number": 22,
+        "sentence": "Wax was costly, but tallow was cheap.",
+        "atl": "Wax was costly, but tallow was cheap.",
+        "previous": [
+          22,
+          23
+        ],
+        "label": "Changed",
+        "change": "Two footnotes in one sentence combined, so the ATL now covers both parts",
+        "sources": [
+          {
+            "text": "Wax Prices 11 (1849);",
+            "previous": {
+              "footnote": 22,
+              "source": 1
+            },
+            "needsNewSignOffs": true
+          },
+          {
+            "text": "Tallow Market Survey 23 (1850).",
+            "previous": {
+              "footnote": 23,
+              "source": 1
+            },
+            "needsNewSignOffs": true
+          }
+        ]
+      },
+      {
+        "number": 23,
+        "sentence": "The statute defined a lantern broadly.",
+        "atl": "The statute defined a lantern broadly.",
+        "previous": [
+          24
+        ],
+        "label": "Minor",
+        "change": "Italics added in the footnote",
+        "sources": [
+          {
+            "text": "Lantern Act of 1802, ch. 4, § 1 (defining lantern; excluding candles).",
+            "previous": {
+              "footnote": 24,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          }
+        ]
+      },
+      {
+        "number": 24,
+        "sentence": "It covered any lamp carried by hand.",
+        "atl": "It covered any lamp carried by hand.",
+        "previous": [
+          25
+        ],
+        "label": "Minor",
+        "change": "Italics added in the sentence",
+        "sources": [
+          {
+            "text": "Hand Lamp Circular 2 (1851).",
+            "previous": {
+              "footnote": 25,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          }
+        ]
+      },
+      {
+        "number": 25,
+        "sentence": "It also covered lamps on carts.",
+        "atl": "It also covered lamps on carts.",
+        "previous": [
+          26
+        ],
+        "label": "Minor",
+        "change": "Italics added in the footnote as a tracked change",
+        "sources": [
+          {
+            "text": "Cart Lamp Circular 4 (1852).",
+            "previous": {
+              "footnote": 26,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          }
+        ]
+      },
+      {
+        "number": 26,
+        "sentence": "Smugglers carried dark lanterns, and the watch pursued them.",
+        "atl": "Smugglers carried dark lanterns,",
+        "previous": [
+          27
+        ],
+        "label": "Renumbered",
+        "change": "None of its own",
+        "sources": [
+          {
+            "text": "Coast Patrol Diary 88 (1853).",
+            "previous": {
+              "footnote": 27,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          }
+        ]
+      },
+      {
+        "number": 27,
+        "sentence": "Smugglers carried dark lanterns, and the watch pursued them.",
+        "atl": "and the watch",
+        "previous": [],
+        "label": "New",
+        "change": "Added in the middle of a sentence",
+        "sources": [
+          {
+            "text": "Patrol Roster 3 (1853).",
+            "needsNewSignOffs": true
+          }
+        ]
+      },
+      {
+        "number": 28,
+        "sentence": "Smugglers carried dark lanterns, and the watch pursued them.",
+        "atl": "pursued them.",
+        "previous": [
+          28
+        ],
+        "label": "Changed",
+        "change": "ATL is shorter, because a footnote was added before it in the sentence",
+        "sources": [
+          {
+            "text": "Watch Orders 15 (1854).",
+            "previous": {
+              "footnote": 28,
+              "source": 1
+            },
+            "needsNewSignOffs": true
+          }
+        ]
+      },
+      {
+        "number": 29,
+        "sentence": "The watch wore grey coats, which the town paid for.",
+        "atl": "The watch wore grey coats,",
+        "previous": [
+          29
+        ],
+        "label": "Changed",
+        "change": "One word of the sentence changed",
+        "sources": [
+          {
+            "text": "Uniform List 1 (1855).",
+            "previous": {
+              "footnote": 29,
+              "source": 1
+            },
+            "needsNewSignOffs": true
+          }
+        ]
+      },
+      {
+        "number": 30,
+        "sentence": "The watch wore grey coats, which the town paid for.",
+        "atl": "which the town paid for.",
+        "previous": [
+          30
+        ],
+        "label": "Changed",
+        "change": "One word of the sentence changed, outside its ATL",
+        "sources": [
+          {
+            "text": "Cloth Invoices 9 (1855).",
+            "previous": {
+              "footnote": 30,
+              "source": 1
+            },
+            "needsNewSignOffs": true
+          }
+        ]
+      },
+      {
+        "number": 31,
+        "sentence": "Glass was taxed in the same way.",
+        "atl": "Glass was taxed in the same way.",
+        "previous": [
+          7
+        ],
+        "label": "Renumbered",
+        "change": "Its paragraph moved",
+        "sources": [
+          {
+            "text": "Glass Duty Order 3 (1806).",
+            "previous": {
+              "footnote": 7,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          }
+        ]
+      },
+      {
+        "number": 32,
+        "sentence": "Refusals continued for years.",
+        "atl": "Refusals continued for years.",
+        "previous": [
+          31
+        ],
+        "label": "Minor",
+        "change": "Typed cross-reference renumbered",
+        "sources": [
+          {
+            "text": "Example, supra note 4, at 36.",
+            "previous": {
+              "footnote": 31,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          }
+        ]
+      },
+      {
+        "number": 33,
+        "sentence": "Each refusal was recorded.",
+        "atl": "Each refusal was recorded.",
+        "previous": [
+          32
+        ],
+        "label": "Minor",
+        "change": "Word cross-reference renumbered",
+        "sources": [
+          {
+            "text": "Refusal Register 50 (1856);",
+            "previous": {
+              "footnote": 32,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          },
+          {
+            "text": "Mill Town, supra note 4, at 91.",
+            "previous": {
+              "footnote": 32,
+              "source": 2
+            },
+            "needsNewSignOffs": false
+          }
+        ]
+      },
+      {
+        "number": 34,
+        "sentence": "Glass makers joined the protest.",
+        "atl": "Glass makers joined the protest.",
+        "previous": [
+          33
+        ],
+        "label": "Changed",
+        "change": "Cross-reference not updated, so it points to a different footnote",
+        "sources": [
+          {
+            "text": "Glass Guild Notice 6 (1857);",
+            "previous": {
+              "footnote": 33,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          },
+          {
+            "text": "Glass Duty Order, supra note 7.",
+            "previous": {
+              "footnote": 33,
+              "source": 2
+            },
+            "needsNewSignOffs": true
+          }
+        ]
+      },
+      {
+        "number": 35,
+        "sentence": "Historians still cite the first act.",
+        "atl": "Historians still cite the first act.",
+        "previous": [
+          34
+        ],
+        "label": "Renumbered",
+        "change": "None of its own; it has a new article comment",
+        "sources": [
+          {
+            "text": "Lantern Act of 1802, supra note 1, § 2.",
+            "previous": {
+              "footnote": 34,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          }
+        ]
+      },
+      {
+        "number": 36,
+        "sentence": "The records fill many volumes.",
+        "atl": "The records fill many volumes.",
+        "previous": [
+          35
+        ],
+        "label": "Minor",
+        "change": "Cross-references in a list and a range renumbered",
+        "sources": [
+          {
+            "text": "See supra notes 1, 12–14;",
+            "previous": {
+              "footnote": 35,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          },
+          {
+            "text": "infra note 44.",
+            "previous": {
+              "footnote": 35,
+              "source": 2
+            },
+            "needsNewSignOffs": false
+          }
+        ]
+      },
+      {
+        "number": 37,
+        "sentence": "Most volumes survive.",
+        "atl": "Most volumes survive.",
+        "previous": [
+          36
+        ],
+        "label": "Renumbered",
+        "change": "None of its own; Id. still follows the same footnote",
+        "sources": [
+          {
+            "text": "Id.",
+            "previous": {
+              "footnote": 36,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          }
+        ]
+      },
+      {
+        "number": 38,
+        "sentence": "The tax was deeply unpopular in the north.",
+        "atl": "The tax was deeply unpopular in the north.",
+        "previous": [
+          37
+        ],
+        "label": "Changed",
+        "change": "Word added to the sentence as a tracked change",
+        "sources": [
+          {
+            "text": "Northern Gazette 3 (1858).",
+            "previous": {
+              "footnote": 37,
+              "source": 1
+            },
+            "needsNewSignOffs": true
+          }
+        ]
+      },
+      {
+        "number": 39,
+        "sentence": "Some burned them.",
+        "atl": "Some burned them.",
+        "previous": [
+          39
+        ],
+        "label": "Changed",
+        "change": "Second source replaced as tracked changes",
+        "sources": [
+          {
+            "text": "Fire Warden's Report 20 (1860);",
+            "previous": {
+              "footnote": 39,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          },
+          {
+            "text": "Chimney Sweep's Notebook 9 (1863).",
+            "needsNewSignOffs": true
+          }
+        ]
+      },
+      {
+        "number": 40,
+        "sentence": "The last inspection was in 1910.",
+        "atl": "The last inspection was in 1910.",
+        "previous": [
+          41
+        ],
+        "label": "Renumbered",
+        "change": "None of its own",
+        "sources": [
+          {
+            "text": "Final Inspection Record 5 (1910).",
+            "previous": {
+              "footnote": 41,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          }
+        ]
+      },
+      {
+        "number": 41,
+        "sentence": "The tax finally ended in 1911.",
+        "atl": "The tax finally ended in 1911.",
+        "previous": [
+          42
+        ],
+        "label": "Renumbered",
+        "change": "Tracked change from round 1 was accepted",
+        "sources": [
+          {
+            "text": "Repeal Act § 1 (1911).",
+            "previous": {
+              "footnote": 42,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          }
+        ]
+      },
+      {
+        "number": 42,
+        "sentence": "The harbor master kept a list.",
+        "atl": "The harbor master kept a list.",
+        "previous": [
+          40
+        ],
+        "label": "Renumbered",
+        "change": "Moved as a tracked change",
+        "sources": [
+          {
+            "text": "Harbor Master's List 1 (1862).",
+            "previous": {
+              "footnote": 40,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          }
+        ]
+      },
+      {
+        "number": 43,
+        "sentence": "Lamp oil stayed on sale.",
+        "atl": "Lamp oil stayed on sale.",
+        "previous": [],
+        "label": "New",
+        "change": "Added as a tracked change",
+        "sources": [
+          {
+            "text": "Shopkeeper's Price List 4 (1912).",
+            "needsNewSignOffs": true
+          }
+        ]
+      },
+      {
+        "number": 44,
+        "sentence": "A museum now holds the lamps.",
+        "atl": "A museum now holds the lamps.",
+        "previous": [
+          43
+        ],
+        "label": "Renumbered",
+        "change": "None of its own",
+        "sources": [
+          {
+            "text": "Museum Catalog 40 (1951).",
+            "previous": {
+              "footnote": 43,
+              "source": 1
+            },
+            "needsNewSignOffs": false
+          }
+        ]
+      },
+      {
+        "number": 45,
+        "sentence": "The collection opened in 1950.",
+        "atl": "The collection opened in 1950.",
+        "previous": [
+          44
+        ],
+        "label": "Changed",
+        "change": "Mark moved to a different sentence",
+        "sources": [
+          {
+            "text": "Visitor Rules 2 (1952).",
+            "previous": {
+              "footnote": 44,
+              "source": 1
+            },
+            "needsNewSignOffs": true
+          }
+        ]
+      }
+    ],
+    "comments": [
+      {
+        "durableId": "15CED2B0",
+        "author": "Editor A",
+        "date": "2026-01-05T10:00:00Z",
+        "text": "Is this the earliest tax?",
+        "resolved": false,
+        "words": "first taxed",
+        "footnotes": [
+          1
+        ]
+      },
+      {
+        "durableId": "15CED2B1",
+        "author": "Editor C",
+        "date": "2026-02-03T09:00:00Z",
+        "text": "Yes, as far as we can tell.",
+        "replyTo": "15CED2B0",
+        "resolved": false,
+        "words": "first taxed",
+        "footnotes": [
+          1
+        ]
+      },
+      {
+        "durableId": "15A5B855",
+        "author": "Editor B",
+        "date": "2026-01-06T11:00:00Z",
+        "text": "Every lamp, or only lit ones?",
+        "resolved": true,
+        "words": "kept a record",
+        "footnotes": [
+          2
+        ]
+      },
+      {
+        "durableId": "1032C724",
+        "author": "Editor B",
+        "date": "2026-01-06T11:30:00Z",
+        "text": "Say how many are left.",
+        "resolved": false,
+        "words": "mostly lost",
+        "footnotes": []
+      },
+      {
+        "durableId": "15A491ED",
+        "author": "Editor C",
+        "date": "2026-02-03T09:30:00Z",
+        "text": "Name one of these historians.",
+        "resolved": false,
+        "words": "cite the first act",
+        "footnotes": [
+          35
+        ]
+      }
+    ]
+  },
+  "deleted": [
+    {
+      "number": 5,
+      "change": "Mark and footnote deleted; its sentence stayed"
+    },
+    {
+      "number": 11,
+      "change": "Sentence and footnote replaced by a completely different pair"
+    },
+    {
+      "number": 38,
+      "change": "Mark and footnote deleted as a tracked change"
+    }
+  ]
+}
