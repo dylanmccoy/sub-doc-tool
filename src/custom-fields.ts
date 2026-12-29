@@ -11,7 +11,7 @@ export function readCustomFields(typed: string[]): { names: string[]; problems: 
   for (const name of names) {
     const key = name.toLowerCase();
     if (TAKEN.includes(key)) {
-      problems.push(`The tool uses the name “${name}” for a field of its own. Give the custom field a different name.`);
+      problems.push(`The tool reserves the name “${name}”. Give the custom field a different name.`);
     }
     if (seen.has(key)) {
       problems.push(`The custom field “${name}” is listed more than once. Give each custom field a different name.`);

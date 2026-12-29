@@ -8,7 +8,7 @@ export interface AssignmentInput {
 }
 
 /** What people type when they mean that nobody is assigned. */
-const NOBODY = /^(unassigned|nobody|no one|none|tbd|tba|n\/a|[^\p{L}\p{N}]+)$/iu;
+const NOBODY = /^(unassigned|not assigned|nobody|no[ -]one|none|tbd|tba|n\/a|[^\p{L}\p{N}]+)$/iu;
 
 export type Job = "CC" | "QC";
 

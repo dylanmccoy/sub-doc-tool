@@ -164,7 +164,7 @@ test("two fields in an entry can't share a name", () => {
   );
   for (const name of ["ATL", "btl", "Full Sentence", "Citation", "CC", "QC", "Notes", "Sourcing"]) {
     expect(messageFor({ customFields: [name] })).toBe(
-      `The tool uses the name “${name}” for a field of its own. Give the custom field a different name.`,
+      `The tool reserves the name “${name}”. Give the custom field a different name.`,
     );
   }
 });
@@ -187,7 +187,7 @@ test.describe("footnotes with nobody or more than one person are listed, and the
     [
       "words that mean nobody aren't people",
       {
-        cc: ["Unassigned", "nobody", "No one", "none", "TBD", "tba", "N/A", "?", "--"].map((person, i) => ({
+        cc: ["Unassigned", "not assigned", "nobody", "No one", "no-one", "none", "TBD", "tba", "N/A", "?", "--"].map((person, i) => ({
           person,
           footnotes: `${i + 1}`,
         })),
@@ -253,7 +253,7 @@ test("the check lists every problem along with the gaps, and creating stops with
   expect(problems).toEqual([
     "“2-x”, entered for Ana under CC, isn't a footnote number or range. Use numbers such as 1-40, 75, with the lower number first.",
     "Ben has no footnotes under CC. Enter some, such as 1-40, 75, or clear the name.",
-    "The tool uses the name “BTL” for a field of its own. Give the custom field a different name.",
+    "The tool reserves the name “BTL”. Give the custom field a different name.",
   ]);
   expect(assignmentWarnings).toEqual(["CC: nobody for 2-5."]);
   expect(() => createSubDoc(input)).toThrow(new LeadError(problems.join("\n")));
