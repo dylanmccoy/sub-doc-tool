@@ -15,10 +15,25 @@ const paragraph = (text = "", style?: string) =>
 const field = (name: string, text: string) =>
   paragraph(name, "FieldName") + text.split("\n").map((line) => paragraph(line)).join("");
 
-const entry = ({ number, fullSentence, btl }: Footnote) =>
+export interface Entry extends Footnote {
+  /** The people assigned to the cite check. */
+  cc: string[];
+  /** The people assigned to the quote check. */
+  qc: string[];
+}
+
+export interface SubDocSettings {
+  /** Names of blank fields added to every entry, in this order. */
+  customFields?: string[];
+}
+
+const entry = ({ number, fullSentence, btl, cc, qc }: Entry, customFields: string[]) =>
   paragraph(`FN ${number}`, "Heading2") +
   field("Full sentence", fullSentence || "(This footnote's paragraph has no visible text.)") +
   field("BTL", btl || "(This footnote has no visible text.)") +
+  field("CC", cc.join("\n") || "Unassigned") +
+  field("QC", qc.join("\n") || "Unassigned") +
+  customFields.map((name) => field(name, "")).join("") +
   field("Sourcing", "\n\n");
 
 const styles = `<w:styles xmlns:w="${W}">
@@ -32,7 +47,7 @@ const styles = `<w:styles xmlns:w="${W}">
 </w:styles>`;
 
 /** Writes a Word sub doc with one entry per footnote, each on its own page. */
-export function writeSubDoc(footnotes: Footnote[]): Uint8Array {
+export function writeSubDoc(entries: Entry[], { customFields = [] }: SubDocSettings = {}): Uint8Array {
   const parts: Record<string, string> = {
     "[Content_Types].xml": `<Types xmlns="${PACKAGE}/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
@@ -50,7 +65,7 @@ export function writeSubDoc(footnotes: Footnote[]): Uint8Array {
 <Relationship Id="rId1" Type="${OFFICE}/relationships/styles" Target="styles.xml"/>
 <Relationship Id="rId2" Type="${OFFICE}/relationships/settings" Target="settings.xml"/>
 </Relationships>`,
-    "word/document.xml": `<w:document xmlns:w="${W}"><w:body>${footnotes.map(entry).join("")}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1008" w:right="1152" w:bottom="1008" w:left="1152" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+    "word/document.xml": `<w:document xmlns:w="${W}"><w:body>${entries.map((one) => entry(one, customFields)).join("")}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1008" w:right="1152" w:bottom="1008" w:left="1152" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`,
     "word/styles.xml": styles,
     // Without this setting, Word opens the file in Compatibility Mode.
     "word/settings.xml": `<w:settings xmlns:w="${W}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`,

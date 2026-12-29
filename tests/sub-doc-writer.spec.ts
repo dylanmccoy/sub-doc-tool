@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { writeSubDoc } from "../src/sub-doc-writer";
 import { readBack } from "./support/read-back";
 
-const entry = (number: number, fullSentence = "Lamps glow.", btl = "Id.") => ({ number, fullSentence, btl });
+const entry = (number: number, fullSentence = "Lamps glow.", btl = "Id.") => ({ number, fullSentence, btl, cc: [], qc: [] });
 
 test("each footnote gets an entry on its own page, in the order given, with its own number", () => {
   const seen = readBack(writeSubDoc([entry(5), entry(6), entry(11)]));
@@ -13,11 +13,13 @@ test("each footnote gets an entry on its own page, in the order given, with its 
   ]);
 });
 
-test("each entry has the full sentence, the BTL and room for sourcing, in that order", () => {
+test("each entry has the full sentence, the BTL, its people and room for sourcing, in that order", () => {
   const [seen] = readBack(writeSubDoc([entry(1, "Lamps glow.", "First.\nSecond.")]));
   expect(Object.entries(seen!.fields)).toEqual([
     ["Full sentence", ["Lamps glow."]],
     ["BTL", ["First.", "Second."]],
+    ["CC", ["Unassigned"]],
+    ["QC", ["Unassigned"]],
     ["Sourcing", ["", "", ""]],
   ]);
 });

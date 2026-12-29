@@ -23,19 +23,37 @@ test("a draft becomes a sub doc with one entry per numbered footnote, in article
       heading: "FN 1",
       inNavigation: true,
       startsNewPage: true,
-      fields: { "Full sentence": ["Lanterns were taxed by weight."], BTL: ["First note."], Sourcing: ["", "", ""] },
+      fields: {
+        "Full sentence": ["Lanterns were taxed by weight."],
+        BTL: ["First note."],
+        CC: ["Unassigned"],
+        QC: ["Unassigned"],
+        Sourcing: ["", "", ""],
+      },
     },
     {
       heading: "FN 2",
       inNavigation: true,
       startsNewPage: true,
-      fields: { "Full sentence": ["Few towns objected at first."], BTL: ["Second & last <notice>."], Sourcing: ["", "", ""] },
+      fields: {
+        "Full sentence": ["Few towns objected at first."],
+        BTL: ["Second & last <notice>."],
+        CC: ["Unassigned"],
+        QC: ["Unassigned"],
+        Sourcing: ["", "", ""],
+      },
     },
     {
       heading: "FN 3",
       inNavigation: true,
       startsNewPage: true,
-      fields: { "Full sentence": ["The tax ended in 1911."], BTL: ["Third note."], Sourcing: ["", "", ""] },
+      fields: {
+        "Full sentence": ["The tax ended in 1911."],
+        BTL: ["Third note."],
+        CC: ["Unassigned"],
+        QC: ["Unassigned"],
+        Sourcing: ["", "", ""],
+      },
     },
   ]);
 });
