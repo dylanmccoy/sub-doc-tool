@@ -11,12 +11,24 @@ export interface CrossReference {
  * mean a note in the source itself, as in "Lamp, supra, note 3". Group 1 is the word for "note".
  */
 const NOTE =
-  /(?:(?<![\p{L}\p{N}])(?:[Ss]upra|SUPRA|[Ii]nfra|INFRA)\s+(?:text\s+(?:accompanying|at)\s+)?((?:foot)?notes?|f?nn?\.?)\s*|\((nn?)\s+)(?=\d)/gu;
+  /(?:(?<![\p{L}\p{N}])(?:[Ss]upra|SUPRA|[Ii]nfra|INFRA)\s+(?:text\s+(?:(?:and|&)\s+)?(?:accompanying|surrounding|following|preceding|at)\s+)?((?:foot)?notes?|f?nn?\.?)\s*|\((nn?)\s+)(?=\d)/gu;
 const IS_PLURAL = /^(?:(?:foot)?notes|f?nn\.?)$/;
 /** Not "3a" or "4.5". */
 const NUMBER = /(\d+)(?![\p{L}\p{N}]|\.\d)/uy;
-/** One more number in a list or a range, but not a volume, as in "notes 3, 5, 12 Lamp Code § 7". */
-const NEXT_NUMBER = /(?:,\s*(?:(?:and|or|&)\s*)?|\s+(?:and|or|&)\s+|(\s*[-\u2010-\u2015\u2212]\s*|\s+(?:to|through)\s+))(\d+)(?![\p{L}\p{N}]|\.\d|\s+[\p{Lu}§])/uy;
+/**
+ * One more number in a list or a range. Group 1 is there for a range, and group 2 is the number. A longer dash isn't a range: "notes
+ * 12–14—3 of which were reversed".
+ */
+const NEXT_NUMBER = new RegExp(
+  "(?:" +
+    "([-\u2010-\u2013\u2212]|\\s+(?:to|through)\\s+)(?=\\d)|" +
+    // Not a volume, as in "notes 3 and 5 Lamp Code § 7".
+    "\\s+(?:and|or|&)\\s+(?=\\d+(?!\\s+[\\p{Lu}§]))|" +
+    // After a comma, the sentence can go on with any number, as in "notes 3–4, 12 lamps", so what follows has to show that it's a note.
+    ",\\s*(?:(?:and|or|&)\\s*)?(?=\\d+(?:$|(?!,\\d{3}(?!\\d))[.,;:?!)\\]”\"’'\\u2010-\\u2015-]|\\s+(?:[(\\[&]|(?:and|or|to|through|at|for|with)\\s)))" +
+    ")(\\d+)(?![\\p{L}\\p{N}]|\\.\\d)",
+  "uy",
+);
 /** A quotation refers to the footnotes of what it quotes. */
 const QUOTATION = /“[^”]*”|(?<![^\s([—–])"(?=\S)[^"]*"/gu;
 

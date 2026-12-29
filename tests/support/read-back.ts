@@ -82,13 +82,18 @@ function seenText(runs: Element[], { showFormatting, showLinks }: Show): string 
 const isLink = (node?: unknown) => (node as Element | null | undefined)?.localName === "hyperlink";
 const withoutLinks = (par: Element) => all(par, "r").filter((run) => !isLink(run.parentNode));
 
+/** Finding the bookmarks takes long, so it happens once for each document. */
+const bookmarksIn = new WeakMap<Document, Element[]>();
+
 /** The text of the paragraph a link goes to. */
 function destination(link: Element): string {
-  const anchor = link.getAttributeNS(W, "anchor");
+  const document = link.ownerDocument!;
+  if (!bookmarksIn.has(document)) bookmarksIn.set(document, all(document, "bookmarkStart"));
+  const anchor = link.getAttributeNS(W, "anchor")?.toLowerCase();
   // Word takes a name with other capitals as the same one, and goes to the first.
-  const bookmarks = all(link.ownerDocument!, "bookmarkStart").filter((el) => el.getAttributeNS(W, "name")!.toLowerCase() === anchor?.toLowerCase());
-  if (bookmarks.length !== 1) throw new Error(`${bookmarks.length} bookmarks are named ${anchor}`);
-  return withoutLinks(bookmarks[0]!.parentNode as Element).map(plainText).join("").trimEnd();
+  const targets = bookmarksIn.get(document)!.filter((el) => el.getAttributeNS(W, "name")!.toLowerCase() === anchor);
+  if (targets.length !== 1) throw new Error(`${targets.length} bookmarks are named ${anchor}`);
+  return withoutLinks(targets[0]!.parentNode as Element).map(plainText).join("").trimEnd();
 }
 
 /** The text of a sign-off's cell, with the prompt of a blank control in brackets. */
