@@ -8,6 +8,7 @@ const entry = (number: number, atl = "Lamps glow.", btl = "Id.", fullSentence = 
   fullSentence,
   btl,
   formats: { atl: [], fullSentence: [], btl: [] },
+  sources: [{ text: btl, formats: [] }],
   cc: [],
   qc: [],
 });
@@ -78,5 +79,23 @@ test("each person is on a line of their own, and custom fields come before the s
     ["Topic", [""]],
     ["A & B", [""]],
     ["Sourcing", ["", "", ""]],
+  ]);
+});
+
+test("each source has its own text and its own room for sourcing when a footnote cites more than one", () => {
+  const sources = [
+    { text: "See Lamp 4;\n", formats: [{ start: 0, end: 3, format: { italic: true as const } }] },
+    { text: "Wick 5.\nSame.", formats: [] },
+  ];
+  const [seen] = readBack(writeSubDoc([{ ...entry(1, "Lamps glow.", "See Lamp 4;\nWick 5.\nSame."), sources }], { customFields: ["Topic"] }), { showFormatting: true });
+  expect(Object.entries(seen!.fields).slice(1)).toEqual([
+    ["BTL", ["See Lamp 4;", "Wick 5.", "Same."]],
+    ["CC", ["Unassigned"]],
+    ["QC", ["Unassigned"]],
+    ["Topic", [""]],
+    ["Source 1 of 2", ["{i:See} Lamp 4;"]],
+    ["Sourcing for source 1", ["", "", ""]],
+    ["Source 2 of 2", ["Wick 5.", "Same."]],
+    ["Sourcing for source 2", ["", "", ""]],
   ]);
 });

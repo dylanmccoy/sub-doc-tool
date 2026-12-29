@@ -67,6 +67,23 @@ test("the lead can turn the full sentence off", () => {
   expect(fields(false)).toEqual({ ATL: ["Lamps glow"], BTL: ["One."], CC: ["Unassigned"], QC: ["Unassigned"], Sourcing: ["", "", ""] });
 });
 
+test("a footnote that cites several sources is divided into them, and one that isn't certain stays whole", () => {
+  const footnotes = { 1: "See Lamp Act § 4; Doe, Oils 5 (1803) (naming wax; tallow). But see Roe, Wicks 6 (1804).", 2: "Lamps glowed; oils burned." };
+  const seen = readBack(createSubDoc({ draft: buildDraft({ body: p(t("Lamps glow."), fn(1), t(" Oils burn."), fn(2)), footnotes }) }).subDoc);
+  const sources = seen.map(({ fields }) => Object.entries(fields).filter(([name]) => /^Sourc/.test(name)));
+  expect(sources).toEqual([
+    [
+      ["Source 1 of 3", ["See Lamp Act § 4;"]],
+      ["Sourcing for source 1", ["", "", ""]],
+      ["Source 2 of 3", ["Doe, Oils 5 (1803) (naming wax; tallow)."]],
+      ["Sourcing for source 2", ["", "", ""]],
+      ["Source 3 of 3", ["But see Roe, Wicks 6 (1804)."]],
+      ["Sourcing for source 3", ["", "", ""]],
+    ],
+    [["Sourcing", ["", "", ""]]],
+  ]);
+});
+
 const body = p(t("Lanterns glow."), fn(1));
 const footnotes = { 1: "One." };
 const good = buildDraft({ body, footnotes });

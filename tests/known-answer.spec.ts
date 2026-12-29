@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { strFromU8, unzipSync } from "fflate";
 import { readDraft } from "../src/draft-reader";
-import type { FormatSpan } from "../src/formatted-text";
+import { append, pieces, type FormatSpan, type FormattedText } from "../src/formatted-text";
 import type { AnsweredFootnote, KnownAnswerPair } from "./known-answer/answer-key";
 import { findLocalArticle, makeFullLengthPair, privateFolder, splitWhenCertain } from "./known-answer/full-length";
 import { invented } from "./known-answer/invented";
@@ -35,6 +35,23 @@ function describePair(getPair: () => KnownAnswerPair) {
     expect(readDraft(round2).footnotes.map(({ number, btl }) => [number, btl])).toEqual(
       key.round2.footnotes.map((footnote) => [footnote.number, texts(footnote).join(" ")]),
     );
+  });
+
+  test("the tool never divides a source, and its sources put back together are the BTL with its formatting", () => {
+    const { round1, round2, key } = getPair();
+    const answers = [key.round1.footnotes, key.round2.footnotes.map((footnote) => ({ ...footnote, sources: texts(footnote) }))];
+    [round1, round2].forEach((docx, round) => {
+      readDraft(docx).footnotes.forEach(({ number, btl, formats, sources }, i) => {
+        const whole: FormattedText = { text: "", formats: [] };
+        for (const source of sources) for (const { text, format } of pieces(source)) append(whole, text, format);
+        expect(whole, `round ${round + 1}, footnote ${number}`).toEqual({ text: btl, formats: formats.btl });
+        const answer = answers[round]![i]!;
+        if (answer.sourcesUncertain) return;
+        const ends = (all: string[]) => all.map((_, n) => all.slice(0, n + 1).join(" ").length);
+        const seen = sources.map(({ text }) => text.trim());
+        expect(ends(answer.sources), `round ${round + 1}, footnote ${number}`).toEqual(expect.arrayContaining(ends(seen)));
+      });
+    });
   });
 
   test("every round 1 footnote is matched once or deleted", () => {
@@ -258,6 +275,12 @@ test.describe("the invented pair", () => {
       });
     }
     expect(formatted).toBeGreaterThan(20);
+  });
+
+  test("the tool finds every source, because it is plain where each one ends", () => {
+    for (const [docx, footnotes] of [[pair.round1, pair.key.round1.footnotes.map(({ sources }) => sources)], [pair.round2, pair.key.round2.footnotes.map(texts)]] as const) {
+      expect(readDraft(docx).footnotes.map(({ sources }) => sources.map(({ text }) => text.trim()))).toEqual(footnotes);
+    }
   });
 
   test("the key gives the sentence and ATL of every footnote", () => {

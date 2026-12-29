@@ -1,7 +1,7 @@
 import { strToU8, zipSync } from "fflate";
 import { version } from "../package.json";
 import type { Footnote } from "./draft-reader";
-import { lines, pieces, type Format, type FormatSpan, type FormattedText } from "./formatted-text";
+import { lines, pieces, trim, type Format, type FormatSpan, type FormattedText } from "./formatted-text";
 import { W } from "./word-file";
 
 const OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006";
@@ -44,8 +44,13 @@ export interface SubDocSettings {
   customFields?: string[];
 }
 
+/** Blank lines to put sourcing on. */
+const ROOM = "\n\n";
+const sourceFields = ({ text, formats }: FormattedText, number: number, count: number) =>
+  field(`Source ${number} of ${count}`, text, formats) + field(`Sourcing for source ${number}`, ROOM);
+
 const entry = (
-  { number, atl, fullSentence, btl, formats, cc, qc }: Entry,
+  { number, atl, fullSentence, btl, formats, sources, cc, qc }: Entry,
   { showFullSentence = true, customFields = [] }: SubDocSettings,
 ) => {
   const whyNoAtl = fullSentence
@@ -59,7 +64,7 @@ const entry = (
     field("CC", cc.join("\n") || "Unassigned") +
     field("QC", qc.join("\n") || "Unassigned") +
     customFields.map((name) => field(name, "")).join("") +
-    field("Sourcing", "\n\n")
+    (sources.length > 1 ? sources.map((source, i) => sourceFields(trim(source), i + 1, sources.length)).join("") : field("Sourcing", ROOM))
   );
 };
 

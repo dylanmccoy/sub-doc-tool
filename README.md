@@ -8,6 +8,9 @@ Each entry shows the ATL, the BTL and, when the ATL is only part of its sentence
 turn the full sentence off, enter who does CC and QC, and add custom fields. The text keeps its italics, bold,
 underlining, small caps, all caps, strikethrough, superscript and subscript.
 
+A footnote that cites several sources is divided into them, and each source gets its own room for sourcing. When the tool
+isn't sure where one source ends, it keeps those citations together.
+
 Tracked changes are read as if they were all accepted, including the footnote numbers. Article comments are left out.
 
 Status: early version. It creates a basic round 1 sub doc. Later rounds, article comments and the final format are
@@ -65,6 +68,7 @@ If a real article with 210 footnotes is in `private/test-articles/`, this also m
 - `src/draft-reader.ts` and `src/sub-doc-writer.ts`: read the draft and write the sub doc.
 - `src/paragraphs.ts` and `src/styles.ts`: read a paragraph with its tracked changes accepted, and work out the
   formatting Word shows. `tests/fixtures/tracked-shapes.ts` and `styled-shapes.ts` list what Word does in each case.
+- `src/sources.ts`: divides a footnote into the sources it cites. `tests/sources.spec.ts` lists the citation shapes it must read.
 - `src/assignments.ts` and `src/custom-fields.ts`: read what the lead typed, and list gaps and overlaps.
 - `src/page/`: the page itself.
 - `tests/fixtures/`: test drafts. Everything in them is invented, and real articles must never be added.

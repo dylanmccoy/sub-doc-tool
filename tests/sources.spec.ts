@@ -1,0 +1,131 @@
+import { expect, test } from "@playwright/test";
+import { readDraft } from "../src/draft-reader";
+import { buildDraft, fn, p, t } from "./fixtures/draft";
+
+/** The sources of a draft's only footnote, exactly as they are cut. */
+const cut = (note: string) =>
+  readDraft(buildDraft({ body: p(t("Lamps glow."), fn(1)), footnotes: { 1: note } })).footnotes[0]!.sources;
+
+/** Each text has a "|" where a new source must start, and nowhere else. */
+const check = (cases: string[]) => {
+  for (const marked of cases) {
+    test(marked, () => {
+      const parts = marked.split("|");
+      expect(cut(p(t(parts.join("")))).map(({ text }) => text)).toEqual(parts);
+    });
+  }
+};
+
+test.describe("citations separated by semicolons are separate sources", () => {
+  check([
+    "Lamp v. Oil, 12 Inv. Rep. 34, 36 (1804); |Wick v. Glass, 13 Inv. Rep. 90 (1805).",
+    "Doe, Lamps 4 (1802); |Roe, Oils 5 (1803); |Poe, Wicks 6 (1804).",
+    "12 Lamp Code § 5; |13 Oil Regs. § 7.",
+    "U.S. Const. art. I; |Lamp Const. amend. V.",
+    "Id. at 5; |Lamp, supra note 3, at 7; |infra note 9.",
+    "Lamp (n 3) 4; |ibid 5; |Wick (n 5) paras 6–7, 9.",
+    "Doe, ‘Why Tax Lamps?’ (1802) 4 Inv LJ 5, 6; |Roe and Poe, Oils (2nd edn, Lamp Press 1803) 7.",
+    "Case C-1/02 Lamp v Oil [1802] ECLI:EU:C:1802:1 [4–5]; |Wick v Glass (App no 12/34) 5 May 1803 [6].",
+    "Doe, ‘Lamps’ (1 May 1802) <https://lamps.example/a;b> accessed 2 June 1803; |Roe, Oils (1803).",
+    "Lamp v. Oil, 1 Inv. Rep. 2 (1801), aff’d, 3 Inv. Rep. 4 (1802); |Wick v. Glass, 5 Inv. Rep. 6 (1803).",
+    "Letter from Inspector A to the Mayor (May 1, 1807); |Oil Merchants’ Report 7 (1804); |Mayors’ Daybook 36 (1807).",
+    "Doe, Lamps 4 (1802);\n|Roe, Oils 5 (1803).",
+    "See Lamp v. Oil, 41 L.S. 13, 20 (1803); |Wick v. Glass, 50 L.S. 33 (1804) (plurality opinion); |id. at 40 (Doe, J., dissenting).",
+    "Lamp, 41 L.S. at 20; |In re Glass, 3 L.R. 4 (D. Inv. 1805); |Ex parte Tin, 4 L.S. 5 (1800).",
+    "Lamp v. Oil, 1 L.S. 2 (1801), cert. denied, 3 L.S. 4 (1802); |Wick v. Glass, No. 12-345, 1803 IL 6789, at *3 (D. Inv. May 1, 1803).",
+    "Lamp Act of 1802, Pub. L. No. 8-3, 7 Stat. 2; |I.R. Rep. No. 8-9, at 5 (1803); |12 Fed. Reg. 34 (May 1, 1804).",
+    "Fed. R. Lamp P. 12(b)(6); |Fed. R. Oil 4.",
+    "1 Doe, Lamps § 2:3 (5th ed. 1820); |2 Roe & Poe, Oils ¶ 45 (3d ed. 1819).",
+    "See infra Part II.B; |supra notes 12–15 and accompanying text; |Restatement (Second) of Lamps § 4A (Lamp L. Inst. 1805).",
+    "Interview with Jane Doe, Mayor, Lamp Town (May 1, 1802); |Letter from John Roe to author (May 2, 1802) (on file with author).",
+    "Jane Doe, Lamps, Lamp Times (May 1, 1802), https://lamps.example/a; |John Roe, Oils, Lamp Post, May 2, 1802, at A1.",
+    // Shapes found in a full-length draft, with everything in them invented.
+    "Doe, 'Lamps' (1802) 4 Inv LJ 5, 6; |Roe, Oils (n 3) 7; |Poe, 'Wicks' (1803) 8 Inv LJ 9. For the towns' view see Moe, 'Wax' (1804).",
+    "Doe, 'The Lamp Act's \"Glow\" Rule: Do Lamps Glow? Did They Ever?' (1802) 4 Inv LJ 5; |Roe, 'Oils' in Poe (ed), Wicks (Lamp Press 1803) 5–6.",
+    "Lamp v Oil (dec) (App no 12/34) ICT 5 May 1802 [6, 7]; |Joined Cases C-1/02 & C-2/02 Wick [1803] ECLI:EU:C:1803:2 [8]; |Glass (n 7) para 9 a contrario; |Wax (n 8) paras 1–2 & dissenting opinions.",
+    "ibid; |Lamp (n 3).",
+  ]);
+});
+
+test.describe("a new sentence that starts with a signal starts a new source", () => {
+  check([
+    "Lamp v. Oil, 12 Inv. Rep. 34 (1804). |See also Wick v. Glass, 13 Inv. Rep. 90 (1805).",
+    "Id. at 4. |But see Lamp, supra note 3, at 7. |Cf. Doe, Lamps 4 (1802).",
+    "Lamp (n 3) [16]. |cf Wick (n 5) 41.",
+    "eg Lamp (n 3) 4. |See, eg Wick (n 5) 6; |Glass (n 7).",
+    "Doe, Lamps 4 (1802). |See generally Roe, Oils (1803). |Accord Poe, Wicks 6 (1804). |Contra id. at 9.",
+    "Doe, Lamps 4 (1802) (“They glow.”). |See, e.g., Roe, Oils 5 (1803).",
+    "Lamp v. Oil Co. |See Wick v. Glass Co., 2 Inv. Rep. 3 (1802).",
+  ]);
+});
+
+test.describe("semicolons inside brackets, quotations and explanatory text don't split a source", () => {
+  check([
+    "Lamp Act, ch. 4, § 1 (1802) (defining lantern; Excluding Candles 5 (1803)).",
+    "Lamp v. Oil [Oil 1 (1801); Wax 2 (1802)] 3 (1804).",
+    "Doe, “Lamps 1 (1801); Wicks 2 (1802),” 3 Inv. L.J. 4 (1803); |Roe, Oils 5 (1804).",
+    "Doe, 'Lamps 1 (1801); Wicks 2 (1802)' (1803) 4; |Roe, Oils 5 (1804).",
+    "Doe, ‘Lamps 1 (1801); Wicks 2 (1802)’ (1803) 4; |Roe, Oils 5 (1804).",
+    "Doe, 'Others' Lamps 1 (1801); Wicks 2 (1802)' (1803) 4.",
+    "Lamps glowed; Congress taxed them. See Lamp Act (n 3) 4.",
+    "Lamps glowed in Lamp (n 3); and dimmed in Wick (n 5).",
+    "Lamps glowed in Lamp (n 3); Congress dimmed them in the Wick Act (n 5).",
+    "Lamp Act (n 3) 4; which was later repealed.",
+    "Lamp Act (n 3) 4; emphasis added.",
+    "Lamps glowed in two ways: (a) brightly (Wick (n 5)); (b) dimly (Oil (n 6)).",
+  ]);
+});
+
+test.describe("signals and explanatory text stay with the citation they belong to", () => {
+  check([
+    "See Lamp (n 3) 4; |see also Wick (n 5) 6; |but see Glass (n 7) 8.",
+    "Lamps glowed. See Wick (n 5) 6.",
+    "Lamps glowed. They were taxed. See Wick (n 5) 6; |Glass (n 7) 8.",
+    "On lamps see Lamp (n 3); |Wick (n 5).",
+    "Doe, Lamps 4 (1802) (explaining the tax); |Roe, Oils 5 (1803) (same). This was later disputed.",
+    "This is called glowing; see Doe, Lamps 4 (1802).",
+    "Doe, Lamps 4 (1802). This was later disputed. See Roe, Oils 5 (1803).",
+  ]);
+});
+
+test.describe("a footnote with no citation is one source with its whole text", () => {
+  check(["The author thanks the lamp makers.", "Lamps glowed; oils burned; wicks lasted. Nobody knew why.", "Emphasis added."]);
+
+  test("even when it has no text", () => expect(cut(p(t(" ")))).toEqual([{ text: "", formats: [] }]));
+});
+
+test.describe("sources are kept together when it isn't certain where one ends", () => {
+  check([
+    "Lamp Act 1802 (n 3) § 4; § 5; Schedule 2 (1803).",
+    // The same case in two reporters.
+    "Lamp v. Oil, 1 Inv.3d 2; 3 L.S. 4 (1803).",
+    "The three acts are the Lamp Act (1802); the Oil Act (1803); and the Wax Act (1804).",
+    "Lamps cost the towns: Mill Town, $5 (1802); Harbor Town, $6 (1803).",
+    "Compare Lamp (n 3) 4; Wick (n 5) 6, with Glass (n 7) 8; Oil (n 9) 10.",
+    "Lamp (n 3) 4, citing Wick (n 5) 6; Glass (n 7) 8.",
+    "Lamp (n 3; Wick (n 5) 6; Glass (n 7) 8.",
+    "Doe, “Lamps (1802) 4; Wick (n 5) 6.",
+    "For oil see Lamp (n 3); Wick (n 5) and for wax see Glass (n 7); |Oil (n 9).",
+    "Lamp (n 3) 4. See above.",
+    // The first sentence could be about the case it names, or what the next one supports.
+    "In Lamp v. Oil, 1 Inv. Rep. 2 (1801), the court taxed oil. See also Wick (n 5) 6.",
+    "Lamp (n 3) 4; or, more fully, Wick (n 5) 6.",
+    "1) Lamp (n 3) 4; 2) Wick (n 5) 6.",
+  ]);
+});
+
+test("the sources put back together are exactly the BTL, with its formatting", () => {
+  const f = (format: string, text: string) => `<w:r><w:rPr>${format}</w:rPr><w:t xml:space="preserve">${text}</w:t></w:r>`;
+  // One run in italics crosses from the first source into the second.
+  const note = p(t(" "), f("<w:i/>", "See"), t(" Lamp (n 3) "), f("<w:i/>", "4;  see also"), f("<w:smallCaps/>", " Wick"), t(" (n 5) 6;")) + p(t("Glass (n 7) 8. "));
+  const draft = readDraft(buildDraft({ body: p(t("Lamps glow."), fn(1)), footnotes: { 1: note } }));
+  const { btl, formats, sources } = draft.footnotes[0]!;
+  expect(sources.map(({ text }) => text)).toEqual(["See Lamp (n 3) 4;  ", "see also Wick (n 5) 6;\n", "Glass (n 7) 8."]);
+  expect(sources.map((source) => source.formats)).toEqual([
+    [{ start: 0, end: 3, format: { italic: true } }, { start: 15, end: 19, format: { italic: true } }],
+    [{ start: 0, end: 8, format: { italic: true } }, { start: 8, end: 13, format: { smallCaps: true } }],
+    [],
+  ]);
+  expect(sources.map(({ text }) => text).join("")).toBe(btl);
+  expect(formats.btl).toHaveLength(3);
+});

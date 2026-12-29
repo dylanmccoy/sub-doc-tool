@@ -52,7 +52,7 @@ const POSSIBLE_END = /[.?!](?:["'”’)\]]|\s”)*(\s*)(?=["'“‘([]*(?:\p{Ll
  * Splits a paragraph into sentences. The rules can't be certain, so when in doubt they keep the longer sentence: an
  * extra sentence is easy to see, but missing words are not.
  */
-function findSentences(paragraph: string, marks: number[]): Span[] {
+export function findSentences(paragraph: string, marks: number[]): Span[] {
   const keptWhole = [...findEnclosed(paragraph), ...findCitations(paragraph)];
   const sentences: Span[] = [];
   let start = 0;
