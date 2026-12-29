@@ -1,6 +1,9 @@
 import { expect, test } from "@playwright/test";
+import { strFromU8, unzipSync } from "fflate";
+import { createSubDoc } from "../src/create-sub-doc";
 import type { Entry } from "../src/entry";
 import { writeSubDoc } from "../src/sub-doc-writer";
+import { buildDraft, fn, p, t } from "./fixtures/draft";
 import { readBack, readIndex, readIndexTable } from "./support/read-back";
 
 const entry = (number: number, more: Partial<Entry> = {}): Entry => {
@@ -17,6 +20,7 @@ const entry = (number: number, more: Partial<Entry> = {}): Entry => {
     ...more,
   };
 };
+const footnotesIn = (subDoc: Uint8Array) => readIndexTable(subDoc, "All footnotes").map((row) => row[0]![0]);
 const footnotes = (entries: Entry[]) => readIndexTable(writeSubDoc(entries), "All footnotes");
 
 test("every footnote is listed in order with its ATL and its CC and QC people, and its number links to its entry", () => {
@@ -82,4 +86,131 @@ test("the sub doc opens with the index, which says that it reflects when the rou
   expect(title).toBe("Index");
   expect(about).toContain("It shows round 1 as it was when the round was created. It doesn't update as people work");
   expect(rest).toEqual(["Needs attention this round", "All footnotes"]);
+});
+
+test.describe("cross-references link to the entry they name", () => {
+  /** Each text has links as they must be seen, in a sub doc with footnotes 1-20 and 110-120. */
+  const shapes: [why: string, texts: string[]][] = [
+    [
+      "supra and infra",
+      [
+        "Lamp, supra [note 1 → FN 1], at 7.",
+        "See infra [note 12 → FN 12].",
+        "Supra [note 3 → FN 3]; Infra [note 4 → FN 4].",
+        "SUPRA [note 3 → FN 3].",
+        "See supra [note 3 → FN 3] and infra [note 5 → FN 5].",
+        "Lamp, supra\u00a0[note\u00a03 → FN 3].",
+        "Lamp, supra [n. 3 → FN 3], at 7; Wick, supra [n.4 → FN 4]; Oil, infra [footnote 5 → FN 5].",
+        "See supra text accompanying [note 5 → FN 5]; infra text at [note 6 → FN 6].",
+      ],
+    ],
+    [
+      "lists and ranges, which link each number that is written out",
+      [
+        "See supra [notes 1 → FN 1], [13 → FN 13]–[15 → FN 15] and accompanying text.",
+        "See supra [notes 1 → FN 1] & [2 → FN 2]; infra [notes 3 → FN 3], [4 → FN 4], and [5 → FN 5].",
+        "See supra text accompanying [notes 3 → FN 3]-[4 → FN 4].",
+        "See supra [nn. 3 → FN 3] and [4 → FN 4].",
+        "See supra [notes 3 → FN 3] to [5 → FN 5].",
+        // The end of a range can leave out the digits that both numbers share.
+        "See supra [notes 112 → FN 112]–[15 → FN 115].",
+        "See supra [notes 112 → FN 112]–[5 → FN 115].",
+      ],
+    ],
+    ["the style that puts the note in brackets", ["Lamp ([n 3 → FN 3]) 4; Wick ([nn 4 → FN 4] and [5 → FN 5]) [6]."]],
+    [
+      "other numbers aren't links",
+      [
+        "Id. at 5. Lamp v. Oil, 12 Inv. Rep. 3, 5 n.3 (1804).",
+        "Lamp, supra [note 3 → FN 3], at 5 n.7.",
+        "Lamp, supra [note 3 → FN 3], 5, 7.",
+        "Lamp, supra, at 5 & n.7. Wick, supra, note 7.",
+        "See supra [notes 3 → FN 3], [5 → FN 5], 12 Lamp Code § 7.",
+        "See supra [notes 3 → FN 3], [5 → FN 5], at 7, 9.",
+        "See supra Part 3; infra Section 4; supra § 5.",
+        "Lamp Act note 5. Footnote 7 glows. The text accompanying note 5.",
+        "See supra note 3a; supra note 4.5.",
+      ],
+    ],
+    ["a footnote that isn't in the sub doc has no link", ["See supra note 21; infra notes 40–45; supra note 0; supra [notes 20 → FN 20]–21."]],
+    [
+      "a quotation refers to the notes of what it quotes",
+      ["Lamp, supra [note 3 → FN 3] (“See supra note 4.”).", 'Doe, "Wax, supra note 5," 3 Inv. L.J. 4; Lamp, supra [note 6 → FN 6].', "Doe, “Lamps,” supra [note 3 → FN 3]."],
+    ],
+  ];
+  const others = [...Array.from({ length: 19 }, (_, i) => entry(i + 2)), ...Array.from({ length: 11 }, (_, i) => entry(i + 110))];
+  for (const [why, texts] of shapes) {
+    test(why, () => {
+      for (const seen of texts) {
+        const btl = seen.replace(/\[([^\]]*) → FN \d+\]/g, "$1");
+        const [first] = readBack(writeSubDoc([entry(1, { btl }), ...others]), { showLinks: true });
+        expect(first!.fields.BTL).toEqual([seen]);
+        expect(first!.fields["BTL part 1 of 1"]).toEqual([seen]);
+      }
+    });
+  }
+
+  test("in the ATL and the full sentence too, with their formatting and lines", () => {
+    const italic = { italic: true as const };
+    const one = entry(1, {
+      atl: "Lamps glow, infra note 2",
+      fullSentence: "Lamps glow, infra note 2, and dim.",
+      btl: "First.\nLamp, supra note 2.\nLast.",
+      formats: {
+        atl: [{ start: 12, end: 17, format: italic }],
+        fullSentence: [],
+        btl: [{ start: 13, end: 23, format: italic }],
+      },
+    });
+    const [{ fields }] = readBack(writeSubDoc([one, entry(2)]), { showLinks: true, showFormatting: true }) as [ReturnType<typeof readBack>[number]];
+    expect(fields.ATL).toEqual(["Lamps glow, {i:infra} [note 2 → FN 2]"]);
+    expect(fields["Full sentence"]).toEqual(["Lamps glow, infra [note 2 → FN 2], and dim."]);
+    expect(fields.BTL).toEqual(["First.", "Lamp, {i:supra }[{i:note} 2 → FN 2].", "Last."]);
+  });
+});
+
+test("when a draft gives two footnotes the same number, each has its own link and a cross-reference to it has none", () => {
+  const subDoc = writeSubDoc([entry(5, { btl: "One, supra note 6." }), entry(6, { atl: "First six." }), entry(6, { atl: "Second six." })]);
+  const xml = strFromU8(unzipSync(subDoc)["word/document.xml"]!);
+  const names = [...xml.matchAll(/<w:bookmarkStart w:id="(\d+)" w:name="([^"]+)"/g)];
+  expect(new Set(names.map(([, id]) => id)).size).toBe(4);
+  expect(new Set(names.map(([, , name]) => name)).size).toBe(4);
+  expect(readIndexTable(subDoc, "All footnotes").map((row) => row[0])).toEqual([["[5 → FN 5]"], ["[6 → FN 6]"], ["[6 → FN 6]"]]);
+  expect(readBack(subDoc, { showLinks: true })[0]!.fields.BTL).toEqual(["One, supra note 6."]);
+});
+
+test("with more than 200 footnotes, each is listed once for each job, and the column names are on every page", () => {
+  const numbers = Array.from({ length: 240 }, (_, i) => i + 1);
+  const subDoc = writeSubDoc(numbers.map((number) => entry(number, { cc: [number <= 120 ? "Ana Lark" : "Ben Moss"] })));
+  expect(footnotesIn(subDoc)).toEqual(numbers.map((number) => `[${number} → FN ${number}]`));
+  const listed = (numbers: number[]) => numbers.map((number) => `[${number} → FN ${number}]`).join(", ");
+  expect(readIndexTable(subDoc, "Needs attention this round")).toEqual([
+    [["Unassigned"], ["QC"], [listed(numbers)]],
+    [["Ana Lark"], ["CC"], [listed(numbers.slice(0, 120))]],
+    [["Ben Moss"], ["CC"], [listed(numbers.slice(120))]],
+  ]);
+  const xml = strFromU8(unzipSync(subDoc)["word/document.xml"]!);
+  const tables = xml.split("FN 1<")[0]!.split("<w:tbl>").slice(1);
+  expect(tables).toHaveLength(2);
+  for (const table of tables) {
+    const rows = table.split("<w:tr>").slice(1);
+    expect(rows.map((row) => row.includes("<w:tblHeader/>"))).toEqual(rows.map((_, i) => i === 0));
+    expect(rows.every((row) => row.includes("<w:cantSplit/>"))).toBe(true); // No row is divided between two pages.
+  }
+});
+
+test("a draft's cross-references and assignments reach the index and the entries", () => {
+  const body = p(t("Lamps glow."), fn(1), t(" Oils burn."), fn(2));
+  const draft = buildDraft({ body, footnotes: { 1: "See Doe, Lamps 4 (1802); Lamp Act, infra note 2.", 2: "Lamp Act § 5; Doe, supra note 1, at 6." } });
+  const { subDoc } = createSubDoc({ draft, cc: [{ person: "Ana Lark", footnotes: "1" }], qc: [{ person: "Ana Lark", footnotes: "1-2" }] });
+  expect(readIndexTable(subDoc, "Needs attention this round")).toEqual([
+    [["Unassigned"], ["CC"], ["[2 → FN 2]"]],
+    [["Ana Lark"], ["CC"], ["[1 → FN 1]"]],
+    [["Ana Lark"], ["QC"], ["[1 → FN 1], [2 → FN 2]"]],
+  ]);
+  const seen = readBack(subDoc, { showLinks: true });
+  expect(seen.map(({ sources }) => sources.map(({ fields }, i) => fields[`BTL part ${i + 1} of 2`]))).toEqual([
+    [["See Doe, Lamps 4 (1802);"], ["Lamp Act, infra [note 2 → FN 2]."]],
+    [["Lamp Act § 5;"], ["Doe, supra [note 1 → FN 1], at 6."]],
+  ]);
 });

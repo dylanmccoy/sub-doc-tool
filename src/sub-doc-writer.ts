@@ -2,10 +2,10 @@ import { strToU8, zipSync } from "fflate";
 import { version } from "../package.json";
 import { Bookmarks } from "./bookmarks";
 import { atlOrWhyNot, signOffsOf, type Entry } from "./entry";
-import { lines, trim, type FormattedText } from "./formatted-text";
+import { trim, type FormattedText } from "./formatted-text";
 import { writeIndex } from "./index-page";
 import { LABEL_COLORS } from "./labels";
-import { cell, formattedRuns, inches, paragraph, run, styledRun, table } from "./markup";
+import { cell, inches, paragraph, run, styledRun, table } from "./markup";
 import { W } from "./word-file";
 
 const OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006";
@@ -13,10 +13,8 @@ const PACKAGE = "http://schemas.openxmlformats.org/package/2006";
 const WORD_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml";
 
 /** A name, then its text on the same line. The gap between them is plain, so that what people type there is plain too. */
-const field = (name: string, { text, formats }: FormattedText = { text: "", formats: [] }, style?: string) =>
-  lines({ text, formats })
-    .map((line, i) => paragraph((i === 0 ? styledRun(name, "FieldLabel") + run("  ", {}) : "") + formattedRuns(line), style))
-    .join("");
+const field = (name: string, lines = [""], style?: string) =>
+  lines.map((runs, i) => paragraph((i === 0 ? styledRun(name, "FieldLabel") + run("  ", {}) : "") + runs, style)).join("");
 
 export interface SubDocSettings {
   /** Show the full sentence in entries whose ATL is only part of it. On unless it is set to false. */
@@ -86,11 +84,11 @@ function entry(one: Entry, { showFullSentence = true, customFields = [] }: SubDo
   const rows = sources.map((source, i) => {
     const left =
       // The number is on every row, because a tall screenshot can push a row to a page without the heading.
-      field(`FN ${number} ATL`, atlOrWhyNot(one), "ATL") +
-      (i === 0 ? field("BTL", orWhyNot({ text: btl, formats: formats.btl })) : "") +
-      (showFullSentence && fullSentence !== atl ? field("Full sentence", { text: fullSentence, formats: formats.fullSentence }) : "") +
+      field(`FN ${number} ATL`, bookmarks.linkedLines(atlOrWhyNot(one)), "ATL") +
+      (i === 0 ? field("BTL", bookmarks.linkedLines(orWhyNot({ text: btl, formats: formats.btl }))) : "") +
+      (showFullSentence && fullSentence !== atl ? field("Full sentence", bookmarks.linkedLines({ text: fullSentence, formats: formats.fullSentence })) : "") +
       // A part can hold several sources, when it isn't certain where one ends, or none. So its name doesn't count sources.
-      field(`BTL part ${i + 1} of ${sources.length}`, orWhyNot(trim(source)), "BTLPart") +
+      field(`BTL part ${i + 1} of ${sources.length}`, bookmarks.linkedLines(orWhyNot(trim(source))), "BTLPart") +
       signOffTable(one, controls) +
       [...customFields, "Notes"].map((name) => field(name, undefined, "ToFillIn")).join("");
     const right = paragraph(run("No proof yet. Paste the screenshot over this line.", {}), "NoProof");
@@ -116,6 +114,7 @@ const styles = `<w:styles xmlns:w="${W}">
 <w:style w:type="character" w:customStyle="1" w:styleId="FieldLabel"><w:name w:val="Field Label"/><w:qFormat/><w:rPr><w:b/><w:color w:val="595959"/><w:sz w:val="18"/><w:szCs w:val="18"/></w:rPr></w:style>
 <w:style w:type="character" w:customStyle="1" w:styleId="WhatChanged"><w:name w:val="What Changed"/><w:qFormat/><w:rPr><w:color w:val="444444"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:style>
 <w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr></w:style>
+<w:style w:type="character" w:customStyle="1" w:styleId="CrossReference"><w:name w:val="Cross-Reference"/><w:qFormat/><w:rPr><w:color w:val="0563C1"/></w:rPr></w:style>
 <w:style w:type="character" w:styleId="PlaceholderText"><w:name w:val="Placeholder Text"/><w:rPr><w:color w:val="666666"/></w:rPr></w:style>
 <w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:tblPr><w:tblInd w:w="0" w:type="dxa"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="${CELL_PADDING}" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="${CELL_PADDING}" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>
 <w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:basedOn w:val="TableNormal"/><w:tblPr><w:tblBorders>${["top", "left", "bottom", "right", "insideH", "insideV"].map((side) => `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="A6A6A6"/>`).join("")}</w:tblBorders></w:tblPr></w:style>

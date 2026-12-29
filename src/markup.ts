@@ -13,11 +13,11 @@ const formatting = ({ bold, italic, allCaps, smallCaps, strikethrough, doubleStr
   (doubleStrikethrough ? "<w:dstrike/>" : "") +
   (underline ? `<w:u w:val="${escape(underline)}"/>` : "") +
   (position ? `<w:vertAlign w:val="${position}"/>` : "");
-export const run = (text: string, format: Format) => {
-  const properties = formatting(format);
+export const run = (text: string, format: Format, style?: string) => {
+  const properties = (style ? `<w:rStyle w:val="${style}"/>` : "") + formatting(format);
   return `<w:r>${properties && `<w:rPr>${properties}</w:rPr>`}<w:t xml:space="preserve">${escape(text)}</w:t></w:r>`;
 };
-export const formattedRuns = (content: FormattedText) => pieces(content).map(({ text, format }) => run(text, format)).join("");
+export const formattedRuns = (content: FormattedText, style?: string) => pieces(content).map(({ text, format }) => run(text, format, style)).join("");
 export const styledRun = (text: string, style: string, properties = "") =>
   `<w:r><w:rPr><w:rStyle w:val="${style}"/>${properties}</w:rPr><w:t xml:space="preserve">${escape(text)}</w:t></w:r>`;
 export const paragraph = (runs: string, style?: string) => `<w:p>${style ? `<w:pPr><w:pStyle w:val="${style}"/></w:pPr>` : ""}${runs}</w:p>`;
