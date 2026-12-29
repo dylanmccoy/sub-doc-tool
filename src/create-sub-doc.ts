@@ -37,9 +37,11 @@ export interface CreateSubDocResult {
   /** The bytes of the new Word sub doc. */
   subDoc: Uint8Array;
   round: number;
-  /** With the deleted footnotes. */
+  /** With the footnotes deleted in this round and earlier ones. */
   entryCount: number;
-  /** How many footnotes have each label. It is empty in round 1. */
+  /** How many entries are of footnotes that were deleted in an earlier round. */
+  deletedEarlier: number;
+  /** How many of the other footnotes have each label. It is empty in round 1. */
   labels: Partial<Record<Label, number>>;
   /** Plain-language messages for the lead. */
   warnings: string[];
@@ -52,11 +54,13 @@ export interface CreateSubDocResult {
  * should see first, belongs in prepare, so that checkSettings shows it too.
  */
 export function createSubDoc(input: CreateSubDocInput): CreateSubDocResult {
-  const { entries, round, settings, warnings, problems, assignmentWarnings } = prepare(input);
+  const { entries, deletedEarlier, round, settings, warnings, problems, assignmentWarnings } = prepare(input);
   if (problems.length > 0) throw new LeadError(problems.join("\n"));
   const labels: CreateSubDocResult["labels"] = {};
-  for (const { change } of entries) if (change) labels[change.label] = (labels[change.label] ?? 0) + 1;
-  return { subDoc: writeSubDoc(entries, settings, round), round, entryCount: entries.length, labels, warnings, assignmentWarnings };
+  // The ones deleted earlier come last.
+  for (const { change } of entries.slice(0, entries.length - deletedEarlier)) if (change) labels[change.label] = (labels[change.label] ?? 0) + 1;
+  const subDoc = writeSubDoc(entries, settings, round);
+  return { subDoc, round, entryCount: entries.length, deletedEarlier, labels, warnings, assignmentWarnings };
 }
 
 /** Does the first half of createSubDoc, to show the lead what it would find while they fill in the settings. */
@@ -67,6 +71,7 @@ export function checkSettings(input: CreateSubDocInput): SettingsCheck {
 
 interface Prepared extends SettingsCheck {
   entries: Entry[];
+  deletedEarlier: number;
   round: number;
   settings: SubDocSettings;
   warnings: string[];
@@ -95,6 +100,7 @@ function firstRound(footnotes: Footnote[], { cc = [], qc = [], customFields = []
       cc: ccAssignments.peopleFor(note.number),
       qc: qcAssignments.peopleFor(note.number),
     })),
+    deletedEarlier: 0,
     round: 1,
     settings: { showFullSentence, customFields: custom.names },
     problems: [...ccAssignments.problems, ...qcAssignments.problems, ...custom.problems],

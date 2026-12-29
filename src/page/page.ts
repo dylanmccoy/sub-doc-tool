@@ -135,10 +135,11 @@ function describe({ problems, assignmentWarnings }: SettingsCheck): Node[] {
 }
 
 /** What the new sub doc has, in a sentence. */
-function summarize({ round, entryCount, labels }: CreateSubDocResult): string {
+function summarize({ round, entryCount, deletedEarlier, labels }: CreateSubDocResult): string {
   const entries = entryCount === 1 ? "1 entry" : `${entryCount} entries`;
   if (round === 1) return `Sub doc created with ${entries}, one per numbered footnote.`;
   const counts = (Object.keys(LABEL_COLORS) as Label[]).flatMap((label) => (labels[label] ? [`${labels[label]} ${label}`] : []));
+  if (deletedEarlier > 0) counts.push(`${deletedEarlier} deleted in an earlier round`);
   return `Round ${round} sub doc created with ${entries}: ${counts.join(", ")}.`;
 }
 

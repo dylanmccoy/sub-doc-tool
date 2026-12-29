@@ -207,7 +207,7 @@ test("the sub doc says that it isn't ready for real use, and where earlier proof
 
 test.describe("when it isn't certain which source a sign-off belongs to, the lead is told where to look", () => {
   const rowsOf = (xml: string) => [...xml.matchAll(/<w:tr><w:trPr><w:cantSplit\/><\/w:trPr>.*?NoProof.*?<\/w:tr>/gs)].map(([row]) => row);
-  const warning = (...where: string[]) => [expect.stringMatching(new RegExp(`Compare these entries with the round 1 sub doc: ${where.join(", ")}\\.$`))];
+  const warning = (...where: string[]) => [expect.stringMatching(new RegExp(`some may be missing or out of date: ${where.join(", ")}\\.$`))];
   const signed = () => sign(round1(), 0, "Di Reed", "Oct 6, 2026");
 
   test("a row was deleted", () => {
@@ -228,6 +228,60 @@ test.describe("when it isn't certain which source a sign-off belongs to, the lea
     expect(warnings).toEqual(warning("FN 1"));
     expect(signOffs(subDoc)[0]![1]).toEqual(["1 CC Ana Lark", "1 QC Ben Moss"]);
   });
+});
+
+test("a line that someone copied from another row doesn't take away what is in this one", () => {
+  const worked = sign(round1(draftOf(OILS, WAX)), 2, "Ana Lark", "Oct 6, 2026");
+  const copied = editEntries(worked, (xml) => {
+    const [first, second] = [...xml.matchAll(/<w:p>(?:(?!<w:p>).)*BTL part 1 of 1.*?<\/w:p>/gs)].map(([line]) => line);
+    return xml.replace(second!, () => first!.replace(/<w:bookmark(?:Start|End)[^>]*>/g, "") + second);
+  });
+  const { subDoc, warnings } = next(copied, OILS, WAX, ICE);
+  expect(signOffs(subDoc)[1]).toEqual(["FN 2", ["1 CC Ana Lark: Oct 6, 2026", "1 QC Cy Fenn"]]);
+  expect(warnings).toEqual([]);
+});
+
+test.describe("custom field text is carried over, or the lead is told where to look", () => {
+  const TOPIC = /<w:p>(?:(?!<w:p>).)*>Topic<.*?<\/w:p>/s;
+  const typed = (more = "") => editEntries(round1(draftOf(OILS)), (xml) => xml.replace(TOPIC, (line) => line.replace("</w:p>", () => `${t("Oil prices")}</w:p>${more}`)));
+  const topic = (subDoc: Uint8Array) => readBack(subDoc)[0]!.fields.Topic;
+
+  test("its name was typed over", () => {
+    const { warnings } = next(editEntries(round1(draftOf(OILS)), (xml) => xml.replace(TOPIC, p(t("Oil prices, see file 3")))), OILS, ICE);
+    expect(warnings).toEqual([expect.stringMatching(/some may be missing or out of date: FN 1\.$/)]);
+  });
+
+  test("the name of the next field was typed over", () => {
+    const { warnings } = next(editEntries(typed(p(t("Second line")) + p(t("Third line"))), (xml) => xml.replace(">Notes<", ">Memo<")), OILS, ICE);
+    expect(warnings).toEqual([expect.stringMatching(/some may be missing or out of date: FN 1\.$/)]);
+  });
+
+  test("its row lost its marker in a later round", () => {
+    const second = next(typed(), OILS, ICE).subDoc;
+    expect(topic(second)).toEqual(["Oil prices"]);
+    const { warnings } = next(editEntries(second, (xml) => xml.replace(/_sd_f1_s1/, "gone").replace(/<w:tag w:val="sd:f1\.s1"\/>/, "")), OILS, ICE, WAX);
+    expect(warnings).toEqual([expect.stringMatching(/some may be missing or out of date: FN 1\.$/)]);
+  });
+});
+
+test("a date without a name was for the old text, so a changed footnote asks for the job again", () => {
+  const worked = editEntries(createSubDoc({ draft: draftOf(OILS) }).subDoc, (xml) => xml.replace("<w:showingPlcHdr/><w:date>", "<w:date>").replace(">pick a date<", ">Oct 6, 2026<"));
+  expect(signOffs(next(worked, "Most oils burn. | Moss, Tar 7 (1805).").subDoc)).toEqual([["FN 1", ["1 CC -: Oct 6, 2026", "1 QC -", "2 CC -"]]]);
+});
+
+test("a footnote deleted in an earlier round isn't counted as deleted in this one", () => {
+  const second = next(round1(), LAMPS, OILS);
+  expect(second).toMatchObject({ entryCount: 3, labels: { Unchanged: 2, Deleted: 1 }, deletedEarlier: 0 });
+  const third = next(second.subDoc, LAMPS, ICE);
+  expect(third).toMatchObject({ entryCount: 4, labels: { Unchanged: 1, New: 1, Deleted: 1 }, deletedEarlier: 1 });
+});
+
+test("a symbol that changed is never called unchanged", () => {
+  const withSymbol = (character: string) =>
+    buildDraft({ body: p(t("Lamps glow."), fn(1)), footnotes: { 1: p(t("Lamps of "), `<w:r><w:sym w:font="Symbol" w:char="${character}"/></w:r>`, t(" 5 oils. Lamp Act § 4.")) } });
+  const { subDoc, warnings } = createSubDoc({ draft: withSymbol("F0B3"), previousSubDoc: createSubDoc({ draft: withSymbol("F0A3") }).subDoc });
+  expect(readBack(subDoc)[0]!.heading).toBe("FN 1   Changed   It has a symbol, equation, picture or other content that the tool can't compare");
+  expect(warnings).toEqual([]);
 });
 
 test.describe("files that are probably the wrong ones", () => {
@@ -287,7 +341,7 @@ test("a sub doc that people edited in desktop Word can start a new round", () =>
   const previousSubDoc = readFileSync("tests/fixtures/worked-in.docx");
   const { footnotes } = readSubDoc(previousSubDoc).record;
   const { subDoc, warnings } = next(previousSubDoc, ...footnotes.map(({ atl, btl }) => `${atl} (all of it). | ${btl}`).reverse());
-  expect(warnings).toEqual([expect.stringContaining("Compare these entries with the round 1 sub doc: FN 3, FN 5, FN 6.")]);
+  expect(warnings).toEqual([expect.stringContaining("some may be missing or out of date: FN 3, FN 5, FN 6.")]);
   expect(signOffs(subDoc).find(([heading]) => heading === "FN 6 (was 1)")![1]).toEqual(["1 CC Di Reed: Oct 6, 2026", "1 QC Ben Moss: Oct 9, 2026", "2 CC -", "2 QC -"]); // Its ATL changed.
   expect(readSubDoc(subDoc).outsideRows).toEqual([]);
 });

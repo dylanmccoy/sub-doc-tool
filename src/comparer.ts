@@ -2,6 +2,7 @@ import { mentionedFootnotes } from "./cross-references";
 import type { Footnote } from "./draft-reader";
 import { sameFormats } from "./formatted-text";
 import type { Change } from "./labels";
+import { STANDS_FOR_OTHER } from "./paragraphs";
 
 export interface Comparison {
   /** One for each footnote of the new draft, in order. */
@@ -148,20 +149,27 @@ const range = (from: number, to: number) => Array.from({ length: Math.max(0, to 
 /** Words for the source cited just before. In a footnote's first source, that is in the footnote before it. */
 const PREVIOUS_SOURCE = /(?<!\p{L})(?:id\.|ibid|ibidem|idem)(?!\p{L})/iu;
 
+/** Signs that a footnote cites something itself. A number alone isn't one, as in "Oil was scarce in 1801." */
+const CITES = /\(\D*\d{4}\)|§|\sv\.?\s|\d\s+\p{Lu}[\p{L}.]*\.?.*\s\d|\p{L}\.?,?\s\d{1,3}(?!\d).*\d{4}/u;
+
 /** Works out what else changed about footnotes that have the same BTL. */
 class Differences {
-  /** The footnotes that may cite something else now, although their text is the same. */
+  /** For each footnote, what may be a different source now, although its text is the same. */
   private readonly mayCiteAnother: { notes: number[]; previousSource: boolean }[] = [];
 
   constructor(private readonly before: Footnote[], private readonly now: Footnote[], private readonly matches: Map<number, number>) {
     const previousOf = new Map([...matches].map(([b, n]) => [n, b]));
+    /** Whether an "Id." right after the footnote before this one may refer to a different source now. */
+    let mayDiffer = false;
     now.forEach((footnote, n) => {
       const b = previousOf.get(n);
       const notes = mentionedFootnotes(`${footnote.btl}\n${footnote.fullSentence}`).filter((number) => !this.isSameNote(number));
-      // When the footnote before it cites something else, so does this one.
-      const last = this.mayCiteAnother[n - 1];
-      const followsAnother = (n > 0 || b !== 0) && (b === undefined || matches.get(b - 1) !== n - 1 || last!.notes.length > 0 || last!.previousSource);
-      this.mayCiteAnother.push({ notes, previousSource: PREVIOUS_SOURCE.test(footnote.sources[0]!.text) && followsAnother });
+      const isAfterSameNote = b !== undefined && (n === 0 ? b === 0 : matches.get(b - 1) === n - 1);
+      const followsAnother = mayDiffer || !isAfterSameNote;
+      const refersBack = PREVIOUS_SOURCE.test(footnote.sources[0]!.text);
+      this.mayCiteAnother.push({ notes, previousSource: refersBack && followsAnother });
+      // An "Id." after a footnote that cites nothing itself refers to a source before that one.
+      mayDiffer = b === undefined || notes.length > 0 || (followsAnother && (refersBack || !CITES.test(footnote.btl)));
     });
   }
 
@@ -182,6 +190,7 @@ class Differences {
       notes.length === 1 && `Note ${notes[0]} may be a different footnote now`,
       notes.length > 1 && `Notes ${notes.join(", ")} may be different footnotes now`,
       previousSource && "“Id.” may refer to a different source now",
+      STANDS_FOR_OTHER.test(`${now.btl}\n${now.fullSentence}`) && "It has a symbol, equation, picture or other content that the tool can't compare",
     ].filter((reason) => reason !== false);
     const previousNumber = before.number;
     if (reasons.length > 0) return { label: "Changed", previousNumber, reason: reasons.join(". ") };

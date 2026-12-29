@@ -33,14 +33,15 @@ For the next round, the lead selects the current sub doc and a new draft, and ge
 the current one first. The new index and headings give each footnote a label, its old number if it changed, and a short reason:
 
 - **Unchanged** and **Renumbered**: the same text, on the same words of the same sentence.
-- **Changed**: the same text, but its sentence or ATL changed, or a cross-reference or "Id." in it may point to something else now.
+- **Changed**: the same text, but its sentence or ATL changed, a cross-reference or "Id." in it may point to something else now, or
+  it has something the tool can't compare, such as an equation or a picture.
 - **Minor**: only formatting changed.
 - **New**: no match in the previous round. Its sign-offs are blank.
 - **Deleted**: no match in the new draft. Its entry goes in a section at the end, and stays there in later rounds.
 
 The comparison uses the text stored in the previous sub doc, so typing over the visible text doesn't matter. Repeated footnotes
 such as "Id." are matched by their sentence and by the footnotes around them. When that isn't enough to be certain, they
-aren't matched. Sign-offs and custom fields follow each source. A Changed footnote asks again for each job that was done.
+aren't matched. Sign-offs and custom fields follow each source. A Changed footnote asks again for each job that has a date.
 
 Status: early version. Round 1 works. **Later rounds aren't ready for real use:** screenshots, notes and comments aren't
 carried over yet, and a footnote that was edited isn't recognized, so it is listed as Deleted and as New. Article comments are

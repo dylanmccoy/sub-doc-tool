@@ -45,6 +45,8 @@ const SHOWN_AS: Record<string, string> = {
   annotationRef: "",
 };
 const NOT_COPIED = "[content not copied]";
+/** Finds the words that stand for something the tool doesn't read. The same words can stand for two different things. */
+export const STANDS_FOR_OTHER = /\[(?:symbol|object|equation|image|content not copied)\]/;
 
 /** Whether a tracked change takes this element away. Text that was moved is also stored in its new place. */
 const isDeletion = (el: Element) => isW(el, "del") || isW(el, "moveFrom");

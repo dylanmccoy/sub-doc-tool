@@ -6,14 +6,14 @@ import { slice, type FormattedText } from "./formatted-text";
 import { isDeleted, type Change } from "./labels";
 import { footnoteId, sourceId } from "./markers";
 import type { RecordedFootnote, RecordedSource, SubDocRecord } from "./record";
-import { isDone, JOBS, toSignOff } from "./sign-offs";
+import { hasDate, JOBS, toSignOff } from "./sign-offs";
 import type { SubDoc, SubDocRow } from "./sub-doc-reader";
 
 /**
  * Makes the entries of the next round from the previous sub doc and the footnotes of the new draft. Sign-offs and custom
  * fields follow their sources. Screenshots, notes and comments don't yet.
  */
-export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Entry[]; round: number; warnings: string[] } {
+export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Entry[]; deletedEarlier: number; round: number; warnings: string[] } {
   const { record } = subDoc;
   const round = record.round + 1;
   const before = record.footnotes.filter((one) => !isDeleted(one));
@@ -23,8 +23,8 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
 
   const carry = (source: RecordedSource, content: FormattedText, isChanged: boolean): EntrySource => {
     const { signOffs, customFields } = rows.contentsOf(source);
-    // Work that isn't done yet will be done on the new text, so only a job that is done has to be done again.
-    const again = isChanged ? JOBS.filter((job) => signOffs.every((one) => one.job !== job || isDone(one))) : [];
+    // Work without a date will be done on the new text, so only a job whose sign-offs all have one has to be done again.
+    const again = isChanged ? JOBS.filter((job) => signOffs.every((one) => one.job !== job || hasDate(one))) : [];
     return { ...content, id: source.id, customFields, signOffs: [...signOffs, ...again.flatMap((job) => toSignOff(round, job, []))] };
   };
   const carryDeleted = (footnote: RecordedFootnote, change = footnote.change): Entry => ({
@@ -48,12 +48,14 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
     const sources = old.sources.map((source, at) => carry(source, parts[at]!, change.label === "Changed"));
     return { ...footnote, id: old.id, change, ...people, sources };
   });
+  const deletedEarlier = record.footnotes.filter(isDeleted).map((one) => carryDeleted(one));
   const entries = [
     ...current,
     ...deleted.map(({ previous, change }) => carryDeleted(before[previous]!, change)),
-    ...record.footnotes.filter(isDeleted).map((one) => carryDeleted(one)),
+    ...deletedEarlier,
   ];
-  return { entries, round, warnings: [...wrongFileWarnings(compared.map(({ change }) => change), deleted.length, record.round), ...rows.warnings()] };
+  const warnings = [...wrongFileWarnings(compared.map(({ change }) => change), deleted.length, record.round), ...rows.warnings()];
+  return { entries, deletedEarlier: deletedEarlier.length, round, warnings };
 }
 
 /** Cuts a BTL where the previous round did, so that every row keeps its source. The words are the same in both. */
@@ -93,15 +95,18 @@ class Rows {
     const isKnown = new Set(record.footnotes.flatMap(({ sources }) => sources.map(({ id }) => id)));
     const rowsOf = new Map<string, SubDocRow[]>();
     for (const row of rows) {
-      const [marker, another] = row.markers;
-      if (marker && !another && !marker.isCopy && isKnown.has(marker.sourceId)) rowsOf.set(marker.sourceId, [...(rowsOf.get(marker.sourceId) ?? []), row]);
+      // A copied line brings its marker with it, and the row is still the other marker's.
+      const [marker, another] = row.markers.filter(({ isCopy }) => !isCopy);
+      if (marker && !another && isKnown.has(marker.sourceId)) rowsOf.set(marker.sourceId, [...(rowsOf.get(marker.sourceId) ?? []), row]);
     }
     for (const [id, [row, another]] of rowsOf) if (!another) this.own.set(id, row!);
 
     const owned = new Set(this.own.values());
     for (const row of rows) {
       const hasContents = row.customFields.some(({ text }) => text) || row.signOffs.some(({ name, date }) => name || date);
-      if (hasContents && !owned.has(row)) this.unclear.add(row.heading.split(HEADING_GAP)[0] || "a row above the first entry");
+      // Words that aren't in a field could be from a custom field whose name was typed over.
+      const mayMissText = record.settings.customFields.length > 0 && row.otherText.length > 0;
+      if ((hasContents && !owned.has(row)) || mayMissText) this.unclear.add(row.heading.split(HEADING_GAP)[0] || "a row above the first entry");
     }
     for (const footnote of record.footnotes) {
       if (!footnote.sources.every(({ id }) => this.hasEveryJob(id))) this.unclear.add(headingParts(footnote)[0]);
@@ -126,8 +131,8 @@ class Rows {
     if (this.unclear.size === 0) return [];
     const { round } = this.subDoc.record;
     return [
-      "In some entries, the tool couldn't tell which source the sign-offs or custom fields belong to. It left those out and used the ones " +
-        `from the start of round ${round}. Compare these entries with the round ${round} sub doc: ${[...this.unclear].join(", ")}.`,
+      `The tool wasn't certain about every sign-off and custom field in the round ${round} sub doc. Compare these entries with it, because ` +
+        `some may be missing or out of date: ${[...this.unclear].join(", ")}.`,
     ];
   }
 }

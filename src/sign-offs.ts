@@ -17,7 +17,8 @@ export const toSignOff = (round: number, job: Job, people: string[]): SignOff[] 
   (people.length > 0 ? people : [""]).map((name) => ({ round: String(round), job, name, date: "" }));
 
 /** A date without a number, such as "soon", doesn't say when it was done. */
-export const isDone = ({ name, date }: SignOff) => name !== "" && /\d/.test(date);
+export const hasDate = ({ date }: SignOff) => /\d/.test(date);
+export const isDone = (signOff: SignOff) => signOff.name !== "" && hasDate(signOff);
 
 /** The names in the sign-offs for a job, once each. Someone has to fill in an empty one. */
 export const namesIn = (signOffs: SignOff[], job: Job) => [...new Set(signOffs.filter((one) => one.job === job).map(({ name }) => name))];

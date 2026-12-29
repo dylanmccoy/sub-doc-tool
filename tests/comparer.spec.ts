@@ -73,8 +73,8 @@ const cases: [name: string, before: string[], now: string[], expected: string[]]
   ],
   [
     "repeated footnotes on repeated sentences are matched by the footnotes around them",
-    ["Lamps glow. | Doe 5.", "See below. | Id.", "Oils burn. | Roe 6.", "See below. | Id.", "Wax melts. | Moss 7."],
-    ["Oils burn. | Roe 6.", "See below. | Id.", "Wax melts. | Moss 7.", "Lamps glow. | Doe 5.", "See below. | Id."],
+    ["Lamps glow. | Doe, Lamps 5 (1801).", "See below. | Id.", "Oils burn. | Roe, Wicks 9 (1850).", "See below. | Id.", "Wax melts. | Moss 7."],
+    ["Oils burn. | Roe, Wicks 9 (1850).", "See below. | Id.", "Wax melts. | Moss 7.", "Lamps glow. | Doe, Lamps 5 (1801).", "See below. | Id."],
     ["3 > 1 Renumbered", "4 > 2 Renumbered", "5 > 3 Renumbered", "1 > 4 Renumbered", "2 > 5 Renumbered"],
   ],
   [
@@ -122,7 +122,25 @@ const cases: [name: string, before: string[], now: string[], expected: string[]]
     ["Oils burn. | See id. at 6.", "Tar sticks. | Ibid 7."],
     ["2 > 1 Changed", "3 > 2 Changed", "1 > - Deleted"],
   ],
-  ["an Id. that still follows the same footnote", ["Wax melts. | Roe 6.", "Lamps glow. | Doe 5.", "Oils burn. | Id."], ["Lamps glow. | Doe 5.", "Oils burn. | Id."], ["2 > 1 Renumbered", "3 > 2 Renumbered", "1 > - Deleted"]],
+  ...[["Roe, Wicks 9 (1850)."], []].map((first, i): (typeof cases)[number] => [
+    `an Id. behind a footnote that cites nothing, when the source before it was ${i === 0 ? "replaced" : "deleted"}`,
+    ["Lamps glow. | Doe, Lamps 5 (1801).", "Oils burn. | Oil was scarce in 1801.", "Tar sticks. | Id. at 7."],
+    [...first.map((btl) => `Lamps glow. | ${btl}`), "Oils burn. | Oil was scarce in 1801.", "Tar sticks. | Id. at 7."],
+    i === 0 ? ["- > 1 New", "2 > 2 Unchanged", "3 > 3 Changed", "1 > - Deleted"] : ["2 > 1 Renumbered", "3 > 2 Changed", "1 > - Deleted"],
+  ]),
+  [
+    "an Id. behind a footnote that cites something of its own",
+    ["Lamps glow. | Doe, Lamps 5 (1801).", "Oils burn. | Roe, Wicks 9 (1850).", "Tar sticks. | Id. at 7."],
+    ["Oils burn. | Roe, Wicks 9 (1850).", "Tar sticks. | Id. at 7."],
+    ["2 > 1 Renumbered", "3 > 2 Renumbered", "1 > - Deleted"],
+  ],
+  ...["[symbol]", "[equation]", "[image]", "[object]", "[content not copied]"].map((shown): (typeof cases)[number] => [
+    `what the tool shows as ${shown} could be something else now`,
+    [`Lamps glow. | Lamps with ${shown} 5 oils. Lamp Act § 4.`, `Oils ${shown} burn. | Roe 6.`, "Wax melts. | Moss 7."],
+    [`Lamps glow. | Lamps with ${shown} 5 oils. Lamp Act § 4.`, `Oils ${shown} burn. | Roe 6.`, "Wax melts. | Moss 7."],
+    ["1 > 1 Changed", "2 > 2 Changed", "3 > 3 Unchanged"],
+  ]),
+  ["an Id. that still follows the same footnote", ["Wax melts. | Roe 6.", "Lamps glow. | Doe, Lamps 5 (1801).", "Oils burn. | Id."], ["Lamps glow. | Doe, Lamps 5 (1801).", "Oils burn. | Id."], ["2 > 1 Renumbered", "3 > 2 Renumbered", "1 > - Deleted"]],
   [
     "a cross-reference whose number is a different footnote now",
     ["Lamps glow. | Doe 5.", "Oils burn. | Doe, supra note 1, at 4."],
@@ -165,8 +183,8 @@ test("only formatting changed", () => {
 });
 
 test("each reason says only what is certain", () => {
-  const before = footnotes("Lamps glow. | Doe 5.", "Oils burn. | Id.", "Tar sticks. | Roe 6.", "Air cools. | Doe, supra note 1.", "Ice melts. | Hale 9.");
-  const now = footnotes("Wax melts. | Moss 7.", "Lamps glow. | Doe 5.", "Oils burn. | Id.", "Wax drips. | Id.", "Air cools. | Doe, supra note 1.", "Most ice melts. | Hale 9.");
+  const before = footnotes("Lamps glow. | Doe, Lamps 5 (1801).", "Oils burn. | Id.", "Tar sticks. | Roe 6.", "Air cools. | Doe, supra note 1.", "Ice melts. | Hale 9.");
+  const now = footnotes("Wax melts. | Moss 7.", "Lamps glow. | Doe, Lamps 5 (1801).", "Oils burn. | Id.", "Wax drips. | Id.", "Air cools. | Doe, supra note 1.", "Most ice melts. | Hale 9.");
   const { footnotes: compared, deleted } = compare(before, now, 1);
   expect(compared.map(({ change }) => `${change.label}: ${change.reason}`)).toEqual([
     "New: Added or edited in round 2. No footnote in round 1 has the same text",
