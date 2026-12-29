@@ -4,8 +4,11 @@ A tool for law review source substantiation. The lead opens one HTML file in a b
 the article, and downloads a Word sub doc with one entry for each numbered footnote. Nothing is installed or
 uploaded, and the draft is never changed.
 
-Status: first working version. It creates a basic round 1 sub doc. Later rounds, assignments, article comments and
-the final format are still to come.
+Each entry shows the ATL, the BTL and, when the ATL is only part of its sentence, the full sentence. The lead can
+turn the full sentence off, enter who does CC and QC, and add custom fields.
+
+Status: early version. It creates a basic round 1 sub doc. Later rounds, article comments and the final format are
+still to come.
 
 ## Use it
 
@@ -54,8 +57,10 @@ If a real article with 210 footnotes is in `private/test-articles/`, this also m
 
 ## Where things are
 
-- `src/create-sub-doc.ts`: the one operation that all processing goes through. It doesn't depend on the page.
+- `src/create-sub-doc.ts`: the one operation that makes a sub doc, and a check of the lead's settings that does its first
+  half. Neither depends on the page.
 - `src/draft-reader.ts` and `src/sub-doc-writer.ts`: read the draft and write the sub doc.
+- `src/assignments.ts` and `src/custom-fields.ts`: read what the lead typed, and list gaps and overlaps.
 - `src/page/`: the page itself.
 - `tests/fixtures/`: test drafts. Everything in them is invented, and real articles must never be added.
 

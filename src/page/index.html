@@ -12,13 +12,32 @@
 <h1>Sub doc tool</h1>
 <p>Makes a Word sub doc from an article draft, with one entry for each numbered footnote. The draft stays on this computer and is never changed.</p>
 <noscript><p>This page needs JavaScript. Open it in a current version of Chrome, Edge, Firefox or Safari.</p></noscript>
-<form>
+<form autocomplete="off">
 <label for="draft">Article draft (.docx)</label>
 <input id="draft" type="file" accept=".docx,.docm">
+<p>Everything below is optional. Give each person a separate line, with footnote numbers and ranges such as 1-40, 75. Footnotes with nobody, or more than one person, are listed under the Create button.</p>
+<fieldset id="cc">
+<legend>Cite check (CC)</legend>
+<div class="lines"></div>
+<button type="button">Add a person for CC</button>
+</fieldset>
+<fieldset id="qc">
+<legend>Quote check (QC)</legend>
+<div class="lines"></div>
+<button type="button">Add a person for QC</button>
+</fieldset>
+<label for="custom-fields">Custom fields, one per line</label>
+<textarea id="custom-fields" rows="3" aria-describedby="custom-fields-hint"></textarea>
+<p id="custom-fields-hint">Each one is added to every entry, blank and in this order.</p>
+<label class="option"><input id="full-sentence" type="checkbox" checked> Show the full sentence when the ATL is only part of it</label>
 <button type="submit">Create sub doc</button>
 </form>
 <div id="messages" role="status"></div>
+<section id="assignment-check" aria-label="Assignment check" aria-live="polite"></section>
 </main>
+<template>
+<div class="line"><input type="text" class="person" placeholder="Name"><input type="text" class="footnotes" placeholder="1-40, 75"><button type="button">Remove</button></div>
+</template>
 <footer>Version {{version}}</footer>
 <script>{{js}}</script>
 </body>

@@ -53,6 +53,124 @@ test("open from disk, select a draft, download the sub doc, with no network requ
   expect(readdirSync("dist")).toEqual(["sub-doc-tool.html"]);
 });
 
+const assignmentCheck = (page: Page) => page.getByRole("region", { name: "Assignment check" });
+
+/** Fills in the last line of a job, CC or QC. */
+async function assign(page: Page, job: string, person: string, footnotes: string) {
+  await page.getByLabel(`${job} person`).last().fill(person);
+  await page.getByLabel(`${job} footnotes`).last().fill(footnotes);
+  await page.getByLabel(`${job} footnotes`).last().blur();
+}
+
+const createAndRead = async (page: Page) => {
+  const downloading = page.waitForEvent("download");
+  await createButton(page).click();
+  return readBack(readFileSync(await (await downloading).path()));
+};
+
+test("the lead enters several people for CC and QC and custom fields, sees gaps and overlaps first, and can still continue", async ({ page }) => {
+  await page.getByLabel("Article draft").setInputFiles(draftFile);
+  await expect(assignmentCheck(page)).toContainText("CC: nobody for 1-3.");
+
+  await assign(page, "CC", "Ana Lark", "1, 3");
+  await page.getByRole("button", { name: "Add a person for CC" }).click();
+  await expect(page.getByLabel("CC person").last()).toBeFocused();
+  await assign(page, "CC", "Ben Moss", "3");
+  await assign(page, "QC", "Cy Fenn", "1");
+  await page.getByRole("button", { name: "Add a person for QC" }).click();
+  await assign(page, "QC", "Di Reed", "2-3");
+  await page.getByLabel("Custom fields").fill("Topic\nBluebook rule\n");
+
+  await expect(assignmentCheck(page).getByRole("listitem")).toHaveText([
+    "CC: nobody for 2.",
+    "CC: more than one person for 3: Ana Lark; Ben Moss.",
+  ]);
+  await expect(messages(page)).toBeEmpty();
+
+  const entries = await createAndRead(page);
+  expect(entries.map(({ heading, fields }) => [heading, fields.CC, fields.QC])).toEqual([
+    ["FN 1", ["Ana Lark"], ["Cy Fenn"]],
+    ["FN 2", ["Unassigned"], ["Di Reed"]],
+    ["FN 3", ["Ana Lark", "Ben Moss"], ["Di Reed"]],
+  ]);
+  for (const { fields } of entries) {
+    expect(Object.keys(fields).slice(-3)).toEqual(["Topic", "Bluebook rule", "Sourcing"]);
+  }
+
+  // Taking a person out updates the list.
+  await page.getByRole("button", { name: "Remove" }).nth(1).click();
+  await expect(assignmentCheck(page).getByRole("listitem")).toHaveText(["CC: nobody for 2."]);
+  await expect(messages(page)).toBeEmpty();
+  await assign(page, "CC", "Ana Lark", "1-3");
+  await expect(assignmentCheck(page)).toHaveText("Every footnote has one person for CC and one person for QC.");
+  expect(consoleErrors).toEqual([]);
+});
+
+test("the list of gaps stays while a line is half filled in", async ({ page }) => {
+  await page.getByLabel("Article draft").setInputFiles(draftFile);
+  await assign(page, "CC", "Ana", "1");
+  await page.getByRole("button", { name: "Add a person for CC" }).click();
+  await page.getByLabel("CC person").last().fill("Ben");
+  await page.getByLabel("CC person").last().press("Tab");
+  await expect(assignmentCheck(page).getByRole("listitem")).toHaveText([
+    "Ben has no footnotes under CC. Enter some, such as 1-40, 75, or clear the name.",
+    "CC: nobody for 2-3.",
+    "QC: nobody for 1-3.",
+  ]);
+});
+
+test("a range the tool can't read is shown right away, and no sub doc is made until it's fixed", async ({ page }) => {
+  let downloads = 0;
+  page.on("download", () => downloads++);
+  const problem = "“1-O”, entered for Ana under CC, isn't a footnote number or range.";
+  await page.getByLabel("Article draft").setInputFiles(draftFile);
+  await assign(page, "CC", "Ana", "1-O");
+  await expect(assignmentCheck(page)).toContainText(problem);
+  await createButton(page).click();
+  await expect(messages(page)).toContainText(problem);
+  await expect(assignmentCheck(page)).toBeEmpty();
+  expect(downloads).toBe(0);
+
+  await assign(page, "CC", "Ana", "1-3");
+  await expect(messages(page)).toBeEmpty();
+  const [first] = await createAndRead(page);
+  expect(first!.fields.CC).toEqual(["Ana"]);
+});
+
+test("pressing Enter in a name doesn't create the sub doc, and Create uses what was typed last", async ({ page }) => {
+  let downloads = 0;
+  page.on("download", () => downloads++);
+  await page.getByLabel("Article draft").setInputFiles(draftFile);
+  await page.getByLabel("CC person").press("Enter");
+  await page.getByLabel("CC person").pressSequentially("Ana");
+  await page.getByLabel("CC person").press("Enter");
+  await page.getByLabel("CC footnotes").pressSequentially("1-3");
+  await page.getByLabel("CC footnotes").press("Enter");
+  await expect(assignmentCheck(page).getByRole("listitem")).toHaveText(["QC: nobody for 1-3."]);
+  expect(downloads).toBe(0);
+  await page.getByLabel("CC footnotes").press("Backspace");
+  await page.getByLabel("CC footnotes").press("2");
+  const entries = await createAndRead(page); // The footnotes box still has the focus.
+  expect(entries.map(({ fields }) => fields.CC)).toEqual([["Ana"], ["Ana"], ["Unassigned"]]);
+  await expect(assignmentCheck(page).getByRole("listitem")).toHaveText(["CC: nobody for 3.", "QC: nobody for 1-3."]);
+});
+
+test("the full sentence is on by default, and the lead can turn it off", async ({ page }) => {
+  const withFullSentence = async () => {
+    const entries = await createAndRead(page);
+    return entries.filter((entry) => entry.fields["Full sentence"]).map((entry) => entry.heading);
+  };
+  const option = page.getByLabel("Show the full sentence when the ATL is only part of it");
+  await page.getByLabel("Article draft").setInputFiles(draftFile);
+
+  await expect(option).toBeChecked();
+  expect(await withFullSentence()).toEqual(["FN 2"]);
+
+  await option.uncheck();
+  await expect(messages(page)).toBeEmpty();
+  expect(await withFullSentence()).toEqual([]);
+});
+
 /** Tries each way a page can load or send something, and returns the policy rules that stopped it. */
 const tryNetwork = (page: Page, port: number) =>
   page.evaluate(async (host) => {
