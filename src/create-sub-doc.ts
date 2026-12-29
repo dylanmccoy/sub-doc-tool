@@ -2,6 +2,7 @@ import { Assignments, type AssignmentInput } from "./assignments";
 import { readCustomFields } from "./custom-fields";
 import { readDraft } from "./draft-reader";
 import { LeadError } from "./lead-error";
+import { footnoteId, sourceId } from "./markers";
 import { writeSubDoc, type SubDocSettings } from "./sub-doc-writer";
 
 export interface CreateSubDocInput extends SubDocSettings {
@@ -61,8 +62,8 @@ function prepare({ draft, cc = [], qc = [], customFields = [] }: CreateSubDocInp
   return {
     entries: footnotes.map((note, i) => ({
       ...note,
-      id: `f${i + 1}`,
-      sources: note.sources.map((source) => ({ ...source, id: `s${++sourceCount}` })),
+      id: footnoteId(i + 1),
+      sources: note.sources.map((source) => ({ ...source, id: sourceId(++sourceCount) })),
       cc: ccAssignments.peopleFor(note.number),
       qc: qcAssignments.peopleFor(note.number),
     })),

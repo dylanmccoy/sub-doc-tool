@@ -4,7 +4,7 @@ import { HEADING_GAP, headingParts, NO_PROOF, NOTES, plainLines, PROMPTS, SIGN_O
 import { LeadError } from "./lead-error";
 import { readMarkerName, type SourceIds } from "./markers";
 import { isGone, readParagraphs, type Paragraph } from "./paragraphs";
-import { readRecord, RECORD, type SubDocRecord } from "./record";
+import { readRecord, RECORD_NAMESPACE, type SubDocRecord } from "./record";
 import { fingerprint } from "./screenshots";
 import { Styles } from "./styles";
 import { attr, childElements, damaged, elements, findW, isW, valOf, WordFile } from "./word-file";
@@ -63,7 +63,7 @@ export interface FoundScreenshot {
 /** Reads a sub doc that the tool made, after people have worked in it. Tracked changes are read as if accepted. */
 export function readSubDoc(bytes: Uint8Array): SubDoc {
   const file = WordFile.open(bytes, { wanted: "current sub doc", withPictures: true });
-  const stored = file.allRelated("customXml").find((part) => part.documentElement?.namespaceURI === RECORD);
+  const stored = file.relatedWith("customXml", RECORD_NAMESPACE);
   if (!stored) {
     throw new LeadError(
       "This Word document doesn't have the information this tool stores in a sub doc. Select a sub doc made with " +
@@ -86,20 +86,37 @@ const WORD_PROMPTS = [
 const ALL_PROMPTS = [...Object.values(PROMPTS), ...WORD_PROMPTS];
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
-/** Whether there are words in a line, besides what stands for a picture. */
-const hasWords = (line: string) => line.replaceAll("[image]", "").trim() !== "";
+/** The lines that have words, without the spaces around them. */
+const withWords = (lines: string[]) => lines.map((line) => line.trim()).filter(Boolean);
+
+/** A heading and what follows it, up to the next one. */
+interface Section {
+  heading?: Paragraph;
+  rows: Element[];
+  outsideRows: Paragraph[];
+}
+
+interface Line {
+  text: string;
+  cell: Element | undefined;
+  /** It starts with words that have the style of a field's name. Typing beside a name doesn't change that. */
+  startsWithName: boolean;
+  /** People's fields are there, and nothing from the draft. */
+  isBelowSignOffs: boolean;
+}
 
 class BodyReader {
   private readonly styles: Styles;
-  /** The headings as the tool wrote them, longest first, so that "FN 1" isn't found in "FN 1 (was 2)". */
-  private readonly headings: string[];
+  /** The headings as the tool wrote them. */
+  private readonly headings: { footnoteId: string; text: string }[];
   private readonly footnotes: Map<string, Element>;
 
   constructor(private readonly file: WordFile, private readonly record: SubDocRecord) {
     this.styles = new Styles(file.related("styles"), true);
-    this.headings = record.footnotes
-      .map((footnote) => headingParts(footnote).filter(Boolean).join(HEADING_GAP))
-      .sort((a, b) => b.length - a.length);
+    this.headings = record.footnotes.map((footnote) => ({
+      footnoteId: footnote.id,
+      text: headingParts(footnote).filter(Boolean).join(HEADING_GAP),
+    }));
     this.footnotes = new Map(
       ["footnote", "endnote"].flatMap((kind) => {
         const part = file.related(`${kind}s`);
@@ -109,86 +126,95 @@ class BodyReader {
   }
 
   read(body: Element): Omit<SubDoc, "record"> {
-    const rowElements = outermost(body, "tr");
-    const rowOf = new Map(rowElements.flatMap((row) => elements(row, "p").map((p) => [p, row])));
-    const paragraphsOf = new Map<Element, Paragraph[]>(rowElements.map((row) => [row, []]));
-    const headingOf = new Map<Element, string>();
-    const outsideRows: Content[] = [];
-    let heading = "";
-    for (const paragraph of readParagraphs(body, this.styles)) {
-      const row = rowOf.get(paragraph.elements[0]!);
+    const rowOf = new Map(outermost(body, "tr").flatMap((row) => elements(row, "p").map((p) => [p, row])));
+    const paragraphsOf = new Map<Element, Paragraph[]>();
+    const sections: Section[] = [{ rows: [], outsideRows: [] }];
+    for (const paragraph of this.paragraphs(body)) {
+      const row = rowOf.get(paragraph.storedIn[0]!);
       if (row) {
-        paragraphsOf.get(row)!.push(paragraph);
-        headingOf.set(row, heading);
-        continue;
-      }
-      let lines = paragraph.text.split("\n");
-      if (isHeading(paragraph)) ({ heading, lines } = this.readHeading(paragraph.text));
-      lines.push(...paragraph.elements.flatMap((p) => this.detachedLines(p)));
-      const content = { heading, otherText: lines.map((line) => line.trim()).filter(hasWords), ...this.readPictures(paragraph.elements) };
-      if (content.otherText.length + content.screenshots.length + content.linkedPictures.length > 0) outsideRows.push(content);
+        if (!paragraphsOf.has(row)) sections.at(-1)!.rows.push(row);
+        paragraphsOf.set(row, [...(paragraphsOf.get(row) ?? []), paragraph]);
+      } else if (isHeading(paragraph)) sections.push({ heading: paragraph, rows: [], outsideRows: [] });
+      else sections.at(-1)!.outsideRows.push(paragraph);
     }
-    const rows = rowElements.map((row) => this.readRow(row, paragraphsOf.get(row)!, headingOf.get(row) ?? heading));
-    return { rows: findCopies(rows), outsideRows };
+
+    const rows: ReadRow[] = [];
+    const outsideRows: Content[] = [];
+    for (const section of sections) {
+      const markers = section.rows.map(readMarkers);
+      const { heading, otherText } = this.readHeading(section.heading, markers.flat());
+      rows.push(...section.rows.map((row, i) => this.readRow(row, paragraphsOf.get(row)!, markers[i]!, heading)));
+      const outside = (paragraph: Paragraph, words: string[]) => {
+        const content = {
+          heading,
+          otherText: withWords([...words, ...paragraph.storedIn.flatMap((p) => this.detachedLines(p))]),
+          ...this.readPictures(paragraph.storedIn),
+        };
+        if (content.otherText.length + content.screenshots.length + content.linkedPictures.length > 0) outsideRows.push(content);
+      };
+      if (section.heading) outside(section.heading, otherText);
+      for (const paragraph of section.outsideRows) outside(paragraph, paragraph.text.split("\n"));
+    }
+    return { rows: markCopies(rows), outsideRows };
   }
 
-  /** Tells the tool's heading from what people put on the same line. A heading that someone changed is reported too. */
-  private readHeading(text: string): { heading: string; lines: string[] } {
-    const words = oneLine(text.replaceAll("[image]", " "));
-    for (const heading of this.headings) {
-      const start = words.indexOf(oneLine(heading));
-      const [before, after] = [words.slice(0, start), words.slice(start + oneLine(heading).length)];
-      if (start >= 0 && !/^\d/.test(after)) return { heading, lines: [before, after] };
-    }
-    return { heading: words, lines: [words] };
+  private paragraphs = (root: Element) => readParagraphs(root, this.styles, "");
+
+  /**
+   * Tells the tool's heading from what people put on the same line. If they named another footnote there, the rows below
+   * show which heading it is. A heading that someone changed is reported too.
+   */
+  private readHeading(paragraph: Paragraph | undefined, markers: FoundMarker[]): { heading: string; otherText: string[] } {
+    if (!paragraph) return { heading: "", otherText: [] };
+    const words = oneLine(paragraph.text);
+    const found = this.headings
+      .map(({ footnoteId, text }) => ({ footnoteId, text, start: words.indexOf(oneLine(text)), end: words.indexOf(oneLine(text)) + oneLine(text).length }))
+      .filter(({ start, end }) => start >= 0 && !/^\d/.test(words.slice(end)))
+      .sort((a, b) => a.start - b.start || b.end - a.end);
+    const below = [...markers].sort((a, b) => Number(b.hasBookmark) - Number(a.hasBookmark));
+    const heading = below.map((marker) => found.find(({ footnoteId }) => footnoteId === marker.footnoteId)).find(Boolean) ?? found[0];
+    return heading
+      ? { heading: heading.text, otherText: [words.slice(0, heading.start), words.slice(heading.end)] }
+      : { heading: words, otherText: [words] };
   }
 
-  private readRow(row: Element, paragraphs: Paragraph[], heading: string) {
-    const { markers, originals } = readMarkers(row);
+  private readRow(row: Element, paragraphs: Paragraph[], markers: FoundMarker[], heading: string): ReadRow {
     const signOffRows = this.readSignOffs(row);
-    const inSignOff = new Set([...signOffRows.keys()].flatMap((line) => elements(line, "p")));
-    const cellOf = new Map(outermost(row, "tc").flatMap((cell) => elements(cell, "p").map((p) => [p, cell])));
-
+    const lines = readLines(row, paragraphs, new Set([...signOffRows.keys()].flatMap((line) => elements(line, "p"))));
     const toolLines = markers.flatMap((ids) => this.toolLines(ids));
+    const written = lines.filter(({ text, isBelowSignOffs }) => {
+      const at = isBelowSignOffs ? -1 : toolLines.indexOf(oneLine(text));
+      if (at >= 0) toolLines.splice(at, 1);
+      return at < 0;
+    });
+
     const { customFields } = this.record.settings;
-    const fields = new Map<string, string[]>([...customFields, NOTES].map((name) => [name, []]));
-    const notSeen = new Set(fields.keys());
+    const names = [...customFields, NOTES];
+    const starts = findFields(names, written, signOffRows.size > 0);
+    const isFound = (name: string) => [...starts.values()].includes(name);
+    const fields = new Map<string, string[]>(names.map((name) => [name, []]));
     const otherText: string[] = [];
-    let field: string[] | undefined;
-    let cell: Element | undefined;
-    const readLine = (line: string) => {
-      const name = [...notSeen].find((one) => line.startsWith(one) && /^(\s{2}|\s*$)/.test(line.slice(one.length)));
+    let field: { lines: string[]; cell: Element | undefined; isOpen: boolean } | undefined;
+    written.forEach(({ text, cell }, i) => {
+      const name = starts.get(i);
       if (name !== undefined) {
-        notSeen.delete(name);
-        field = fields.get(name)!;
-        return field.push(line.slice(name.length).trim());
-      }
-      if (field) return field.push(line.trimEnd());
-      const known = toolLines.indexOf(oneLine(line));
-      if (known >= 0) toolLines.splice(known, 1);
-      else if (hasWords(line) && !ALL_PROMPTS.includes(oneLine(line))) otherText.push(line.trim());
-    };
-    for (const { text, elements } of paragraphs) {
-      const p = elements[0]!;
-      if (inSignOff.has(p)) continue;
-      if (cellOf.get(p) !== cell) field = undefined; // A field ends with its cell.
-      cell = cellOf.get(p);
-      text.replace(NO_PROOF, "").split("\n").forEach(readLine);
-    }
-    otherText.push(...this.detachedLines(row));
+        const next = names[names.indexOf(name) + 1];
+        // When the next field has lost its name, nothing shows where it starts, so only the first line is certain.
+        field = { lines: fields.get(name)!, cell, isOpen: next === undefined || isFound(next) };
+        field.lines.push(text.trimStart().slice(name.length).replace(/^\s*:?\s*/, ""));
+      } else if (field?.isOpen && field.cell === cell) field.lines.push(text.trimEnd());
+      else if (!ALL_PROMPTS.includes(oneLine(text))) otherText.push(text);
+    });
 
     const textOf = (name: string) => fields.get(name)!.join("\n").trim();
     return {
-      originals,
-      content: {
-        heading,
-        markers,
-        signOffs: [...signOffRows.values()].flatMap((signOff) => signOff ?? []),
-        customFields: customFields.map((name) => ({ name, text: textOf(name) })),
-        notes: textOf(NOTES),
-        otherText,
-        ...this.readPictures([row]),
-      },
+      heading,
+      markers,
+      signOffs: [...signOffRows.values()].flatMap((signOff) => signOff ?? []),
+      customFields: customFields.map((name) => ({ name, text: textOf(name) })),
+      notes: textOf(NOTES),
+      otherText: withWords([...otherText, ...this.detachedLines(row)]),
+      ...this.readPictures([row]),
     };
   }
 
@@ -223,21 +249,20 @@ class BodyReader {
   }
 
   private cellText(cell: Element): string {
-    const text = readParagraphs(cell, this.styles).map((paragraph) => paragraph.text).join(" ");
+    const text = this.paragraphs(cell).map((paragraph) => paragraph.text).join(" ");
     return oneLine(ALL_PROMPTS.reduce((left, prompt) => left.replace(prompt, ""), oneLine(text)));
   }
 
   /** What paragraphs leave out: words in text boxes and footnotes, and that something is drawn, such as an arrow. */
   private detachedLines(root: Element): string[] {
-    const linesIn = (el: Element | undefined) =>
-      el ? readParagraphs(el, this.styles).flatMap(({ text }) => text.split("\n")).map((line) => line.trim()).filter(hasWords) : [];
+    const linesIn = (el: Element | undefined) => (el ? withWords(this.paragraphs(el).flatMap(({ text }) => text.split("\n"))) : []);
     return visible(root).flatMap((el) => {
       if (el.localName === "txbxContent") return linesIn(el);
       if (isW(el, "footnoteReference") || isW(el, "endnoteReference")) {
         return linesIn(this.footnotes.get(`${el.localName} ${attr(el, "id")}`));
       }
       const isDrawing = isW(el, "drawing") || isW(el, "pict");
-      return isDrawing && !visible(el).some((part) => ["blip", "imagedata", "txbxContent"].includes(part.localName!)) ? ["[drawing]"] : [];
+      return isDrawing && !visible(el).some((part) => part.localName! in PICTURE_LINKS || part.localName === "txbxContent") ? ["[drawing]"] : [];
     });
   }
 
@@ -254,8 +279,40 @@ class BodyReader {
   }
 }
 
-const isHeading = ({ text, elements }: Paragraph) =>
-  /FN \d/.test(text) && valOf(findW(elements.at(-1), "pPr"), "pStyle") === "Heading2";
+const isHeading = ({ text, storedIn }: Paragraph) =>
+  /FN \d/.test(text) && valOf(findW(storedIn.at(-1), "pPr"), "pStyle") === "Heading2";
+
+/** The lines of a row, without its sign-offs. */
+function readLines(row: Element, paragraphs: Paragraph[], signOffs: Set<Element>): Line[] {
+  const cellOf = new Map(outermost(row, "tc").flatMap((cell) => elements(cell, "p").map((p) => [p, cell])));
+  let cellWithSignOffs: Element | undefined;
+  return paragraphs.flatMap(({ text, storedIn: [p] }) => {
+    const cell = cellOf.get(p!);
+    if (signOffs.has(p!)) {
+      cellWithSignOffs = cell;
+      return [];
+    }
+    const isBelowSignOffs = cell !== undefined && cell === cellWithSignOffs;
+    const startsWithName = valOf(findW(visible(p!).find((el) => isW(el, "r") && el.textContent), "rPr"), "rStyle") === "FieldLabel";
+    return text.replace(NO_PROOF, "").split("\n").map((line, i) => ({ text: line, cell, isBelowSignOffs, startsWithName: startsWithName && i === 0 }));
+  });
+}
+
+/** Finds the lines where the fields that people fill in start. Article text can look the same, but it is above the sign-offs. */
+function findFields(names: string[], lines: Line[], hasSignOffs: boolean): Map<number, string> {
+  const starts = new Map<number, string>();
+  // Longest first, so that "Topic" isn't found in "Topic two".
+  for (const name of [...names].sort((a, b) => b.length - a.length)) {
+    const candidates = lines.flatMap(({ text, startsWithName, isBelowSignOffs }, i) => {
+      const line = text.trimStart();
+      if (starts.has(i) || !line.startsWith(name) || (hasSignOffs && !isBelowSignOffs)) return [];
+      return [{ i, startsWithName, hasGap: /^(\s{2}|\s*$)/.test(line.slice(name.length)) }];
+    });
+    const start = candidates.find((one) => one.startsWithName) ?? candidates.find((one) => one.hasGap);
+    if (start) starts.set(start.i, name);
+  }
+  return starts;
+}
 
 /** Everything under an element that a reader would see, in order. */
 function visible(root: Element): Element[] {
@@ -267,33 +324,34 @@ function outermost(root: Element, name: string): Element[] {
   return childElements(root).flatMap((el) => (isGone(el) ? [] : isW(el, name) ? [el] : outermost(el, name)));
 }
 
+type FoundMarker = SourceIds & { hasBookmark: boolean };
+type ReadRow = Omit<SubDocRow, "markers"> & { markers: FoundMarker[] };
+
 /** Finds a row's sources, and which of them still have their bookmark, which copies never do. */
-function readMarkers(row: Element): { markers: SourceIds[]; originals: Set<string> } {
-  const markers = new Map<string, SourceIds>();
-  const originals = new Set<string>();
+function readMarkers(row: Element): FoundMarker[] {
+  const markers = new Map<string, FoundMarker>();
   for (const el of visible(row)) {
     const isBookmark = isW(el, "bookmarkStart");
     const ids = readMarkerName(isBookmark ? attr(el, "name") : isW(el, "sdtPr") ? valOf(el, "tag") : null);
-    if (!ids) continue;
-    markers.set(ids.sourceId, ids);
-    if (isBookmark) originals.add(ids.sourceId);
+    if (ids) markers.set(ids.sourceId, { ...ids, hasBookmark: isBookmark || (markers.get(ids.sourceId)?.hasBookmark ?? false) });
   }
-  return { markers: [...markers.values()], originals };
+  return [...markers.values()];
 }
 
 /** Works out which rows are copies, now that every row is known. */
-function findCopies(rows: { originals: Set<string>; content: Omit<SubDocRow, "markers"> & { markers: SourceIds[] } }[]): SubDocRow[] {
+function markCopies(rows: ReadRow[]): SubDocRow[] {
   const count = new Map<string, number>();
-  for (const { sourceId } of rows.flatMap(({ content }) => content.markers)) count.set(sourceId, (count.get(sourceId) ?? 0) + 1);
-  return rows.map(({ originals, content }) => ({
-    ...content,
-    markers: content.markers.map((ids) => ({ ...ids, isCopy: !originals.has(ids.sourceId) && count.get(ids.sourceId)! > 1 })),
+  for (const { sourceId } of rows.flatMap(({ markers }) => markers)) count.set(sourceId, (count.get(sourceId) ?? 0) + 1);
+  return rows.map((row) => ({
+    ...row,
+    markers: row.markers.map(({ hasBookmark, ...ids }) => ({ ...ids, isCopy: !hasBookmark && count.get(ids.sourceId)! > 1 })),
   }));
 }
 
-/** The ID of the link to a picture's file. Older pictures and embedded objects are stored as "imagedata". */
+/** The elements that show a picture, and where each has the ID of the link to its file. Older ones use "imagedata". */
+const PICTURE_LINKS: Record<string, string[]> = { blip: ["embed", "link"], imagedata: ["id"] };
+
 function readPictureLink(el: Element): string | undefined {
-  const names = el.localName === "blip" ? ["embed", "link"] : el.localName === "imagedata" ? ["id"] : [];
   const links = Array.from(el.attributes).filter((one) => one.namespaceURI?.endsWith("/relationships"));
-  return names.map((name) => links.find((one) => one.localName === name)?.value).find(Boolean);
+  return PICTURE_LINKS[el.localName!]?.map((name) => links.find((one) => one.localName === name)?.value).find(Boolean);
 }

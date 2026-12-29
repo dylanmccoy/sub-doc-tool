@@ -86,6 +86,7 @@ pwsh -File tests/worked-in/edit-in-word.ps1
 - `src/record.ts` and `src/markers.ts`: what a sub doc stores for later rounds, and the two hidden markers that tie each
   row to its source. Later versions of the tool must still be able to read both.
 - `src/sub-doc-reader.ts`: reads a sub doc back, with what people added. The page doesn't use it yet.
+- `src/screenshots.ts`: a screenshot and its fingerprint.
 - `src/entry-fields.ts`: the words the tool writes in a row, so that the reader can tell them from what people add.
 - `src/labels.ts`: the labels that say what changed since the previous round, and their colors.
 - `src/paragraphs.ts` and `src/styles.ts`: read a paragraph with its tracked changes accepted, and work out the

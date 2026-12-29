@@ -4,6 +4,10 @@ export interface SourceIds {
   sourceId: string;
 }
 
+/** Makes the IDs, from a count that never goes back. Other IDs wouldn't be read back from a marker. */
+export const footnoteId = (count: number) => `f${count}`;
+export const sourceId = (count: number) => `s${count}`;
+
 /** The names of a row's two markers. Word hides a bookmark that starts with an underscore. */
 export const markerNames = ({ footnoteId, sourceId }: SourceIds) => ({
   tag: `sd:${footnoteId}.${sourceId}`,

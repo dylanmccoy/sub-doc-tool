@@ -6,7 +6,7 @@ import { GAP, HEADING_GAP, headingParts, NO_PROOF, NOTES, PROMPTS, SIGN_OFF_HEAD
 import { lines, pieces, type Format, type FormattedText } from "./formatted-text";
 import { LABEL_COLORS } from "./labels";
 import { markerNames, type SourceIds } from "./markers";
-import { newRecord, RECORD, recordToXml, type RecordedFootnote, type RecordedSource } from "./record";
+import { newRecord, RECORD_NAMESPACE, recordToXml, type RecordedFootnote, type RecordedSource } from "./record";
 import { fingerprint, type Screenshot } from "./screenshots";
 import { W } from "./word-file";
 
@@ -245,7 +245,7 @@ ${[...new Set(pictures.files.map(({ screenshot }) => screenshot.type))].map((typ
 ${pictures.files.map(({ name, linkId }) => `<Relationship Id="${linkId}" Type="${OFFICE}/relationships/image" Target="media/${name}"/>`).join("")}
 </Relationships>`,
     "customXml/item1.xml": recordToXml(record),
-    "customXml/itemProps1.xml": `<ds:datastoreItem ds:itemID="{6F1B7C52-3D0A-4E5B-9C55-0A4D5E1F2B34}" xmlns:ds="${OFFICE}/customXml"><ds:schemaRefs><ds:schemaRef ds:uri="${RECORD}"/></ds:schemaRefs></ds:datastoreItem>`,
+    "customXml/itemProps1.xml": `<ds:datastoreItem ds:itemID="{6F1B7C52-3D0A-4E5B-9C55-0A4D5E1F2B34}" xmlns:ds="${OFFICE}/customXml"><ds:schemaRefs><ds:schemaRef ds:uri="${RECORD_NAMESPACE}"/></ds:schemaRefs></ds:datastoreItem>`,
     "customXml/_rels/item1.xml.rels": `<Relationships xmlns="${PACKAGE}/relationships">
 <Relationship Id="rId1" Type="${OFFICE}/relationships/customXmlProps" Target="itemProps1.xml"/>
 </Relationships>`,

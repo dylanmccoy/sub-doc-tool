@@ -143,6 +143,7 @@ test.describe("what people add to a row", () => {
   const blank = (name: string) => `>${name}</w:t></w:r><w:r><w:t xml:space="preserve">  </w:t></w:r></w:p>`;
   const typeIn = (name: string, ...more: string[]) => (xml: string) =>
     xml.replace(blank(name), blank(name).replace(/<\/w:p>$/, () => `${more.join("")}</w:p>`));
+  const NOTES_GAP = '>Notes</w:t></w:r><w:r><w:t xml:space="preserve">  <';
   const PROOF = /<w:p><w:pPr><w:pStyle w:val="NoProof"\/><\/w:pPr>.*?<\/w:p>/;
   const datePrompt = '<w:r><w:rPr><w:rStyle w:val="PlaceholderText"/></w:rPr><w:t xml:space="preserve">pick a date</w:t></w:r>';
   const date = (attribute: string, content: string) => (xml: string) =>
@@ -180,7 +181,14 @@ test.describe("what people add to a row", () => {
     ["an arrow or ink drawn over the screenshot", (xml) => xml.replace(PROOF, p("<w:r><w:drawing><wp:anchor><a:graphic/></wp:anchor></w:drawing></w:r>")), { otherText: ["[drawing]"] }],
     ["a footnote in a note", typeIn("Notes", t("See this."), fn(4)), { notes: "See this.", otherText: ["Made-up pin cite."] }],
     ["a note in hidden text", typeIn("Notes", t("Quiet.").replace("<w:r>", "<w:r><w:rPr><w:vanish/></w:rPr>")), { notes: "Quiet." }],
-    ["the name of the notes field deleted, with the note kept", (xml) => typeIn("Notes", t("Kept."))(xml).replace(">Notes<", "><"), { customFields: [{ name: "Topic", text: "Kept." }] }],
+    ["a note after one space of its gap was deleted", (xml) => typeIn("Notes", t("See p. 4."))(xml).replace(NOTES_GAP, NOTES_GAP.replace("  <", " <")), { notes: "See p. 4." }],
+    ["a note typed between the spaces of its gap", (xml) => xml.replace(NOTES_GAP, NOTES_GAP.replace("  <", " See p. 4. <")), { notes: "See p. 4." }],
+    ["a note after a tab in place of its gap", (xml) => typeIn("Notes", t("See p. 4."))(xml).replace(NOTES_GAP, ">Notes</w:t></w:r><w:r><w:tab/><w:t><"), { notes: "See p. 4." }],
+    ["a note after a colon typed in the name", (xml) => xml.replace(NOTES_GAP, NOTES_GAP.replace(">Notes<", ">Notes: see p. 4<")), { notes: "see p. 4" }],
+    ["a line in another field that starts with the name of the notes field", typeIn("Topic", t("Taxes"), "</w:p><w:p>", t("Notes on wax")), { customFields: [{ name: "Topic", text: "Taxes\nNotes on wax" }] }],
+    // Without its name, nothing shows where the note starts, so it isn't put in the field above.
+    ["the name of the notes field deleted, with the note kept", (xml) => typeIn("Notes", t("Kept."))(typeIn("Topic", t("Taxes"))(xml)).replace(">Notes<", "><"), { customFields: [{ name: "Topic", text: "Taxes" }], otherText: ["Kept."] }],
+    ["a picture pasted in a note", typeIn("Notes", t("See this: "), "<w:r><w:drawing><wp:inline><a:blip r:link=\"rIdWeb\"/></wp:inline></w:drawing></w:r>"), { notes: "See this:", linkedPictures: ["https://example.com/a.png"] }],
   ];
 
   test("nothing yet", () => {
@@ -196,6 +204,19 @@ test.describe("what people add to a row", () => {
       expect(readSubDoc(editBody(withFootnotes, edit)).rows).toEqual([{ ...UNTOUCHED, ...expected }]);
     });
   }
+});
+
+test("a footnote's text that looks like a field isn't taken for one", () => {
+  const btl = "See Doe.\nTopic\nNotes  on wax.\nMore.";
+  const subDoc = writeSubDoc([{ ...entry(1, btl), fullSentence: "Lamp 1 glows and dims." }], { customFields: ["Topic"] });
+  const read = (file: Uint8Array) => readSubDoc(file).rows.map(({ customFields, notes, otherText }) => [customFields[0]!.text, notes, otherText]);
+  expect(read(subDoc)).toEqual([["", "", []]]);
+  // Someone also edited that line in the visible BTL, and wrote a note.
+  const edited = editBody(subDoc, (xml) => xml.replace(">Notes  on wax.<", ">Notes  on tallow.<").replace(/(>Notes<\/w:t><\/w:r>)/, `$1${t("  Mine.")}`));
+  expect(read(edited)).toEqual([["", "Mine.", ["Notes  on tallow."]]]);
+  // The sign-offs, which show where people's fields start, were deleted.
+  const withoutSignOffs = editBody(edited, (xml) => xml.replace(/(<w:tc>(?:(?!<w:tbl>).)*)<w:tbl>.*?<\/w:tbl>/, (all, before) => (before.includes("BTL part") ? before : all)));
+  expect(read(withoutSignOffs)[0]!.slice(0, 2)).toEqual(["", "Mine."]);
 });
 
 test.describe("rows that people copied, added or cleared", () => {
@@ -275,6 +296,21 @@ test.describe("what people put on the line of a heading is found, and the entry 
     });
   }
 
+  for (const [where, words] of [["after", " same source as FN 20"], ["after", " see FN 1"], ["before", "Unlike FN 1, "]] as const) {
+    test(`words that name another footnote, typed ${where} it: ${words}`, () => {
+      const added = `<w:tr><w:tc>${p(t("Mine"))}</w:tc><w:tc>${p()}</w:tc></w:tr>`;
+      const { rows, outsideRows } = readSubDoc(
+        editBody(writeSubDoc([entry(1, "Id."), entry(2, "Id."), entry(20, "Id.")]), (xml) =>
+          xml
+            .replace(HEADING, where === "after" ? HEADING + t(words) : t(words) + HEADING)
+            .replace(/<\/w:tbl>(?=<w:p><w:pPr><w:pStyle w:val="Heading2"\/><\/w:pPr><w:r><w:t xml:space="preserve">FN 20<)/, `${added}</w:tbl>`),
+        ),
+      );
+      expect(rows.map(({ heading, markers }) => [heading, markers.length])).toEqual([["FN 1", 1], ["FN 2", 1], ["FN 2", 0], ["FN 20", 1]]);
+      expect(outsideRows).toEqual([{ ...NOTHING, otherText: [words.trim()] }]);
+    });
+  }
+
   test("a heading whose number someone changed is still a heading, and its words are reported", () => {
     const { rows, outsideRows } = readSubDoc(editBody(writeSubDoc([entry(1, "Id."), entry(2, "Id.")]), (xml) => xml.replace(HEADING, t("FN 7"))));
     expect(rows.map(({ heading }) => heading)).toEqual(["FN 1", "FN 7"]);
@@ -287,6 +323,16 @@ test.describe("what people put on the line of a heading is found, and the entry 
     expect(rows.map(({ heading }) => heading)).toEqual(["FN 2 (was 1)   Changed   BTL", "FN 3   New"]);
     expect(outsideRows).toEqual([]);
   });
+});
+
+test("other data that SharePoint or an add-in stored in the file doesn't matter, even if it can't be read", () => {
+  const subDoc = writeSubDoc([entry(1, "Id.")]);
+  const linked = editPart(subDoc, "word/_rels/document.xml.rels", (xml) =>
+    xml.replace(/(<Relationship [^>]*)Id="rId3"([^>]*)item1\.xml"\/>/, (all, before, middle) => `${before}Id="rIdOther"${middle}item9.xml"/>${all}`),
+  );
+  const utf16 = new Uint8Array([0xff, 0xfe, ...[...'<?xml version="1.0" encoding="UTF-16"?><other/>'].flatMap((c) => [c.charCodeAt(0), 0])]);
+  const file = zipSync({ ...unzipSync(linked), "customXml/item9.xml": utf16 });
+  expect(readSubDoc(file).record).toEqual(readSubDoc(subDoc).record);
 });
 
 test.describe("a file that isn't a usable sub doc gets a clear message", () => {

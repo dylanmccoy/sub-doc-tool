@@ -5,7 +5,7 @@ import type { Change } from "./labels";
 import { LeadError } from "./lead-error";
 
 /** The namespace that tells the record apart from other data in a Word file. It must never change. */
-export const RECORD = "urn:sub-doc-tool:record";
+export const RECORD_NAMESPACE = "urn:sub-doc-tool:record";
 /** Raise this when an older version of the tool would misread the record. */
 const FORMAT = 1;
 
@@ -71,5 +71,5 @@ const damagedRecord = () =>
 /** Only plain characters are left as they are, so that nothing Word does to text or XML can change the rest. */
 export const recordToXml = (record: SubDocRecord) => {
   const json = JSON.stringify(record).replace(/[^ -~]|[<>&]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
-  return `<record xmlns="${RECORD}">${json}</record>`;
+  return `<record xmlns="${RECORD_NAMESPACE}">${json}</record>`;
 };

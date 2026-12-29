@@ -18,7 +18,7 @@ export interface Paragraph extends FormattedText {
   hasHiddenText: boolean;
   hasEndnotes: boolean;
   /** Where it is stored, which is several places if it was joined with the ones after it. */
-  elements: Element[];
+  storedIn: Element[];
   /** Set on the last paragraph of every section but the final one. */
   sectPr?: Element;
 }
@@ -52,8 +52,8 @@ const isDeletion = (el: Element) => isW(el, "del") || isW(el, "moveFrom");
 const TRACKED_CHANGE = /^(?:ins|del|moveFrom|moveTo|cellIns|cellDel|cellMerge|\w+Change)$/;
 export const hasTrackedChanges = (part: Document) => elements(part, "*").some((el) => TRACKED_CHANGE.test(el.localName!));
 
-/** Reads every paragraph under an element, in order, with tracked changes accepted. */
-export function readParagraphs(root: Element, styles: Styles): Paragraph[] {
+/** Reads every paragraph under an element, in order, with tracked changes accepted. A picture in a line is shown as the words given. */
+export function readParagraphs(root: Element, styles: Styles, picture = "[image]"): Paragraph[] {
   const paragraphs: Paragraph[] = [];
   // Paragraphs whose end was deleted run on into the next one, even when that one is in a table, as in Word.
   let joined: Element[] = [];
@@ -61,12 +61,12 @@ export function readParagraphs(root: Element, styles: Styles): Paragraph[] {
     if (isW(el, "p")) {
       joined.push(el);
       if (isEndDeleted(el)) return;
-      paragraphs.push(readParagraph(joined, styles));
+      paragraphs.push(readParagraph(joined, styles, picture));
       joined = [];
     } else if (!isRepeat(el) && !isDeletedFromTable(el)) childElements(el).forEach(visit);
   };
   visit(root);
-  if (joined.length > 0) paragraphs.push(readParagraph(joined, styles));
+  if (joined.length > 0) paragraphs.push(readParagraph(joined, styles, picture));
   return paragraphs;
 }
 
@@ -84,7 +84,7 @@ const isRepeat = (el: Element) => el.localName === "Fallback";
 export const isGone = (el: Element) => isDeletion(el) || isDeletedFromTable(el) || isRepeat(el);
 
 /** Reads one paragraph, which can be stored as several that were joined. The last one gives its style and section. */
-function readParagraph(joined: Element[], styles: Styles): Paragraph {
+function readParagraph(joined: Element[], styles: Styles, picture: string): Paragraph {
   const last = joined.at(-1)!;
   const result: Paragraph = {
     text: "",
@@ -92,7 +92,7 @@ function readParagraph(joined: Element[], styles: Styles): Paragraph {
     marks: [],
     hasHiddenText: false,
     hasEndnotes: false,
-    elements: joined,
+    storedIn: joined,
     // A deleted section break takes its settings with it.
     sectPr: isEndDeleted(last) ? undefined : findW(findW(last, "pPr"), "sectPr"),
   };
@@ -142,7 +142,7 @@ function readParagraph(joined: Element[], styles: Styles): Paragraph {
       } else if (name === "endnoteReference") {
         result.hasEndnotes = true;
       } else {
-        let text = shownText(el);
+        let text = shownText(el, picture);
         if (typedMarkFollows && (name === "t" || name === "sym")) {
           text = name === "t" ? text.replace(/^([^\p{L}\p{N}\s.,;:?!]+|\S+$)/u, "") : "";
           typedMarkFollows = false;
@@ -161,14 +161,14 @@ function readParagraph(joined: Element[], styles: Styles): Paragraph {
 const hasRuns = (equation: Element): boolean =>
   childElements(equation).some((el) => !isDeletion(el) && (el.localName === "r" || hasRuns(el)));
 
-function shownText(el: Element): string {
+function shownText(el: Element, picture: string): string {
   const name = el.localName!;
   if (name === "t") return el.textContent ?? "";
   // Pictures and text boxes that float beside the text aren't part of the sentence.
-  if (name === "drawing") return childElements(el).some((child) => child.localName === "inline") ? "[image]" : "";
+  if (name === "drawing") return childElements(el).some((child) => child.localName === "inline") ? picture : "";
   if (name === "pict") {
     const floats = childElements(el).some((child) => /position:\s*absolute/.test(child.getAttribute("style") ?? ""));
-    return floats ? "" : "[image]";
+    return floats ? "" : picture;
   }
   return SHOWN_AS[name] ?? NOT_COPIED;
 }

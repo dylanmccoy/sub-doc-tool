@@ -23,6 +23,7 @@ test("each row's sourcing and sign-offs are still tied to its source and footnot
     ["FN 3", "f3.s5"],
     ["FN 3", "f1.s1 copy"],
     ["FN 4", "f4.s7"],
+    ["FN 5"], // Someone cleared its left side.
   ]);
 });
 
@@ -41,6 +42,7 @@ test("names and dates are read as people left them", () => {
     [["CC", "Ana Lark", "", undefined], ["QC", "Cy Fenn", "", undefined]],
     firstRow,
     [["CC", "Flo Hart", "", undefined], ["QC", "Cy Fenn", "", undefined]],
+    [],
   ]);
 });
 
@@ -49,20 +51,22 @@ test("notes and custom fields are read, and other words only where a person wrot
   const firstRow = ["Taxes", "See p. 4.\nSecond line.", []];
   expect(seen).toEqual([
     firstRow,
-    ["", "", []],
+    ["", "One space.", []],
     ["", "", []],
     ["", "", ["FN 3 ATL  Wicks smoke (edited)"]],
     ["", "", ["Second half of the first source"]],
     ["", "", []],
     firstRow,
     ["", "Tracked note.", []],
+    ["", "", ["Cleared"]],
   ]);
-  expect(saved.outsideRows).toEqual([]);
+  const onHeadings = saved.outsideRows.map(({ heading, otherText, screenshots }) => [heading, otherText, screenshots.map((shot) => shot.fingerprint)]);
+  expect(onHeadings).toEqual([["FN 4", ["see FN 1"], []], ["FN 5", [], [fingerprint(stripes(13).bytes)]]]);
 });
 
 test("screenshots keep their fingerprints, and one that a person added has its own", () => {
-  const [one, two, three, , added] = [3, 5, 7, 11, 13].map((seed) => fingerprint(stripes(seed).bytes));
-  expect(saved.rows.map(({ screenshots }) => screenshots.map((shot) => shot.fingerprint))).toEqual([[one], [], [added], [two, three], [], [], [one], []]);
+  const [one, two, three, added, cleared] = [3, 5, 7, 13, 17].map((seed) => fingerprint(stripes(seed).bytes));
+  expect(saved.rows.map(({ screenshots }) => screenshots.map((shot) => shot.fingerprint))).toEqual([[one], [], [added], [two, three], [], [], [one], [], [cleared]]);
 });
 
 test("a screenshot that is gone is noticed", () => {

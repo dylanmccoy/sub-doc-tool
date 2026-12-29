@@ -57,11 +57,14 @@ export class WordFile {
 
   /** A part the main document links to, such as "footnotes" or "settings". */
   related(kind: string): Document | undefined {
-    return this.allRelated(kind)[0];
+    const [path] = this.targets(this.documentPath, kind);
+    return path === undefined ? undefined : this.parse(path);
   }
 
-  allRelated(kind: string): Document[] {
-    return this.targets(this.documentPath, kind).map((path) => this.parse(path));
+  /** The part of a kind that has these words in it. The others aren't read, because Word files can hold anyone's data. */
+  relatedWith(kind: string, words: string): Document | undefined {
+    const path = this.targets(this.documentPath, kind).find((one) => this.files[one] && strFromU8(this.files[one]).includes(words));
+    return path === undefined ? undefined : this.parse(path);
   }
 
   /** A file that the main document links to by ID. It has no bytes if it isn't stored in the Word file. */
