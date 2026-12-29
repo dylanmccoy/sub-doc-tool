@@ -1,9 +1,14 @@
 import type { Job } from "../assignments";
-import { checkSettings, createSubDoc, type CreateSubDocInput, type SettingsCheck } from "../create-sub-doc";
+import { checkSettings, createSubDoc, type CreateSubDocInput, type CreateSubDocResult, type SettingsCheck } from "../create-sub-doc";
+import { LABEL_COLORS, type Label } from "../labels";
 import { LeadError } from "../lead-error";
 
 const form = document.querySelector("form")!;
 const input = document.querySelector<HTMLInputElement>("#draft")!;
+const isNextRound = document.querySelector<HTMLInputElement>("#next-round")!;
+const subDocInput = document.querySelector<HTMLInputElement>("#sub-doc")!;
+const firstRoundOnly = document.querySelector<HTMLElement>("#first-round-only")!;
+const nextRoundOnly = document.querySelector<HTMLElement>("#next-round-only")!;
 const fullSentence = document.querySelector<HTMLInputElement>("#full-sentence")!;
 const customFields = document.querySelector<HTMLTextAreaElement>("#custom-fields")!;
 const lineTemplate = document.querySelector("template")!;
@@ -69,23 +74,37 @@ async function readFile(file: File): Promise<Uint8Array> {
   }
 }
 
-const readInput = async (file: File): Promise<CreateSubDocInput> => ({
-  draft: await readFile(file),
-  cc: readCc(),
-  qc: readQc(),
-  showFullSentence: fullSentence.checked,
-  customFields: customFields.value.split("\n"),
-});
+/** The files the lead selected, or what is still missing. */
+function selectedFiles(): { draft: File; subDoc?: File } | { missing: string } {
+  const [draft, subDoc] = [input.files?.[0], subDocInput.files?.[0]];
+  if (isNextRound.checked && !subDoc) return { missing: "Select the current sub doc first." };
+  if (!draft) return { missing: "Select an article draft first." };
+  return isNextRound.checked ? { draft, subDoc } : { draft };
+}
+
+async function readInput({ draft, subDoc }: { draft: File; subDoc?: File }): Promise<CreateSubDocInput> {
+  if (subDoc) return { draft: await readFile(draft), previousSubDoc: await readFile(subDoc) };
+  return {
+    draft: await readFile(draft),
+    cc: readCc(),
+    qc: readQc(),
+    showFullSentence: fullSentence.checked,
+    customFields: customFields.value.split("\n"),
+  };
+}
 
 let latestCheck = 0;
 
 /** Shows gaps, overlaps and problems while the lead fills in the page. */
 async function check() {
   const thisCheck = ++latestCheck;
-  const file = input.files?.[0];
+  const files = selectedFiles();
   let found: Node[] = [];
   try {
-    if (file) found = describe(checkSettings(await readInput(file)));
+    if ("draft" in files) {
+      const settings = checkSettings(await readInput(files));
+      found = files.subDoc ? [] : describe(settings);
+    }
   } catch (error) {
     if (error instanceof LeadError) found = [element("p", error.message)];
     else console.error(error);
@@ -115,24 +134,32 @@ function describe({ problems, assignmentWarnings }: SettingsCheck): Node[] {
   return found.length > 0 ? found : [element("p", "Every footnote has one person for CC and one person for QC.")];
 }
 
-async function create(file: File) {
+/** What the new sub doc has, in a sentence. */
+function summarize({ round, entryCount, labels }: CreateSubDocResult): string {
+  const entries = entryCount === 1 ? "1 entry" : `${entryCount} entries`;
+  if (round === 1) return `Sub doc created with ${entries}, one per numbered footnote.`;
+  const counts = (Object.keys(LABEL_COLORS) as Label[]).flatMap((label) => (labels[label] ? [`${labels[label]} ${label}`] : []));
+  return `Round ${round} sub doc created with ${entries}: ${counts.join(", ")}.`;
+}
+
+async function create(files: { draft: File; subDoc?: File }) {
   latestCheck++; // A check that is still running must not replace what this shows.
   try {
-    const result = createSubDoc(await readInput(file));
-    assignmentCheck.replaceChildren(...describe({ ...result, problems: [] }));
-    const name = `${file.name.replace(/\.[^.]*$/, "")} - sub doc, round 1.docx`;
+    const result = createSubDoc(await readInput(files));
+    assignmentCheck.replaceChildren(...(files.subDoc ? [] : describe({ ...result, problems: [] })));
+    const name = `${files.draft.name.replace(/\.[^.]*$/, "")} - sub doc, round ${result.round}.docx`;
     download(result.subDoc, name);
-    const entries = result.entryCount === 1 ? "1 entry" : `${result.entryCount} entries`;
     show(
-      `Sub doc created with ${entries}, one per numbered footnote. Your browser is saving it as “${name}”. If you ` +
-        "already have a file with that name, the new one usually gets a number.",
+      `${summarize(result)} Your browser is saving it as “${name}”. If you already have a file with that name, the new one ` +
+        "usually gets a number.",
+      ...(files.subDoc ? ["It isn't ready for real use. Keep the current sub doc, because its screenshots, notes and comments aren't in the new one."] : []),
       ...result.warnings,
     );
   } catch (error) {
     assignmentCheck.replaceChildren();
     if (error instanceof LeadError) return show(...error.message.split("\n"));
     console.error(error);
-    show("Something went wrong in the tool, so no sub doc was made. Your draft wasn't changed.");
+    show("Something went wrong in the tool, so no sub doc was made. Your files weren't changed.");
   }
 }
 
@@ -145,7 +172,16 @@ function setDisabled(disabled: boolean) {
   for (const control of form.elements) (control as HTMLInputElement).disabled = disabled;
 }
 
-form.addEventListener("change", settingsChanged);
+function showRound() {
+  firstRoundOnly.hidden = isNextRound.checked;
+  nextRoundOnly.hidden = !isNextRound.checked;
+}
+
+showRound(); // A browser can keep the choice when the page is loaded again.
+form.addEventListener("change", () => {
+  showRound();
+  settingsChanged();
+});
 form.addEventListener("keydown", (event) => {
   if (event.key !== "Enter" || (event.target as HTMLInputElement).type !== "text") return;
   event.preventDefault(); // Otherwise the browser would create the sub doc while the lead is still filling in names.
@@ -153,11 +189,11 @@ form.addEventListener("keydown", (event) => {
 });
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const file = input.files?.[0];
-  if (!file) return show("Select an article draft first.");
+  const files = selectedFiles();
+  if ("missing" in files) return show(files.missing);
   setDisabled(true);
   show("Creating the sub doc…");
   await new Promise((painted) => setTimeout(painted, 50));
-  await create(file);
+  await create(files);
   setDisabled(false);
 });

@@ -13,7 +13,7 @@ export const NOTES = "Notes";
 export const NO_PROOF = "No proof yet. Paste the screenshot over this line.";
 /** In place of NO_PROOF, since an earlier sub doc may have some. The second is for a footnote that nobody works on now. */
 export const EARLIER_PROOF = "Screenshots and notes from earlier rounds aren't in this file. Look in the earlier sub docs first. If there is no proof there, paste the screenshot over this line.";
-export const DELETED_PROOF = "Screenshots and notes from earlier rounds aren't in this file. They are in the earlier sub docs.";
+export const DELETED_PROOF = "Screenshots and notes from earlier rounds aren't in this file. If there were any, they are in the earlier sub docs.";
 export const SIGN_OFF_HEADER = ["Round", "Job", "Who", "Date done"];
 /** What a blank name or date shows until someone types. */
 export const PROMPTS = { name: "Unassigned: type a name", date: "pick a date" };

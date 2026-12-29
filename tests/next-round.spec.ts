@@ -199,8 +199,8 @@ test("the sub doc says that it isn't ready for real use, and where earlier proof
   expect(proof).toEqual([
     "No proof yet. Paste the screenshot over this line.",
     expect.stringMatching(/^Screenshots and notes from earlier rounds aren't in this file\. Look in the earlier sub docs first\./),
-    "Screenshots and notes from earlier rounds aren't in this file. They are in the earlier sub docs.",
-    "Screenshots and notes from earlier rounds aren't in this file. They are in the earlier sub docs.",
+    "Screenshots and notes from earlier rounds aren't in this file. If there were any, they are in the earlier sub docs.",
+    "Screenshots and notes from earlier rounds aren't in this file. If there were any, they are in the earlier sub docs.",
   ]);
   expect(readIndex(round1()).join()).not.toContain("real work");
 });
