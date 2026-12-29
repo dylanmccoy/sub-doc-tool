@@ -5,6 +5,7 @@
   "description": "Creates and updates law review sub docs from article drafts",
   "scripts": {
     "build": "node scripts/build.mjs",
+    "test-drafts": "node scripts/make-test-drafts.mjs",
     "test": "tsc && npm run build && playwright test"
   },
   "dependencies": {

@@ -40,6 +40,21 @@ Then one command checks the types, builds the tool and runs every test:
 npm test
 ```
 
+## Test drafts with known answers
+
+`tests/fixtures/known-answer/` holds an invented article in two drafts, `round-1.docx` and `round-2.docx`, with every kind
+of change made on purpose. `answer-key.json` gives the expected match, label and new sign-offs for each footnote and
+source, and says where Unsure is acceptable too. `tests/known-answer/answer-key.ts` explains each field.
+
+To change them, edit `tests/known-answer/invented.ts`, then run:
+
+```
+npm run test-drafts
+```
+
+If a real article with 210 footnotes is in `private/test-articles/`, this also makes a full-length pair from it in
+`private/known-answer/`. Both folders are ignored by Git. Without the article, that pair and its tests are skipped.
+
 ## Where things are
 
 - `src/create-sub-doc.ts`: the one operation that makes a sub doc, and a check of the lead's settings that does its first
