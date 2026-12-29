@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createSubDoc, type CreateSubDocInput } from "../src/create-sub-doc";
+import { checkSettings, createSubDoc, type CreateSubDocInput } from "../src/create-sub-doc";
 import { LeadError } from "../src/lead-error";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
 import { readBack } from "./support/read-back";
@@ -143,6 +143,7 @@ test("extra spaces and characters that Word files can't hold are taken out of na
       { person: "Ana Lark", footnotes: "1" },
       { person: "Zoë\u0000\u000b\uffff O'Dell <z&z>", footnotes: "1" },
       { person: "Zoe\u0308 O'Dell <z&z>", footnotes: "1" },
+      { person: "\u200eAna La\u00adrk\u2060", footnotes: "1" },
     ],
     customFields: [" Topic\u0001  area "],
   });
@@ -175,6 +176,20 @@ test.describe("footnotes with nobody or more than one person are listed, and the
       ["QC: more than one person for 1, 7: Ana; Ben.", "QC: more than one person for 8: Ana; Ben; Cy."],
     ],
     ["the same person twice is one person", { cc: [ana("1-8"), ana("5-12")], qc: [ana("1-12, 3")] }, []],
+    ["capitals don't make a different person", { cc: [ana("1-8"), { person: "ANA", footnotes: "5-12" }], qc: [ana("1-12")] }, []],
+    [
+      "a name that could be several people",
+      {
+        cc: ["Ana, Ben", "Ana & Ben", "Ana/Ben", "Ana and Ben", "Ana; Ben", "Ana + Ben"].map((person, i) => ({ person, footnotes: `${i + 1}` })),
+        qc: [{ person: "Sandy Anderson", footnotes: "1-12" }],
+      },
+      [
+        "CC: nobody for 7-12.",
+        ...["Ana, Ben", "Ana & Ben", "Ana/Ben", "Ana and Ben", "Ana; Ben", "Ana + Ben"].map(
+          (name) => `CC: “${name}” counts as one person. If it's more than one, give each a separate line.`,
+        ),
+      ],
+    ],
     [
       "numbers the draft doesn't have",
       { cc: [ana("1-120")], qc: [ben("1-12, 13"), cy("99999999999999999999999")] },
@@ -204,4 +219,24 @@ test.describe("footnotes with nobody or more than one person are listed, and the
       ["FN 7", "Unassigned"],
     ]);
   });
+});
+
+test("the check lists every problem along with the gaps, and creating stops with the same problems", () => {
+  const input = {
+    draft: draftWith(5),
+    cc: [
+      { person: "Ana", footnotes: "1, 2-x" },
+      { person: "Ben", footnotes: "" },
+    ],
+    qc: [{ person: "Cy", footnotes: "1-5" }],
+    customFields: ["BTL"],
+  };
+  const { problems, assignmentWarnings } = checkSettings(input);
+  expect(problems).toEqual([
+    "“2-x”, entered for Ana under CC, isn't a footnote number or range. Use numbers such as 1-40, 75, with the lower number first.",
+    "Ben has no footnotes under CC. Enter some, such as 1-40, 75, or clear the name.",
+    "Entries already have a field named “BTL”. Give the custom field a different name.",
+  ]);
+  expect(assignmentWarnings).toEqual(["CC: nobody for 2-5."]);
+  expect(() => createSubDoc(input)).toThrow(new LeadError(problems.join("\n")));
 });

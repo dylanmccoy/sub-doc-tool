@@ -106,6 +106,19 @@ test("the lead enters several people for CC and QC and custom fields, sees gaps 
   expect(consoleErrors).toEqual([]);
 });
 
+test("the list of gaps stays while a line is half filled in", async ({ page }) => {
+  await page.getByLabel("Article draft").setInputFiles(draftFile);
+  await assign(page, "CC", "Ana", "1");
+  await page.getByRole("button", { name: "Add a person for CC" }).click();
+  await page.getByLabel("CC person").last().fill("Ben");
+  await page.getByLabel("CC person").last().press("Tab");
+  await expect(assignmentCheck(page).getByRole("listitem")).toHaveText([
+    "Ben has no footnotes under CC. Enter some, such as 1-40, 75, or clear the name.",
+    "CC: nobody for 2-3.",
+    "QC: nobody for 1-3.",
+  ]);
+});
+
 test("a range the tool can't read is shown right away, and no sub doc is made until it's fixed", async ({ page }) => {
   let downloads = 0;
   page.on("download", () => downloads++);
@@ -132,11 +145,14 @@ test("pressing Enter in a name doesn't create the sub doc, and Create uses what 
   await page.getByLabel("CC person").pressSequentially("Ana");
   await page.getByLabel("CC person").press("Enter");
   await page.getByLabel("CC footnotes").pressSequentially("1-3");
-  await page.waitForTimeout(500);
-  expect(downloads).toBe(0);
-  const entries = await createAndRead(page); // The footnotes box still has the focus.
-  expect(entries.map(({ fields }) => fields.CC)).toEqual([["Ana"], ["Ana"], ["Ana"]]);
+  await page.getByLabel("CC footnotes").press("Enter");
   await expect(assignmentCheck(page).getByRole("listitem")).toHaveText(["QC: nobody for 1-3."]);
+  expect(downloads).toBe(0);
+  await page.getByLabel("CC footnotes").press("Backspace");
+  await page.getByLabel("CC footnotes").press("2");
+  const entries = await createAndRead(page); // The footnotes box still has the focus.
+  expect(entries.map(({ fields }) => fields.CC)).toEqual([["Ana"], ["Ana"], ["Unassigned"]]);
+  await expect(assignmentCheck(page).getByRole("listitem")).toHaveText(["CC: nobody for 3.", "QC: nobody for 1-3."]);
 });
 
 /** Tries each way a page can load or send something, and returns the policy rules that stopped it. */

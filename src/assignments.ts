@@ -1,4 +1,3 @@
-import { LeadError } from "./lead-error";
 import { tidy } from "./typed-text";
 
 /** One line of the lead's CC or QC list, as typed. */
@@ -19,7 +18,10 @@ interface Range {
 
 /** Who does one job. */
 export class Assignments {
-  private readonly people = new Map<string, Range[]>();
+  /** What the lead has to fix, such as a range the tool can't read. */
+  readonly problems: string[] = [];
+  /** By name without capitals, so that "ana" and "Ana" are one person. */
+  private readonly people = new Map<string, { person: string; ranges: Range[] }>();
 
   constructor(private readonly job: Job, inputs: AssignmentInput[]) {
     for (const input of inputs) {
@@ -27,24 +29,42 @@ export class Assignments {
       const footnotes = tidy(input.footnotes).replace(/^[,; ]+$/, "");
       if (!person && !footnotes) continue;
       if (!footnotes) {
-        throw new LeadError(`${person} has no footnotes under ${job}. Enter some, such as 1-40, 75, or clear the name.`);
+        this.problems.push(`${person} has no footnotes under ${job}. Enter some, such as 1-40, 75, or clear the name.`);
+      } else if (!person) {
+        this.problems.push(`Footnotes ${footnotes} have no name under ${job}. Enter a name, or clear the footnotes.`);
+      } else {
+        const key = person.toLowerCase();
+        const known = this.people.get(key) ?? { person, ranges: [] };
+        known.ranges.push(...this.readRanges(footnotes, person));
+        this.people.set(key, known);
       }
-      if (!person) {
-        throw new LeadError(`Footnotes ${footnotes} have no name under ${job}. Enter a name, or clear the footnotes.`);
-      }
-      const ranges = readRanges(footnotes, `entered for ${person} under ${job}`);
-      this.people.set(person, [...(this.people.get(person) ?? []), ...ranges]);
     }
+  }
+
+  private readRanges(footnotes: string, person: string): Range[] {
+    const parts = footnotes.split(/[,;]/).map((part) => part.trim());
+    return parts.filter(Boolean).flatMap((part) => {
+      const match = /^([1-9][0-9]*)(?: ?[-\u2010-\u2015\u2212] ?([1-9][0-9]*))?$/.exec(part);
+      const first = Number(match?.[1]);
+      const last = Number(match?.[2] ?? first);
+      // "110-12" can mean 110 to 112, so a range that goes down is never guessed at.
+      if (match && first <= last) return [{ text: part, first, last }];
+      this.problems.push(
+        `“${part}”, entered for ${person} under ${this.job}, isn't a footnote number or range. Use numbers such as ` +
+          "1-40, 75, with the lower number first.",
+      );
+      return [];
+    });
   }
 
   /** The people assigned to a footnote, in the order the lead entered them. */
   for(footnote: number): string[] {
-    return [...this.people]
-      .filter(([, ranges]) => ranges.some(({ first, last }) => first <= footnote && footnote <= last))
-      .map(([person]) => person);
+    return [...this.people.values()]
+      .filter(({ ranges }) => ranges.some(({ first, last }) => first <= footnote && footnote <= last))
+      .map(({ person }) => person);
   }
 
-  /** Lists footnotes with nobody or more than one person, and numbers the draft doesn't have. */
+  /** Lists footnotes with nobody or more than one person, and entries in the lead's list that look like mistakes. */
   check(footnotes: number[]): string[] {
     const byPeople = new Map<string, number[]>();
     for (const footnote of footnotes) {
@@ -58,12 +78,18 @@ export class Assignments {
         ? `${this.job}: more than one person for ${listNumbers(numbers)}: ${people}.`
         : `${this.job}: nobody for ${listNumbers(numbers)}.`,
     );
-    const notInDraft = [...this.people].flatMap(([person, ranges]) =>
+    const notInDraft = [...this.people.values()].flatMap(({ person, ranges }) =>
       ranges
         .filter(({ first, last }) => !footnotes.includes(first) || !footnotes.includes(last))
         .map(({ text }) => `${this.job}: ${person} has ${text}, but this draft's footnotes are ${listNumbers(footnotes)}.`),
     );
-    return [...uneven, ...notInDraft];
+    const severalInOne = [...this.people.values()]
+      .filter(({ person }) => /[,;&/+]| and /i.test(person))
+      .map(
+        ({ person }) =>
+          `${this.job}: “${person}” counts as one person. If it's more than one, give each a separate line.`,
+      );
+    return [...uneven, ...notInDraft, ...severalInOne];
   }
 }
 
@@ -76,20 +102,4 @@ function listNumbers(numbers: number[]): string {
     else runs.push([number, number]);
   }
   return runs.map(([first, last]) => (first === last ? first : `${first}-${last}`)).join(", ");
-}
-
-function readRanges(footnotes: string, where: string): Range[] {
-  const parts = footnotes.split(/[,;]/).map((part) => part.trim());
-  return parts.filter(Boolean).map((part) => {
-    const match = /^([1-9][0-9]*)(?: ?[-\u2010-\u2015\u2212] ?([1-9][0-9]*))?$/.exec(part);
-    const first = Number(match?.[1]);
-    const last = Number(match?.[2] ?? first);
-    // "110-12" can mean 110 to 112, so a range that goes down is never guessed at.
-    if (!match || last < first) {
-      throw new LeadError(
-        `“${part}”, ${where}, isn't a footnote number or range. Use numbers such as 1-40, 75, with the lower number first.`,
-      );
-    }
-    return { text: part, first, last };
-  });
 }

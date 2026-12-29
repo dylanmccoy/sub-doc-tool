@@ -1,5 +1,5 @@
 import type { Job } from "../assignments";
-import { createSubDoc, type CreateSubDocResult } from "../create-sub-doc";
+import { checkSettings, createSubDoc, type CreateSubDocInput, type SettingsCheck } from "../create-sub-doc";
 import { LeadError } from "../lead-error";
 
 const form = document.querySelector("form")!;
@@ -68,18 +68,22 @@ async function readFile(file: File): Promise<Uint8Array> {
   }
 }
 
-const run = async (file: File) =>
-  createSubDoc({ draft: await readFile(file), cc: readCc(), qc: readQc(), customFields: customFields.value.split("\n") });
+const readInput = async (file: File): Promise<CreateSubDocInput> => ({
+  draft: await readFile(file),
+  cc: readCc(),
+  qc: readQc(),
+  customFields: customFields.value.split("\n"),
+});
 
 let latestCheck = 0;
 
-/** Goes through the same steps as creating the sub doc, so that the lead sees gaps, overlaps and problems first. */
+/** Shows gaps, overlaps and problems while the lead fills in the page. */
 async function check() {
   const thisCheck = ++latestCheck;
   const file = input.files?.[0];
   let found: Node[] = [];
   try {
-    if (file) found = describeAssignments(await run(file));
+    if (file) found = describe(checkSettings(await readInput(file)));
   } catch (error) {
     if (error instanceof LeadError) found = [element("p", error.message)];
     else console.error(error);
@@ -87,27 +91,33 @@ async function check() {
   if (thisCheck === latestCheck) assignmentCheck.replaceChildren(...found);
 }
 
-function describeAssignments({ assignmentWarnings }: CreateSubDocResult): Node[] {
-  if (assignmentWarnings.length === 0) {
-    return [element("p", "Every footnote has one person for CC and one person for QC.")];
+function describe({ problems, assignmentWarnings }: SettingsCheck): Node[] {
+  const list = (items: string[]) => {
+    const ul = document.createElement("ul");
+    ul.append(...items.map((item) => element("li", item)));
+    return ul;
+  };
+  const found: Node[] = [];
+  if (problems.length > 0) found.push(element("h2", "Fix before creating the sub doc"), list(problems));
+  if (assignmentWarnings.length > 0) {
+    found.push(
+      element("h2", "Check the assignments"),
+      list(assignmentWarnings),
+      element(
+        "p",
+        "These don't stop you from creating the sub doc. An entry with nobody says Unassigned, and one with several " +
+          "people lists them all.",
+      ),
+    );
   }
-  const list = document.createElement("ul");
-  list.append(...assignmentWarnings.map((warning) => element("li", warning)));
-  return [
-    element("h2", "Check the assignments"),
-    list,
-    element(
-      "p",
-      "You can create the sub doc anyway. An entry with nobody says Unassigned, and one with several people lists them all.",
-    ),
-  ];
+  return found.length > 0 ? found : [element("p", "Every footnote has one person for CC and one person for QC.")];
 }
 
 async function create(file: File) {
   latestCheck++; // A check that is still running must not replace what this shows.
   try {
-    const result = await run(file);
-    assignmentCheck.replaceChildren(...describeAssignments(result));
+    const result = createSubDoc(await readInput(file));
+    assignmentCheck.replaceChildren(...describe({ ...result, problems: [] }));
     const name = `${file.name.replace(/\.[^.]*$/, "")} - sub doc, round 1.docx`;
     download(result.subDoc, name);
     const entries = result.entryCount === 1 ? "1 entry" : `${result.entryCount} entries`;
@@ -118,7 +128,7 @@ async function create(file: File) {
     );
   } catch (error) {
     assignmentCheck.replaceChildren();
-    if (error instanceof LeadError) return show(error.message);
+    if (error instanceof LeadError) return show(...error.message.split("\n"));
     console.error(error);
     show("Something went wrong in the tool, so no sub doc was made. Your draft wasn't changed.");
   }
@@ -135,8 +145,9 @@ function setDisabled(disabled: boolean) {
 
 form.addEventListener("change", settingsChanged);
 form.addEventListener("keydown", (event) => {
-  // Otherwise the browser would create the sub doc while the lead is still filling in names.
-  if (event.key === "Enter" && (event.target as HTMLInputElement).type === "text") event.preventDefault();
+  if (event.key !== "Enter" || (event.target as HTMLInputElement).type !== "text") return;
+  event.preventDefault(); // Otherwise the browser would create the sub doc while the lead is still filling in names.
+  settingsChanged();
 });
 form.addEventListener("submit", async (event) => {
   event.preventDefault();

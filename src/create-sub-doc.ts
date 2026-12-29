@@ -1,6 +1,7 @@
 import { Assignments, type AssignmentInput } from "./assignments";
 import { readCustomFields } from "./custom-fields";
 import { readDraft } from "./draft-reader";
+import { LeadError } from "./lead-error";
 import { writeSubDoc, type SubDocSettings } from "./sub-doc-writer";
 
 export interface CreateSubDocInput extends SubDocSettings {
@@ -12,27 +13,47 @@ export interface CreateSubDocInput extends SubDocSettings {
   qc?: AssignmentInput[];
 }
 
+export interface SettingsCheck {
+  /** What the lead has to fix before a sub doc can be made. */
+  problems: string[];
+  /** Footnotes with nobody or more than one person for CC or QC, and assignments that look like mistakes. */
+  assignmentWarnings: string[];
+}
+
 export interface CreateSubDocResult {
   /** The bytes of the new Word sub doc. */
   subDoc: Uint8Array;
   entryCount: number;
   /** Plain-language messages for the lead. */
   warnings: string[];
-  /** Footnotes with nobody or more than one person for CC or QC, and assigned numbers the draft doesn't have. */
+  /** See {@link SettingsCheck}. */
   assignmentWarnings: string[];
 }
 
 /** The one operation that all processing goes through. It knows nothing about the page. */
-export function createSubDoc({ draft, cc = [], qc = [], customFields = [] }: CreateSubDocInput): CreateSubDocResult {
+export function createSubDoc(input: CreateSubDocInput): CreateSubDocResult {
+  const { entries, customFields, warnings, problems, assignmentWarnings } = prepare(input);
+  if (problems.length > 0) throw new LeadError(problems.join("\n"));
+  return { subDoc: writeSubDoc(entries, { customFields }), entryCount: entries.length, warnings, assignmentWarnings };
+}
+
+/** Does the first half of createSubDoc, to show the lead what it would find while they fill in the settings. */
+export function checkSettings(input: CreateSubDocInput): SettingsCheck {
+  const { problems, assignmentWarnings } = prepare(input);
+  return { problems, assignmentWarnings };
+}
+
+function prepare({ draft, cc = [], qc = [], customFields = [] }: CreateSubDocInput) {
   const { footnotes, warnings } = readDraft(draft);
   const ccPeople = new Assignments("CC", cc);
   const qcPeople = new Assignments("QC", qc);
-  const entries = footnotes.map((note) => ({ ...note, cc: ccPeople.for(note.number), qc: qcPeople.for(note.number) }));
+  const custom = readCustomFields(customFields);
   const numbers = footnotes.map((note) => note.number);
   return {
-    subDoc: writeSubDoc(entries, { customFields: readCustomFields(customFields) }),
-    entryCount: entries.length,
+    entries: footnotes.map((note) => ({ ...note, cc: ccPeople.for(note.number), qc: qcPeople.for(note.number) })),
+    customFields: custom.names,
     warnings,
+    problems: [...ccPeople.problems, ...qcPeople.problems, ...custom.problems],
     assignmentWarnings: [...ccPeople.check(numbers), ...qcPeople.check(numbers)],
   };
 }
