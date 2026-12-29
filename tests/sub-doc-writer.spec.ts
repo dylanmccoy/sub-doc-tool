@@ -156,6 +156,12 @@ test.describe("the heading", () => {
     expect(headingOf({ label: "Changed", previousNumber: 5, reason: "BTL & ATL" })).toEqual(["FN 5   Changed   BTL & ATL", color]);
   });
 
+  test("what changed isn't bold", () => {
+    const xml = strFromU8(unzipSync(writeSubDoc([{ ...entry(5), change: { label: "Changed", reason: "BTL" } }]))["word/document.xml"]!);
+    // Turning bold off in a character style doesn't cancel the heading's bold, so the words themselves have to.
+    expect(xml).toMatch(/<w:rPr><w:rStyle w:val="WhatChanged"\/><w:b w:val="0"\/><\/w:rPr><w:t xml:space="preserve"> {3}BTL</);
+  });
+
   test("every label is written out on its own color", () => {
     const labels = Object.keys(LABEL_COLORS) as Label[];
     expect(labels).toEqual(["New", "Unsure", "Changed", "Minor", "Renumbered", "Deleted", "Unchanged"]);

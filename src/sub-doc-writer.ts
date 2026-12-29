@@ -27,8 +27,8 @@ const run = (text: string, format: Format) => {
   return `<w:r>${properties && `<w:rPr>${properties}</w:rPr>`}<w:t xml:space="preserve">${escape(text)}</w:t></w:r>`;
 };
 const formattedRuns = (content: FormattedText) => pieces(content).map(({ text, format }) => run(text, format)).join("");
-const styledRun = (text: string, style: string) =>
-  `<w:r><w:rPr><w:rStyle w:val="${style}"/></w:rPr><w:t xml:space="preserve">${escape(text)}</w:t></w:r>`;
+const styledRun = (text: string, style: string, properties = "") =>
+  `<w:r><w:rPr><w:rStyle w:val="${style}"/>${properties}</w:rPr><w:t xml:space="preserve">${escape(text)}</w:t></w:r>`;
 const paragraph = (runs: string, style?: string) => `<w:p>${style ? `<w:pPr><w:pStyle w:val="${style}"/></w:pPr>` : ""}${runs}</w:p>`;
 
 /** A name, then its text on the same line. The gap between them is plain, so that what people type there is plain too. */
@@ -124,7 +124,7 @@ function heading({ number, change }: Entry): string {
   return (
     `<w:p><w:pPr><w:pStyle w:val="Heading2"/><w:shd w:val="clear" w:color="auto" w:fill="${background}"/></w:pPr>${title}` +
     `<w:r><w:rPr><w:color w:val="${text}"/></w:rPr><w:t xml:space="preserve">   ${change.label}</w:t></w:r>` +
-    `${change.reason ? styledRun(`   ${change.reason}`, "WhatChanged") : ""}</w:p>`
+    `${change.reason ? styledRun(`   ${change.reason}`, "WhatChanged", '<w:b w:val="0"/>') : ""}</w:p>`
   );
 }
 
@@ -165,7 +165,7 @@ const styles = `<w:styles xmlns:w="${W}">
 <w:style w:type="paragraph" w:customStyle="1" w:styleId="ToFillIn"><w:name w:val="To Fill In"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="120"/></w:pPr></w:style>
 <w:style w:type="paragraph" w:customStyle="1" w:styleId="NoProof"><w:name w:val="No Proof"/><w:basedOn w:val="Normal"/><w:qFormat/><w:rPr><w:color w:val="A61C1C"/></w:rPr></w:style>
 <w:style w:type="character" w:customStyle="1" w:styleId="FieldLabel"><w:name w:val="Field Label"/><w:qFormat/><w:rPr><w:b/><w:color w:val="595959"/><w:sz w:val="18"/><w:szCs w:val="18"/></w:rPr></w:style>
-<w:style w:type="character" w:customStyle="1" w:styleId="WhatChanged"><w:name w:val="What Changed"/><w:qFormat/><w:rPr><w:b w:val="0"/><w:color w:val="444444"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:style>
+<w:style w:type="character" w:customStyle="1" w:styleId="WhatChanged"><w:name w:val="What Changed"/><w:qFormat/><w:rPr><w:color w:val="444444"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:style>
 <w:style w:type="character" w:styleId="PlaceholderText"><w:name w:val="Placeholder Text"/><w:rPr><w:color w:val="666666"/></w:rPr></w:style>
 <w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:tblPr><w:tblInd w:w="0" w:type="dxa"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="${CELL_PADDING}" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="${CELL_PADDING}" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>
 <w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:basedOn w:val="TableNormal"/><w:tblPr><w:tblBorders>${["top", "left", "bottom", "right", "insideH", "insideV"].map((side) => `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="A6A6A6"/>`).join("")}</w:tblBorders></w:tblPr></w:style>
