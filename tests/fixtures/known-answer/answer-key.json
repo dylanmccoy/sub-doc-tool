@@ -634,6 +634,12 @@
           "because": "The sentence and the footnote were both partly reworded, so it could be an edit or a replacement.",
           "previous": [
             12
+          ],
+          "sources": [
+            {
+              "footnote": 12,
+              "source": 1
+            }
           ]
         },
         "change": "Sentence and footnote both reworded",
@@ -859,6 +865,12 @@
           "because": "Each part has one of the two sources, so it isn't certain which one is the old footnote.",
           "previous": [
             19
+          ],
+          "sources": [
+            {
+              "footnote": 19,
+              "source": 1
+            }
           ]
         },
         "change": "Split in two; the longer of its two sources stayed",
@@ -884,6 +896,12 @@
           "because": "Each part has one of the two sources, so it isn't certain which one is the old footnote.",
           "previous": [
             19
+          ],
+          "sources": [
+            {
+              "footnote": 19,
+              "source": 2
+            }
           ]
         },
         "change": "Split off the footnote before it",

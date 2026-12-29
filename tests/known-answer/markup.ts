@@ -9,7 +9,7 @@
  *   {c:id}words{/c:id}                         the words an article comment is attached to
  */
 import { buildDraft } from "../fixtures/draft";
-import type { AnsweredFootnote, AnsweredSource, AnswerKey, ArticleComment, KnownAnswerPair, Label } from "./answer-key";
+import type { AnsweredFootnote, AnsweredSource, AnswerKey, ArticleComment, KnownAnswerPair, Label, SourcePlace } from "./answer-key";
 import { addComments, commentEnd, commentStart, type CommentToWrite } from "./comments";
 
 export interface CommentText {
@@ -34,8 +34,11 @@ export interface Answer {
   /** The round 1 footnotes it matches, if not the one with the same name. */
   from?: string[];
   splitFrom?: string;
-  /** Why Unsure is acceptable too. It would match the same footnote, or for a split, the one it was split from. */
-  orUnsureBecause?: string;
+  /**
+   * Set when Unsure is acceptable too. It then matches the same footnote, or for a split, the one it was split from.
+   * Its sources are written as below, without a "*".
+   */
+  orUnsure?: { because: string; sources: string };
   /**
    * For each source in turn, "2" for the footnote's second source in round 1, "name.2" for one from another footnote,
    * or "new". A "*" means that it needs new sign-offs. Needed only for Changed: the other labels allow one answer.
@@ -60,22 +63,26 @@ export function buildPair({ round1, round2, answers, deleted }: PairText): Known
     const answer = answers[name];
     if (!answer) throw new Error(`No answer for ${name}`);
     const from = answer.label === "New" ? [] : (answer.from ?? [name]);
-    const plan = (answer.sources ?? defaultSources(name, answer.label, sources.length)).split(" ");
-    if (plan.length !== sources.length) throw new Error(`${name} has ${sources.length} sources, not ${plan.length}`);
+    const unsureFrom = answer.splitFrom ? [answer.splitFrom] : from;
+    const plan = answer.sources ?? defaultSources(name, answer.label, sources.length);
+    const places = placesOf(plan, from, oldNumber);
+    if (places.length !== sources.length) throw new Error(`${name} has ${sources.length} sources, not ${places.length}`);
     return {
       ...footnote,
       previous: from.map(oldNumber),
       ...(answer.splitFrom && { splitFrom: oldNumber(answer.splitFrom) }),
       label: answer.label,
-      ...(answer.orUnsureBecause && {
-        orUnsure: { because: answer.orUnsureBecause, previous: (answer.splitFrom ? [answer.splitFrom] : from).map(oldNumber) },
+      ...(answer.orUnsure && {
+        orUnsure: {
+          because: answer.orUnsure.because,
+          previous: unsureFrom.map(oldNumber),
+          sources: placesOf(answer.orUnsure.sources, unsureFrom, oldNumber),
+        },
       }),
       change: answer.change,
       sources: sources.map((text, i): AnsweredSource => {
-        const [, source, star] = /^(.*?)(\*?)$/.exec(plan[i]!)!;
-        const [owner, index] = source!.includes(".") ? source!.split(".") : [from[0]!, source!];
-        const previous = source === "new" ? {} : { previous: { footnote: oldNumber(owner!), source: Number(index) } };
-        return { text, ...previous, needsNewSignOffs: star === "*" };
+        const previous = places[i];
+        return { text, ...(previous && { previous }), needsNewSignOffs: plan.split(" ")[i]!.endsWith("*") };
       }),
     };
   });
@@ -88,6 +95,16 @@ export function buildPair({ round1, round2, answers, deleted }: PairText): Known
       .sort((a, b) => a.number - b.number),
   };
   return { round1: before.docx, round2: after.docx, key };
+}
+
+/** Reads a list such as "2 wax.1* new". A number without a name belongs to the first footnote it matches. */
+function placesOf(plan: string, from: string[], oldNumber: (name: string) => number): (SourcePlace | null)[] {
+  return plan.split(" ").map((item) => {
+    const place = item.replace("*", "");
+    if (place === "new") return null;
+    const [owner, index] = place.includes(".") ? place.split(".") : [from[0]!, place];
+    return { footnote: oldNumber(owner!), source: Number(index) };
+  });
 }
 
 function defaultSources(name: string, label: Label, count: number): string {

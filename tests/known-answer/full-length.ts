@@ -10,7 +10,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { XMLSerializer, type Element } from "@xmldom/xmldom";
 import { strFromU8, unzipSync } from "fflate";
-import type { AnsweredSource, AnswerKey, ArticleComment, KnownAnswerPair, Label } from "./answer-key";
+import type { AnsweredSource, AnswerKey, ArticleComment, KnownAnswerPair, Label, UnsureAnswer } from "./answer-key";
 import { addComments, commentEnd, commentStart, editParts, type CommentToWrite } from "./comments";
 import {
   child,
@@ -35,8 +35,13 @@ const ARTICLE_FOOTNOTES = 210;
 
 /** The private folder, which is only in the main checkout, never in another worktree. */
 export function privateFolder(): string {
-  const git = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8" });
-  return `${dirname(git.trim())}/private`;
+  try {
+    const args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+    const git = execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    return `${dirname(git.trim())}/private`;
+  } catch {
+    return "private"; // A copy of the repo without Git.
+  }
 }
 
 /** The article with 210 footnotes, if it is on this computer. */
@@ -88,7 +93,7 @@ interface Outcome {
   from: number[];
   sources: AnsweredSource[];
   splitFrom?: number;
-  orUnsure?: { because: string; previous: number[] };
+  orUnsure?: UnsureAnswer;
 }
 
 const REFERENCE = /(?<=\(n )\d+(?=[),;])/g;
@@ -116,9 +121,10 @@ export function splitWhenCertain(btl: string): string[] | undefined {
   const unclear =
     depth !== 0 ||
     btl.includes("\n") ||
-    // Another sentence, or a list written as one sentence.
+    // Another sentence.
     /[.?!]['’"”]?\s+['‘"“]?(?:\p{Lu}|(?:see|cf|eg|ibid)\b)/u.test(outside) ||
-    sources.slice(1).some((source) => /^(?:(?:and|or)\b|\(\w\))/.test(source)) ||
+    // Words that go on after a semicolon, instead of a name, title or signal.
+    sources.slice(1).some((source) => !/^(?:['‘"“]?\p{Lu}|(?:see|cf|eg|ibid)\b)/u.test(source)) ||
     /\S.*\b(?:see|cf)\b/i.test(outside.replace(/(^|; )(?:see|cf)\b/gi, "$1")) ||
     sources.some((source) => opensQuote(source) > closesQuote(source));
   return unclear ? undefined : sources;
@@ -181,7 +187,7 @@ export function makeFullLengthPair(article: Uint8Array): KnownAnswerPair {
   /** The note's sources as they were, except as said. */
   const sourcesOf = (note: Note, needsNewSignOffs: boolean): AnsweredSource[] =>
     note.sources.map((text, i) => ({ text, previous: { footnote: note.number, source: i + 1 }, needsNewSignOffs }));
-  const invented = (index: number, end = "."): AnsweredSource => ({
+  const inventedSource = (index: number, end = "."): AnsweredSource => ({
     text: INVENTED.sources[index]! + end,
     needsNewSignOffs: true,
   });
@@ -225,7 +231,7 @@ export function makeFullLengthPair(article: Uint8Array): KnownAnswerPair {
   for (const tracked of [false, false, true]) {
     const before = take((note) => note.endsSentence);
     const added = copyEmpty(before);
-    const sources = tracked ? [invented(0, ";"), invented(1)] : [invented(2)];
+    const sources = tracked ? [inventedSource(0, ";"), inventedSource(1)] : [inventedSource(2)];
     setSources(added.text, sources, lastRunBefore(before));
     const sentence = runLike(lastRunBefore(before), ` ${INVENTED.sentence}`);
     insertAfter(sentence, before.mark);
@@ -254,7 +260,7 @@ export function makeFullLengthPair(article: Uint8Array): KnownAnswerPair {
     const paragraph = make(documentXml, "<w:p/>");
     const format = child(note.paragraph, "pPr");
     if (format) paragraph.appendChild(format.cloneNode(true));
-    const sources = [invented(3)];
+    const sources = [inventedSource(3)];
     paragraph.appendChild(runLike(lastRunBefore(note), INVENTED.sentence));
     paragraph.appendChild(added.mark);
     setSources(added.text, sources, lastRunBefore(note));
@@ -284,19 +290,19 @@ export function makeFullLengthPair(article: Uint8Array): KnownAnswerPair {
   }
   {
     const note = take(replaceable);
-    const sources = [invented(0, ";"), invented(3)];
+    const sources = [inventedSource(0, ";"), inventedSource(3)];
     rewrite(note, sources);
     record(note, { label: "Changed", change: "Footnote rewritten on the same sentence", sources });
   }
   {
     const note = take((n) => n.ownSentence && replaceable(n) && secondHalfOfSentence(n) !== undefined);
-    const sources = [invented(1)];
+    const sources = [inventedSource(1)];
     replaceText(note.paragraph, ...secondHalfOfSentence(note)!, INVENTED.ending);
     rewrite(note, sources);
     record(note, {
       label: "Changed",
       change: "Footnote rewritten, and half of the sentence reworded",
-      orUnsure: { because: "The footnote is completely different, and so is half of its sentence.", previous: [note.number] },
+      orUnsure: { because: "The footnote is completely different, and so is half of its sentence.", previous: [note.number], sources: [null] },
       sources,
     });
   }
@@ -383,7 +389,7 @@ export function makeFullLengthPair(article: Uint8Array): KnownAnswerPair {
       const note = take((n) => separable(3)(n) && noSignal(n));
       const sources = sourcesOf(note, false);
       const next = runsOf(note, 1)[0]!;
-      const added = invented(2, ";");
+      const added = inventedSource(2, ";");
       const run = runLike(next, `${added.text} `);
       next.parentNode!.insertBefore(run, next);
       if (tracked) track("ins", run);
@@ -435,7 +441,7 @@ export function makeFullLengthPair(article: Uint8Array): KnownAnswerPair {
     const number = i + 1;
     const note = byId.get(id);
     const outcome = outcomes.get(id);
-    const uncertain = note?.sourcesUncertain && kept(outcome) ? { sourcesUncertain: true as const } : {};
+    const uncertain = note?.sourcesUncertain && hasItsOwnText(outcome) ? { sourcesUncertain: true as const } : {};
     if (outcome) {
       const { from, sources, label, change, ...rest } = outcome;
       const text = note === forgotten ? (old: string) => old : renumber;
@@ -467,7 +473,7 @@ export function makeFullLengthPair(article: Uint8Array): KnownAnswerPair {
 }
 
 /** Whether a footnote still has its own text, so that doubt about where its sources end still applies. */
-const kept = (outcome?: Outcome) => !outcome || outcome.sources.some((source) => source.previous);
+const hasItsOwnText = (outcome?: Outcome) => !outcome || outcome.sources.some((source) => source.previous);
 
 function readNotes(paragraphs: Element[], elements: Element[]): Note[] {
   const byId = new Map(elements.map((el) => [el.getAttributeNS(W, "id"), el]));

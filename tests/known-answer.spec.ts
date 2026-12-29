@@ -5,7 +5,7 @@ import { expect, test } from "@playwright/test";
 import { strFromU8, unzipSync } from "fflate";
 import { readDraft } from "../src/draft-reader";
 import type { AnsweredFootnote, KnownAnswerPair } from "./known-answer/answer-key";
-import { findLocalArticle, makeFullLengthPair, splitWhenCertain } from "./known-answer/full-length";
+import { findLocalArticle, makeFullLengthPair, privateFolder, splitWhenCertain } from "./known-answer/full-length";
 import { invented } from "./known-answer/invented";
 import { buildPair } from "./known-answer/markup";
 import { parsePart, readComments, readFootnotes, textOf } from "./known-answer/read-draft-text";
@@ -42,7 +42,7 @@ function describePair(getPair: () => KnownAnswerPair) {
     expect(accountedFor.sort((a, b) => a - b)).toEqual(key.round1.footnotes.map(({ number }) => number));
   });
 
-  test("every comment's mark is in the text, with replies after the comment they answer, as Word needs", () => {
+  test("every article comment's mark is in the text, with replies after the comment they answer, as Word needs", () => {
     const { round1, round2, key } = getPair();
     for (const [docx, { comments }] of [[round1, key.round1], [round2, key.round2]] as const) {
       const ids = (part: string, name: string, attribute: string) =>
@@ -55,7 +55,7 @@ function describePair(getPair: () => KnownAnswerPair) {
     }
   });
 
-  test("the key gives every comment as the draft has it, under each footnote whose sentence it touches", () => {
+  test("the key gives every article comment as the draft has it, under each footnote whose sentence it touches", () => {
     const { round1, round2, key } = getPair();
     for (const [docx, { comments }] of [[round1, key.round1], [round2, key.round2]] as const) {
       const sentences = readDraft(docx).footnotes.map(({ fullSentence }) => fullSentence);
@@ -89,6 +89,22 @@ function describePair(getPair: () => KnownAnswerPair) {
       expect(btl, `footnote ${number}: the BTL is too alike to be ambiguous`).toBeLessThan(0.8);
       // With a completely new BTL, the spec calls it Changed if the sentence is the same.
       if (btl < 0.3) expect(sentence, `footnote ${number}: the sentence is too alike to be ambiguous`).toBeLessThan(0.8);
+    }
+  });
+
+  test("an Unsure answer matches each source too, and never misses one whose text is the same", () => {
+    const { key } = getPair();
+    for (const { number, orUnsure, sources } of key.round2.footnotes) {
+      if (!orUnsure) continue;
+      expect(orUnsure.sources, `footnote ${number}`).toHaveLength(sources.length);
+      const oldText = (place: { footnote: number; source: number }) => key.round1.footnotes[place.footnote - 1]!.sources[place.source - 1]!;
+      const old = orUnsure.previous.flatMap((footnote) => key.round1.footnotes[footnote - 1]!.sources.map((_, i) => ({ footnote, source: i + 1 })));
+      sources.forEach(({ text }, i) => {
+        const match = orUnsure.sources[i]!;
+        if (match) expect(old).toContainEqual(match);
+        const same = old.find((place) => withoutEnding(oldText(place)) === withoutEnding(text));
+        if (same) expect(match, `footnote ${number}, source ${i + 1}`).toEqual(same);
+      });
     }
   });
 
@@ -132,7 +148,7 @@ function describePair(getPair: () => KnownAnswerPair) {
       pair.key.round2.footnotes.filter((footnote) => footnote.label === label && look(footnote, pair));
     const oldTexts = ({ key }: KnownAnswerPair, footnote: AnsweredFootnote) =>
       footnote.previous.flatMap((number) => key.round1.footnotes[number - 1]!.sources);
-    const kept = (footnote: AnsweredFootnote) => footnote.sources.flatMap((source) => source.previous ?? []);
+    const matchedSources = (footnote: AnsweredFootnote) => footnote.sources.flatMap((source) => source.previous ?? []);
     const oneToOne = (footnote: AnsweredFootnote) => footnote.previous.length === 1;
     const wasSplit = (footnote: AnsweredFootnote, { key }: KnownAnswerPair) =>
       key.round2.footnotes.some(({ splitFrom }) => footnote.previous.includes(splitFrom!));
@@ -162,7 +178,7 @@ function describePair(getPair: () => KnownAnswerPair) {
               someWordsShared(text, oldTexts(pair, footnote)[previous.source - 1]!),
           ),
       ),
-      "a rewritten footnote": labeled("Changed", (footnote) => oneToOne(footnote) && kept(footnote).length === 0),
+      "a rewritten footnote": labeled("Changed", (footnote) => oneToOne(footnote) && matchedSources(footnote).length === 0),
       "a moved footnote": labeled("Renumbered", ({ number, previous }, { key }) =>
         key.round2.footnotes.slice(0, number - 1).some((other) => other.previous.some((old) => old > previous[0]!)),
       ),
@@ -178,18 +194,18 @@ function describePair(getPair: () => KnownAnswerPair) {
         key.round2.comments.filter((comment) => !key.round1.comments.some(({ durableId }) => durableId === comment.durableId)),
       "a deleted article comment": ({ key }) =>
         key.round1.comments.filter((comment) => !key.round2.comments.some(({ durableId }) => durableId === comment.durableId)),
-      "a reply and a resolved comment": ({ key: { round2 } }) =>
+      "a reply and a resolved article comment": ({ key: { round2 } }) =>
         round2.comments.some(({ replyTo }) => replyTo) ? round2.comments.filter(({ resolved }) => resolved) : [],
       "tracked insertions": tracked("ins"),
       "tracked deletions": tracked("del"),
       "tracked formatting": tracked("rPrChange"),
-      "a source added within a footnote": labeled("Changed", (footnote) => kept(footnote).length > 0 && kept(footnote).length < footnote.sources.length),
+      "a source added within a footnote": labeled("Changed", (footnote) => matchedSources(footnote).length > 0 && matchedSources(footnote).length < footnote.sources.length),
       "a source removed within a footnote": labeled(
         "Changed",
-        (footnote, pair) => !wasSplit(footnote, pair) && kept(footnote).length > 0 && kept(footnote).length < oldTexts(pair, footnote).length,
+        (footnote, pair) => !wasSplit(footnote, pair) && matchedSources(footnote).length > 0 && matchedSources(footnote).length < oldTexts(pair, footnote).length,
       ),
       "sources reordered within a footnote": labeled("Changed", (footnote) => {
-        const order = kept(footnote).map(({ source }) => source);
+        const order = matchedSources(footnote).map(({ source }) => source);
         return oneToOne(footnote) && order.join() !== order.sort((a, b) => a - b).join();
       }),
       "a source edited within a footnote that keeps another as it was": labeled(
@@ -238,6 +254,8 @@ test.describe("the full-length pair lists sources one by one only when it is pla
     ["Lamps glowed. See Wick (n 5) 6.", undefined],
     ["Lamps glowed in two ways: (a) brightly (Wick (n 5)); (b) dimly (Oil (n 6)).", undefined],
     ["Lamps glowed in Lamp (n 3); and dimmed in Wick (n 5).", undefined],
+    ["Lamp Act 1802, s 4; which was later repealed.", undefined],
+    ["Lamp Act 1802; emphasis added.", undefined],
     ["On lamps see Lamp (n 3); Wick (n 5).", undefined],
     ["Lamp (n 3; Wick (n 5).", undefined],
   ];
@@ -253,6 +271,17 @@ test("looking for the local article passes over files it can't read, such as the
     expect(findLocalArticle(join(folder, "missing"))).toBeUndefined();
   } finally {
     rmSync(folder, { recursive: true });
+  }
+});
+
+test("without Git, the private folder is looked for in the current folder", () => {
+  const before = process.env.GIT_DIR;
+  process.env.GIT_DIR = join(tmpdir(), "no-such-repository");
+  try {
+    expect(privateFolder()).toBe("private");
+  } finally {
+    if (before === undefined) delete process.env.GIT_DIR;
+    else process.env.GIT_DIR = before;
   }
 });
 

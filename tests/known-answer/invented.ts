@@ -5,6 +5,7 @@
 import type { PairText } from "./markup";
 
 const unclear = "The sentence and the footnote were both partly reworded, so it could be an edit or a replacement.";
+const eitherPart = "Each part has one of the two sources, so it isn't certain which one is the old footnote.";
 
 export const invented: PairText = {
   round1: {
@@ -258,7 +259,7 @@ export const invented: PairText = {
     letters: { label: "Changed", change: "The page number of the second source changed", sources: "1 2*" },
     mayor: { label: "Changed", change: "Footnote rewritten on the same sentence", sources: "new*" },
     tin: { label: "New", change: "Sentence and footnote replaced a completely different pair" },
-    wicks: { label: "Changed", change: "Sentence and footnote both reworded", orUnsureBecause: unclear, sources: "1*" },
+    wicks: { label: "Changed", change: "Sentence and footnote both reworded", orUnsure: { because: unclear, sources: "1" }, sources: "1*" },
     ships: { label: "Changed", change: "Source added between two others", sources: "1 new* 2" },
     harbor: { label: "Changed", change: "Middle source removed", sources: "1 3" },
     ferry: { label: "Changed", change: "Sources reordered", sources: "3 1 2" },
@@ -269,14 +270,14 @@ export const invented: PairText = {
     fines: {
       label: "Changed",
       change: "Split in two; the longer of its two sources stayed",
-      orUnsureBecause: "Each part has one of the two sources, so it isn't certain which one is the old footnote.",
+      orUnsure: { because: eitherPart, sources: "1" },
       sources: "1",
     },
     treasurer: {
       label: "New",
       change: "Split off the footnote before it",
       splitFrom: "fines",
-      orUnsureBecause: "Each part has one of the two sources, so it isn't certain which one is the old footnote.",
+      orUnsure: { because: eitherPart, sources: "2" },
     },
     candles: {
       label: "Changed",

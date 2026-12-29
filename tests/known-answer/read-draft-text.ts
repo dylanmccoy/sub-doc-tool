@@ -1,6 +1,7 @@
 /** Reads what a draft says once every tracked change is accepted, without using any of the tool's own code. */
-import { DOMParser, type Element, type Node } from "@xmldom/xmldom";
+import type { Element } from "@xmldom/xmldom";
 import { strFromU8, unzipSync } from "fflate";
+import { child, childrenOf, parse, W } from "./word-xml";
 
 export interface Char {
   text: string;
@@ -16,20 +17,13 @@ export interface SeenFootnote {
   btl: Char[];
 }
 
-const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const FORMATS = ["i", "b", "u", "smallCaps", "vertAlign"];
 const SHOWN: Record<string, string> = { tab: " ", br: " ", noBreakHyphen: "\u2011" };
 
-const children = (node: Node): Element[] => {
-  const found: Element[] = [];
-  for (let child = node.firstChild; child; child = child.nextSibling) if (child.nodeType === 1) found.push(child as Element);
-  return found;
-};
-const child = (el: Element | undefined, name: string) => el && children(el).find((c) => c.localName === name);
 const isDeleted = (el: Element) => el.localName === "del" || el.localName === "moveFrom";
 
 export const parsePart = (docx: Uint8Array, name: string): Element =>
-  new DOMParser().parseFromString(strFromU8(unzipSync(docx)[name]!), "text/xml").documentElement!;
+  parse(strFromU8(unzipSync(docx)[name]!)).documentElement!;
 
 interface ReadParagraph {
   chars: Char[];
@@ -49,16 +43,16 @@ function readParagraph(p: Element): ReadParagraph {
     if (el.localName === "commentRangeEnd") places.get(el.getAttributeNS(W, "id")!)!.to = chars.length;
     const text = el.localName === "t" ? el.textContent! : SHOWN[el.localName!];
     if (text) chars.push(...Array.from(text, (character) => ({ text: character, format })));
-    else for (const c of children(el)) visit(c, el.localName === "r" ? formatOf(el) : format);
+    else for (const c of childrenOf(el)) visit(c, el.localName === "r" ? formatOf(el) : format);
   };
-  for (const c of children(p)) if (c.localName !== "pPr") visit(c, "");
+  for (const c of childrenOf(p)) if (c.localName !== "pPr") visit(c, "");
   return { chars, marks, places };
 }
 
 function formatOf(run: Element): string {
   const properties = child(run, "rPr");
   return FORMATS.flatMap((name) => {
-    const setting = child(properties, name);
+    const setting = properties && child(properties, name);
     const value = setting && (setting.getAttributeNS(W, "val") || "on");
     return value && !["0", "false", "off", "none", "baseline"].includes(value) ? [`${name}=${value}`] : [];
   }).join(" ");
@@ -66,12 +60,12 @@ function formatOf(run: Element): string {
 
 export function readFootnotes(docx: Uint8Array): SeenFootnote[] {
   const notes = new Map(
-    children(parsePart(docx, "word/footnotes.xml")).map((note) => [note.getAttributeNS(W, "id"), children(note)]),
+    childrenOf(parsePart(docx, "word/footnotes.xml")).map((note) => [note.getAttributeNS(W, "id"), childrenOf(note)]),
   );
   const footnotes: SeenFootnote[] = [];
   const visit = (el: Element) => {
     if (isDeleted(el)) return;
-    if (el.localName !== "p") return children(el).forEach(visit);
+    if (el.localName !== "p") return childrenOf(el).forEach(visit);
     const { chars, marks } = readParagraph(el);
     marks.forEach(({ id, offset }, i) => {
       const btl = notes.get(id)!.flatMap((p, n) => [...(n > 0 ? [{ text: "\n", format: "" }] : []), ...readParagraph(p).chars]);
@@ -98,7 +92,7 @@ export interface SeenComment {
 /** Reads every comment, in the order Word stores them. */
 export function readComments(docx: Uint8Array): SeenComment[] {
   const named = (part: string, name: string) => Array.from(parsePart(docx, part).getElementsByTagName(name));
-  const paraIdOf = (comment: Element) => children(comment).at(-1)!.getAttribute("w14:paraId");
+  const paraIdOf = (comment: Element) => childrenOf(comment).at(-1)!.getAttribute("w14:paraId");
   const durableIds = new Map(named("word/commentsIds.xml", "w16cid:commentId").map((el) => [el.getAttribute("w16cid:paraId"), el.getAttribute("w16cid:durableId")!]));
   const extended = new Map(named("word/commentsExtended.xml", "w15:commentEx").map((el) => [el.getAttribute("w15:paraId"), el]));
   const places = new Map<string, { paragraph: string; from: number; to: number }>();
