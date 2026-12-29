@@ -81,3 +81,52 @@ function endOfRange(first: number, digits: string): number {
   const shared = String(first).slice(0, -digits.length);
   return Number(digits) < first ? Number(shared + digits) : Number(digits);
 }
+
+const NUMBERS = String.raw`\d+(?:\s*(?:,|&|and|or|to|through|[-\u2010-\u2015\u2212])\s*(?:(?:and|or|&)\s*)?\d+)*`;
+/** "note 3", "notes 3, 5 and 7–9" or "footnote 3", wherever it is. Group 1 is there for more than one, and group 2 has the numbers. */
+const ANY_NOTE = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:foot)?note(s)?\s*(${NUMBERS})`, "giu");
+/**
+ * "n. 3", "nn. 3–5" or "fn. 3", with the same groups. After a page it is a note in the source itself, as in "34 n.3", unless
+ * the text says where it is, as in "34, n. 3 above".
+ */
+const SHORT_NOTE = new RegExp(
+  String.raw`(?<![\p{L}\p{N}])(?:(?<!(?<!\d|(?<!\p{L})f?n[ns]?\.?\s*)\d+[\s,]*(?:(?:&|and)\s*)?)|(?=f?n[ns]?\.?\s*${NUMBERS}\s+(?:above|below|supra|infra)))f?n([ns])?\.?\s*(${NUMBERS})`,
+  "giu",
+);
+/** "the preceding note", "the next two footnotes" or "the note above". Groups 2 and 3 are there for more than one. */
+const NEIGHBOR =
+  /(?<!\p{L})(?:(preceding|previous|prior|foregoing|last|next|following|subsequent|succeeding|(?:above|below)(?!\s+(?:foot)?notes?\s*\d))\s+(?:\p{L}+\s+)?(?:foot)?note(s)?|(?:foot)?note(s)?\s+(?:(?:immediately|just|directly|right)\s+)?(above|below|(?:before|after)\s+this))(?!\p{L})/giu;
+const TO = /^\s*(?:to|through|[-\u2010-\u2015\u2212])\s*$/;
+
+/**
+ * The numbers of every footnote that a text may refer to, with the ones inside a range. It takes more than
+ * findCrossReferences, which leaves out what isn't certain, because here a missed one could hide a change.
+ */
+export function mentionedFootnotes(text: string): number[] {
+  const found = new Set<number>();
+  const addAll = (numbers: { footnote: number; isEndOfRange: boolean }[]) =>
+    numbers.forEach(({ footnote, isEndOfRange }, i) => {
+      const from = isEndOfRange ? numbers[i - 1]!.footnote : footnote;
+      const to = isEndOfRange && footnote < from ? endOfRange(from, String(footnote)) : footnote;
+      for (let number = Math.min(from, to); number <= to && to - from < 1000; number++) found.add(number);
+    });
+  const certain = findCrossReferences(text);
+  addAll(certain.map(({ start, footnote }, i) => ({ footnote, isEndOfRange: i > 0 && TO.test(text.slice(certain[i - 1]!.end, start)) })));
+  for (const [, isPlural, list] of [...text.matchAll(ANY_NOTE), ...text.matchAll(SHORT_NOTE)]) {
+    // After "note", a comma leads to a page, as in "note 3, 5".
+    const numbers = Array.from(list!.matchAll(/(\D*)(\d+)/g), ([, gap, digits]) => ({ footnote: Number(digits), isEndOfRange: TO.test(gap!) }));
+    addAll(isPlural ? numbers : numbers.slice(0, numbers[1]?.isEndOfRange ? 2 : 1));
+  }
+  return [...found].sort((a, b) => a - b);
+}
+
+/**
+ * Where the footnotes are that a text mentions by their place, in steps from its own: -1 for "the preceding note". For more
+ * than one, as in "the next two notes", it is the nearest five, since the text doesn't always say how many.
+ */
+export function mentionedNeighbors(text: string): number[] {
+  return Array.from(text.matchAll(NEIGHBOR)).flatMap(([, place, isPlural, isPluralBeside, beside]) => {
+    const direction = /^(?:next|following|subsequent|succeeding|below|after\s+this)$/i.test(place ?? beside!) ? 1 : -1;
+    return (isPlural || isPluralBeside ? [1, 2, 3, 4, 5] : [1]).map((steps) => steps * direction);
+  });
+}

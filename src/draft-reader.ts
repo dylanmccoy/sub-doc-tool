@@ -5,6 +5,7 @@ import { hasTrackedChanges, readParagraphs, type Paragraph } from "./paragraphs"
 import { attachedText } from "./sentences";
 import { splitSources } from "./sources";
 import { Styles } from "./styles";
+import { RECORD_NAMESPACE } from "./record";
 import { attr, damaged, elements, findW, valOf, WordFile } from "./word-file";
 
 export interface Footnote {
@@ -73,6 +74,9 @@ export function readDraft(bytes: Uint8Array): Draft {
   }
 
   if (footnotes.length === 0) {
+    if (file.relatedWith("customXml", RECORD_NAMESPACE)) {
+      throw new LeadError("The file selected as the article draft is a sub doc that this tool made. Select the article draft.");
+    }
     const allDeleted = hasTrackedChanges(file.document) && elements(file.document, "footnoteReference").length > 0;
     throw new LeadError(whyNoFootnotes(customMarks > 0, hasEndnotes, allDeleted));
   }

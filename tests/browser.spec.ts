@@ -56,6 +56,52 @@ test("open from disk, select a draft, download the sub doc, with no network requ
   expect(readdirSync("dist")).toEqual(["sub-doc-tool.html"]);
 });
 
+test("the next round is made from the current sub doc and a new draft, after a reminder that everyone should stop editing", async ({ page }) => {
+  const reminder = page.getByText("Before you start, ask everyone to stop editing the current sub doc.");
+  const notReady = page.getByText("The next round isn't ready for real use yet.");
+  await expect(reminder).toBeHidden();
+  await expect(notReady).toBeHidden();
+  await page.getByLabel("Article draft").setInputFiles("tests/fixtures/known-answer/round-1.docx");
+  await assign(page, "CC", "Ana Lark", "1-44");
+  const first = page.waitForEvent("download");
+  await createButton(page).click();
+  const current = await (await first).path();
+
+  await page.getByLabel("The next round").check();
+  await expect(reminder).toBeVisible();
+  await expect(notReady).toBeVisible();
+  // The people and settings come from the current sub doc.
+  await expect(page.getByLabel("CC person")).toBeHidden();
+  await expect(page.getByLabel("Custom fields")).toBeHidden();
+  await expect(assignmentCheck(page)).toBeEmpty();
+  await createButton(page).click();
+  await expect(messages(page)).toHaveText("Select the current sub doc first.");
+
+  await page.getByLabel("Current sub doc (.docx)").setInputFiles({ name: "current.docx", mimeType: "", buffer: readFileSync(current) });
+  await page.getByLabel("Article draft").setInputFiles("tests/fixtures/known-answer/round-2.docx");
+  await expect(messages(page)).toBeEmpty();
+  const second = page.waitForEvent("download");
+  await createButton(page).click();
+  const download = await second;
+  expect(download.suggestedFilename()).toBe("round-2 - sub doc, round 2.docx");
+  const { record } = readSubDoc(readFileSync(await download.path()));
+  expect(record.round).toBe(2);
+  const count = (label: string) => `${record.footnotes.filter(({ change }) => change!.label === label).length} ${label}`;
+  const counts = ["New", "Changed", "Minor", "Renumbered", "Deleted", "Unchanged"].map(count).join(", ");
+  await expect(messages(page)).toContainText(`Round 2 sub doc created with ${record.footnotes.length} entries: ${counts}.`);
+  await expect(messages(page)).toContainText("It isn't ready for real use. Keep the current sub doc");
+  await expect(assignmentCheck(page)).toBeEmpty();
+  expect(requests.filter((url) => !/^(file|blob):/.test(url))).toEqual([]);
+  expect(consoleErrors).toEqual([]);
+
+  // A wrong file is explained as soon as it is selected.
+  await page.getByLabel("Current sub doc (.docx)").setInputFiles(draftFile);
+  await expect(assignmentCheck(page)).toContainText("doesn't have the information this tool stores in a sub doc");
+  await page.getByLabel("Round 1, from the first draft").check();
+  await expect(page.getByLabel("CC person")).toHaveValue("Ana Lark");
+  await expect(reminder).toBeHidden();
+});
+
 const assignmentCheck = (page: Page) => page.getByRole("region", { name: "Assignment check" });
 
 /** Fills in the last line of a job, CC or QC. */

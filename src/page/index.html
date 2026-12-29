@@ -13,8 +13,21 @@
 <p>Makes a Word sub doc from an article draft, with one entry for each numbered footnote. The draft stays on this computer and is never changed.</p>
 <noscript><p>This page needs JavaScript. Open it in a current version of Chrome, Edge, Firefox or Safari.</p></noscript>
 <form autocomplete="off">
+<fieldset>
+<legend>Which round is this?</legend>
+<label class="option"><input id="first-round" type="radio" name="round" checked> Round 1, from the first draft</label>
+<label class="option"><input id="next-round" type="radio" name="round"> The next round, from the current sub doc and a new draft</label>
+</fieldset>
+<div id="next-round-only" hidden>
+<p><strong>The next round isn't ready for real use yet.</strong> It doesn't carry over screenshots, notes or sub doc comments. It also can't recognize a footnote that was edited: the old version is labeled Deleted and the new one New. Use it only to try it out.</p>
+<p><strong>Before you start, ask everyone to stop editing the current sub doc.</strong> Anything they change after you select it won't be in the new one.</p>
+<label for="sub-doc">Current sub doc (.docx)</label>
+<input id="sub-doc" type="file" accept=".docx,.docm">
+<p>It is never changed. The new sub doc takes its people, custom fields and settings from it.</p>
+</div>
 <label for="draft">Article draft (.docx)</label>
 <input id="draft" type="file" accept=".docx,.docm">
+<div id="first-round-only">
 <p>Everything below is optional. Give each person a separate line, with footnote numbers and ranges such as 1-40, 75. Footnotes with nobody, or more than one person, are listed under the Create button.</p>
 <fieldset id="cc">
 <legend>Cite check (CC)</legend>
@@ -30,6 +43,7 @@
 <textarea id="custom-fields" rows="3" aria-describedby="custom-fields-hint"></textarea>
 <p id="custom-fields-hint">Each one is added to every entry, blank and in this order.</p>
 <label class="option"><input id="full-sentence" type="checkbox" checked> Show the full sentence when the ATL is only part of it</label>
+</div>
 <button type="submit">Create sub doc</button>
 </form>
 <div id="messages" role="status"></div>

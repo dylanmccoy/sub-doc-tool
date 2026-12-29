@@ -1,9 +1,12 @@
 :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
 body { max-width: 40rem; margin: 3rem auto; padding: 0 1.25rem; }
 h1 { font-size: 1.6rem; }
-form { display: grid; gap: 0.75rem; justify-items: start; margin: 2rem 0 1.5rem; }
+form, form > div { display: grid; gap: 0.75rem; justify-items: start; }
+form { margin: 2rem 0 1.5rem; }
+form > div { width: 100%; }
+[hidden] { display: none !important; }
 label, legend { font-weight: 600; }
-.option { font-weight: 400; }
+.option { display: block; font-weight: 400; }
 form p { margin: 0; }
 fieldset { box-sizing: border-box; width: 100%; margin: 0; }
 .line { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.5rem; }

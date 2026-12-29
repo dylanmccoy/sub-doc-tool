@@ -27,7 +27,26 @@ can't be used for later rounds.
 
 Tracked changes are read as if they were all accepted, including the footnote numbers. Article comments are left out.
 
-Status: early version. It creates a round 1 sub doc. Later rounds and article comments are still to come.
+## Later rounds
+
+For the next round, the lead selects the current sub doc and a new draft, and gets a new sub doc. Everyone should stop editing
+the current one first. The new index and headings give each footnote a label, its old number if it changed, and a short reason:
+
+- **Unchanged** and **Renumbered**: the same text, on the same words of the same sentence.
+- **Changed**: the same text, but its sentence or ATL changed, a cross-reference or "Id." in it may point to something else now, or
+  it has something the tool can't compare, such as an equation or a picture.
+- **Minor**: only formatting changed.
+- **New**: no match in the previous round. Its sign-offs are blank.
+- **Deleted**: no match in the new draft. Its entry goes in a section at the end, and stays there in later rounds.
+
+The comparison uses the text stored in the previous sub doc, so typing over the visible text doesn't matter. Repeated footnotes
+such as "Id." are matched by their sentence and by the footnotes around them. When that isn't enough to be certain, they
+aren't matched. Sign-offs and custom fields follow each source. A Changed footnote asks again for each job that someone has
+already dated. Work counts as done when it has a name and nothing but a date, so "by Oct 15" still needs attention.
+
+Status: early version. Round 1 works. **Later rounds aren't ready for real use:** screenshots, notes and sub doc
+comments aren't carried over yet, and a footnote that was edited isn't recognized, so it is listed as Deleted and as New.
+Article comments are still to come.
 
 ## Use it
 
@@ -85,7 +104,7 @@ pwsh -File tests/worked-in/edit-in-word.ps1
 
 ## Where things are
 
-- `src/create-sub-doc.ts`: the one operation that makes a sub doc, and a check of the lead's settings that does its first
+- `src/create-sub-doc.ts`: the one operation that makes a sub doc, for round 1 or a later one, and a check of the lead's settings that does its first
   half. Neither depends on the page.
 - `src/draft-reader.ts` and `src/sub-doc-writer.ts`: read the draft and write the sub doc.
 - `src/index-page.ts`: writes the index. `src/bookmarks.ts` makes every bookmark and the links, and `src/cross-references.ts` finds where a text
@@ -93,9 +112,13 @@ pwsh -File tests/worked-in/edit-in-word.ps1
 - `src/entry.ts` and `src/markup.ts`: what an entry holds, and the Word markup that the index and the entries share.
 - `src/record.ts` and `src/markers.ts`: what a sub doc stores for later rounds, and the hidden markers that tie each
   row to its source, and each heading to its footnote. Later versions of the tool must still be able to read both.
-- `src/sub-doc-reader.ts`: reads a sub doc back, with what people added. The page doesn't use it yet.
+- `src/sub-doc-reader.ts`: reads a sub doc back, with what people added. Later rounds start from it.
 - `src/screenshots.ts`: a screenshot and its fingerprint.
 - `src/entry-fields.ts`: the words the tool writes in a row, so that the reader can tell them from what people add.
+- `src/next-round.ts`: makes the entries of a later round. `src/comparer.ts` matches and labels the footnotes of two rounds, and
+  knows nothing about Word. `tests/comparer.spec.ts` lists the cases it must get right.
+- `src/sign-offs.ts`: a source's sign-offs, when one is done, and when it has to be asked for again.
+- `src/placeholders.ts`: the words that stand for what the tool doesn't read, such as an equation.
 - `src/labels.ts`: the labels that say what changed since the previous round, and their colors.
 - `src/paragraphs.ts` and `src/styles.ts`: read a paragraph with its tracked changes accepted, and work out the
   formatting Word shows. `tests/fixtures/tracked-shapes.ts` and `styled-shapes.ts` list what Word does in each case.

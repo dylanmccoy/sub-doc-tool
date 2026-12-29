@@ -15,6 +15,23 @@ export function splitSources(btl: FormattedText): FormattedText[] {
   return [0, ...starts].map((start, i) => slice(btl, start, starts[i] ?? btl.text.length));
 }
 
+/**
+ * Whether a text certainly names a source, so that an "id." after it can't mean one from before it. "Id." doesn't name one, and
+ * neither do words that only point to a place in the article, such as "infra Part II" or "supra note 3 and accompanying text".
+ */
+export const citesItself = (text: string) =>
+  findStretches(text).some(({ outline }) => {
+    const cited = afterSignals(outline);
+    return !PREVIOUS_SOURCE.test(cited) && isCitation(cited, "sentence") && (!POINTS_ELSEWHERE.test(cited) || NAMED_SHORT_FORM.test(cited));
+  });
+
+const POINTS_ELSEWHERE = /(?<!\p{L})(?:supra|infra)(?!\p{L})|<note>/iu;
+/** "Doe, supra note 3" or "Doe, Lamps (n 3)", with nothing that points elsewhere before it. */
+const NAMED_SHORT_FORM = /^(?!<note>)(?:(?!(?:[Ss]upra|[Ii]nfra)(?!\p{L})).)+(?:,\s+supra\s+note\s+\d|\s<note>)/u;
+
+/** Words for the source cited just before. */
+export const PREVIOUS_SOURCE = /(?<!\p{L})(?:id\.|id(?=,?\s+at\s)|ibid|ibidem|idem)(?!\p{L})/iu;
+
 /** A stretch of a footnote, up to a semicolon or the end of a sentence. */
 interface Stretch {
   start: number;
