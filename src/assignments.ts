@@ -1,4 +1,4 @@
-import { tidy } from "./typed-text";
+import { tidyName, tidyNumbers } from "./typed-text";
 
 /** One line of the lead's CC or QC list, as typed. */
 export interface AssignmentInput {
@@ -6,6 +6,9 @@ export interface AssignmentInput {
   /** Footnote numbers and ranges, such as "1-40, 75". */
   footnotes: string;
 }
+
+/** What people type when they mean that nobody is assigned. */
+const NOBODY = /^(unassigned|nobody|no one|none|tbd|tba|n\/a|[^\p{L}\p{N}]+)$/iu;
 
 export type Job = "CC" | "QC";
 
@@ -25,17 +28,19 @@ export class Assignments {
 
   constructor(private readonly job: Job, inputs: AssignmentInput[]) {
     for (const input of inputs) {
-      const person = tidy(input.person);
-      const footnotes = tidy(input.footnotes).replace(/^[,; ]+$/, "");
+      const person = tidyName(input.person);
+      const footnotes = tidyNumbers(input.footnotes).replace(/^[,; ]+$/, "");
       if (!person && !footnotes) continue;
       if (!footnotes) {
         this.problems.push(`${person} has no footnotes under ${job}. Enter some, such as 1-40, 75, or clear the name.`);
       } else if (!person) {
         this.problems.push(`Footnotes ${footnotes} have no name under ${job}. Enter a name, or clear the footnotes.`);
       } else {
+        const ranges = this.readRanges(footnotes, person);
+        if (NOBODY.test(person)) continue;
         const key = person.toLowerCase();
         const known = this.people.get(key) ?? { person, ranges: [] };
-        known.ranges.push(...this.readRanges(footnotes, person));
+        known.ranges.push(...ranges);
         this.people.set(key, known);
       }
     }
@@ -58,17 +63,17 @@ export class Assignments {
   }
 
   /** The people assigned to a footnote, in the order the lead entered them. */
-  for(footnote: number): string[] {
+  peopleFor(footnote: number): string[] {
     return [...this.people.values()]
       .filter(({ ranges }) => ranges.some(({ first, last }) => first <= footnote && footnote <= last))
       .map(({ person }) => person);
   }
 
   /** Lists footnotes with nobody or more than one person, and entries in the lead's list that look like mistakes. */
-  check(footnotes: number[]): string[] {
+  warningsFor(footnotes: number[]): string[] {
     const byPeople = new Map<string, number[]>();
     for (const footnote of footnotes) {
-      const people = this.for(footnote);
+      const people = this.peopleFor(footnote);
       if (people.length === 1) continue;
       const key = people.join("; ");
       byPeople.set(key, [...(byPeople.get(key) ?? []), footnote]);

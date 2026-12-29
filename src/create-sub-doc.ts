@@ -30,7 +30,10 @@ export interface CreateSubDocResult {
   assignmentWarnings: string[];
 }
 
-/** The one operation that all processing goes through. It knows nothing about the page. */
+/**
+ * The one operation that makes a sub doc. It knows nothing about the page. Anything that can stop it, or that the lead
+ * should see first, belongs in prepare, so that checkSettings shows it too.
+ */
 export function createSubDoc(input: CreateSubDocInput): CreateSubDocResult {
   const { entries, customFields, warnings, problems, assignmentWarnings } = prepare(input);
   if (problems.length > 0) throw new LeadError(problems.join("\n"));
@@ -45,15 +48,19 @@ export function checkSettings(input: CreateSubDocInput): SettingsCheck {
 
 function prepare({ draft, cc = [], qc = [], customFields = [] }: CreateSubDocInput) {
   const { footnotes, warnings } = readDraft(draft);
-  const ccPeople = new Assignments("CC", cc);
-  const qcPeople = new Assignments("QC", qc);
+  const ccAssignments = new Assignments("CC", cc);
+  const qcAssignments = new Assignments("QC", qc);
   const custom = readCustomFields(customFields);
   const numbers = footnotes.map((note) => note.number);
   return {
-    entries: footnotes.map((note) => ({ ...note, cc: ccPeople.for(note.number), qc: qcPeople.for(note.number) })),
+    entries: footnotes.map((note) => ({
+      ...note,
+      cc: ccAssignments.peopleFor(note.number),
+      qc: qcAssignments.peopleFor(note.number),
+    })),
     customFields: custom.names,
     warnings,
-    problems: [...ccPeople.problems, ...qcPeople.problems, ...custom.problems],
-    assignmentWarnings: [...ccPeople.check(numbers), ...qcPeople.check(numbers)],
+    problems: [...ccAssignments.problems, ...qcAssignments.problems, ...custom.problems],
+    assignmentWarnings: [...ccAssignments.warningsFor(numbers), ...qcAssignments.warningsFor(numbers)],
   };
 }

@@ -35,3 +35,15 @@ test("a missing sentence or footnote text is explained, not left blank", () => {
   expect(seen!.fields["Full sentence"]).toEqual(["(This footnote's paragraph has no visible text.)"]);
   expect(seen!.fields.BTL).toEqual(["(This footnote has no visible text.)"]);
 });
+
+test("each person is on a line of their own, and custom fields come before the sourcing, in the order given", () => {
+  const one = { ...entry(1), cc: ["Ana Lark", "Ben Moss, Jr."], qc: ["Cy Fenn"] };
+  const [seen] = readBack(writeSubDoc([one], { customFields: ["Topic", "A & B"] }));
+  expect(Object.entries(seen!.fields).slice(2)).toEqual([
+    ["CC", ["Ana Lark", "Ben Moss, Jr."]],
+    ["QC", ["Cy Fenn"]],
+    ["Topic", [""]],
+    ["A & B", [""]],
+    ["Sourcing", ["", "", ""]],
+  ]);
+});

@@ -71,6 +71,7 @@ test.describe("reading footnote numbers and ranges", () => {
     ["1−3", [1, 2, 3]], // Minus sign
     ["1\u00a0-\u00a03", [1, 2, 3]], // Non-breaking spaces
     ["1-3,", [1, 2, 3]],
+    ["\u200e1-3\u200b", [1, 2, 3]], // Invisible marks around a range
     ["1-3, 2-4, 3", [1, 2, 3, 4]],
     ["4-4", [4]],
     ["10-999999999999", [10, 11, 12]],
@@ -83,6 +84,9 @@ test.describe("reading footnote numbers and ranges", () => {
     ["1-4O", "1-4O"], // The letter O
     ["1 3", "1 3"], // Could be a list or a range
     ["1-3 7", "1-3 7"],
+    ["1\u00ad3", "1 3"], // A soft hyphen, which is invisible, must not turn 1 and 3 into 13
+    ["1\u200b3", "1 3"], // Zero-width space
+    ["1\u20603", "1 3"], // Word joiner
     ["1-3-7", "1-3-7"],
     ["9-3", "9-3"],
     ["110-12", "110-12"], // Legal style for 110 to 112
@@ -124,9 +128,11 @@ test("a half-filled line stops with a message instead of losing what was typed",
   expect(messageFor({ qc: [{ person: "Ana", footnotes: "," }] })).toBe(
     "Ana has no footnotes under QC. Enter some, such as 1-40, 75, or clear the name.",
   );
-  expect(messageFor({ cc: [{ person: " ", footnotes: "1-2" }] })).toBe(
-    "Footnotes 1-2 have no name under CC. Enter a name, or clear the footnotes.",
-  );
+  for (const person of [" ", "\u202a"]) {
+    expect(messageFor({ cc: [{ person, footnotes: "1-2" }] })).toBe(
+      "Footnotes 1-2 have no name under CC. Enter a name, or clear the footnotes.",
+    );
+  }
 });
 
 test("blank lines are ignored", () => {
@@ -144,6 +150,7 @@ test("extra spaces and characters that Word files can't hold are taken out of na
       { person: "Zoë\u0000\u000b\uffff O'Dell <z&z>", footnotes: "1" },
       { person: "Zoe\u0308 O'Dell <z&z>", footnotes: "1" },
       { person: "\u200eAna La\u00adrk\u2060", footnotes: "1" },
+      { person: "\u202aAna Lark\u202c", footnotes: "1" },
     ],
     customFields: [" Topic\u0001  area "],
   });
@@ -152,12 +159,12 @@ test("extra spaces and characters that Word files can't hold are taken out of na
 });
 
 test("two fields in an entry can't share a name", () => {
-  expect(messageFor({ customFields: ["Topic", "Notes", "topic "] })).toBe(
+  expect(messageFor({ customFields: ["Topic", "Theme", "topic "] })).toBe(
     "The custom field “topic” is listed more than once. Give each custom field a different name.",
   );
-  for (const name of ["ATL", "btl", "Full Sentence", "CC", "QC", "Sourcing"]) {
+  for (const name of ["ATL", "btl", "Full Sentence", "Citation", "CC", "QC", "Notes", "Sourcing"]) {
     expect(messageFor({ customFields: [name] })).toBe(
-      `Entries already have a field named “${name}”. Give the custom field a different name.`,
+      `The tool uses the name “${name}” for a field of its own. Give the custom field a different name.`,
     );
   }
 });
@@ -177,6 +184,17 @@ test.describe("footnotes with nobody or more than one person are listed, and the
     ],
     ["the same person twice is one person", { cc: [ana("1-8"), ana("5-12")], qc: [ana("1-12, 3")] }, []],
     ["capitals don't make a different person", { cc: [ana("1-8"), { person: "ANA", footnotes: "5-12" }], qc: [ana("1-12")] }, []],
+    [
+      "words that mean nobody aren't people",
+      {
+        cc: ["Unassigned", "nobody", "No one", "none", "TBD", "tba", "N/A", "?", "--"].map((person, i) => ({
+          person,
+          footnotes: `${i + 1}`,
+        })),
+        qc: [ana("1-12"), { person: "UNASSIGNED", footnotes: "3" }],
+      },
+      ["CC: nobody for 1-12."],
+    ],
     [
       "a name that could be several people",
       {
@@ -235,7 +253,7 @@ test("the check lists every problem along with the gaps, and creating stops with
   expect(problems).toEqual([
     "“2-x”, entered for Ana under CC, isn't a footnote number or range. Use numbers such as 1-40, 75, with the lower number first.",
     "Ben has no footnotes under CC. Enter some, such as 1-40, 75, or clear the name.",
-    "Entries already have a field named “BTL”. Give the custom field a different name.",
+    "The tool uses the name “BTL” for a field of its own. Give the custom field a different name.",
   ]);
   expect(assignmentWarnings).toEqual(["CC: nobody for 2-5."]);
   expect(() => createSubDoc(input)).toThrow(new LeadError(problems.join("\n")));

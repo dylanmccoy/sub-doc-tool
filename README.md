@@ -39,7 +39,8 @@ npm test
 
 ## Where things are
 
-- `src/create-sub-doc.ts`: the one operation that all processing goes through. It doesn't depend on the page.
+- `src/create-sub-doc.ts`: the one operation that makes a sub doc, and a check of the lead's settings that does its first
+  half. Neither depends on the page.
 - `src/draft-reader.ts` and `src/sub-doc-writer.ts`: read the draft and write the sub doc.
 - `src/assignments.ts` and `src/custom-fields.ts`: read what the lead typed, and list gaps and overlaps.
 - `src/page/`: the page itself.
