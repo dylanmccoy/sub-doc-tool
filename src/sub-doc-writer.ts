@@ -1,14 +1,15 @@
 import { strToU8, zipSync } from "fflate";
 import { version } from "../package.json";
 import { Bookmarks } from "./bookmarks";
-import { signOffsOf, type Entry } from "./entry";
-import { BACK_TO_INDEX, GAP, HEADING_GAP, headingParts, NAME_STYLE, NO_PROOF, NOTES, PROMPTS, SIGN_OFF_HEADER, toolFields } from "./entry-fields";
+import { signOffsOf, type Entry, type EntrySource } from "./entry";
+import { BACK_TO_INDEX, DELETED_ABOUT, DELETED_PROOF, DELETED_TITLE, EARLIER_PROOF, GAP, HEADING_GAP, headingParts, NAME_STYLE, NO_PROOF, NOTES, PROMPTS, SIGN_OFF_HEADER, toolFields } from "./entry-fields";
 import { writeIndex } from "./index-page";
-import { LABEL_COLORS } from "./labels";
+import { isDeleted, LABEL_COLORS } from "./labels";
 import { headingBookmark, markerNames, type SourceIds } from "./markers";
-import { cell, inches, labelRun, paragraph, run, styledRun, table } from "./markup";
-import { newRecord, RECORD_NAMESPACE, recordToXml, type RecordedFootnote } from "./record";
+import { cell, escape, inches, labelRun, paragraph, run, styledRun, table } from "./markup";
+import { newRecord, RECORD_NAMESPACE, recordToXml, type RecordedFootnote, type RecordedSource } from "./record";
 import { fingerprint, type Screenshot } from "./screenshots";
+import { isDone, namesIn, type SignOff } from "./sign-offs";
 import { W } from "./word-file";
 
 const OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006";
@@ -35,7 +36,8 @@ const CELL_PADDING = 108;
 const SIDE_WIDTHS = [inches(4.7), inches(8.3)];
 /** Round, job, who and date done. Together they fit the left side. */
 const SIGN_OFF_COLUMNS = [0.7, 0.6, 1.95, 1.2].map(inches);
-const CURRENT_ROUND = "FFF8E5";
+const NOT_DONE = "FFF8E5";
+const DONE = "FFFFFF";
 
 /** Makes blanks that people fill in or replace, and the markers of rows. Each needs its own ID in the file. */
 class Controls {
@@ -52,10 +54,11 @@ class Controls {
 
   name = (person: string) => this.control("<w:text/>", person, PROMPTS.name);
   /** It shows the year, because Word stores one even when someone types only a month and day. */
-  date = () =>
+  date = ({ date, storedDate }: SignOff) =>
     this.control(
-      '<w:date><w:dateFormat w:val="MMM d, yyyy"/><w:lid w:val="en-US"/><w:storeMappedDataAs w:val="dateTime"/><w:calendar w:val="gregorian"/></w:date>',
-      "",
+      `<w:date${storedDate ? ` w:fullDate="${escape(storedDate)}T00:00:00Z"` : ""}>` +
+        '<w:dateFormat w:val="MMM d, yyyy"/><w:lid w:val="en-US"/><w:storeMappedDataAs w:val="dateTime"/><w:calendar w:val="gregorian"/></w:date>',
+      date,
       PROMPTS.date,
     );
 
@@ -96,13 +99,12 @@ class Pictures {
   }
 }
 
-/** A sign-off is done once it has a date. */
-function signOffTable(entry: Entry, controls: Controls): string {
+function signOffTable(all: SignOff[], controls: Controls): string {
   const row = (cells: string[], background: string) =>
     `<w:tr>${cells.map((content, i) => cell(SIGN_OFF_COLUMNS[i]!, paragraph(content, "SignOff"), background)).join("")}</w:tr>`;
   const header = row(SIGN_OFF_HEADER.map((name) => styledRun(name, NAME_STYLE)), "F2F2F2");
-  const signOffs = signOffsOf(entry).map(({ job, person }) =>
-    row([run("1", {}), run(job, { bold: true }), controls.name(person), controls.date()], CURRENT_ROUND),
+  const signOffs = all.map((one) =>
+    row([run(one.round, {}), run(one.job, { bold: true }), controls.name(one.name), controls.date(one)], isDone(one) ? DONE : NOT_DONE),
   );
   return table(SIGN_OFF_COLUMNS, [header, ...signOffs]);
 }
@@ -129,19 +131,23 @@ interface Makers {
   bookmarks: Bookmarks;
 }
 
-function entry(one: Entry, { showFullSentence = true, customFields = [] }: SubDocSettings, { controls, pictures, bookmarks }: Makers): string {
+/** What a source's row says until someone pastes a screenshot. */
+const noProof = ({ change }: Entry) => (change?.label === "Deleted" ? DELETED_PROOF : change?.previousNumber === undefined ? NO_PROOF : EARLIER_PROOF);
+
+function entry(one: Entry, round: number, { showFullSentence = true, customFields = [] }: SubDocSettings, { controls, pictures, bookmarks }: Makers): string {
   const rows = one.sources.map((source, i) => {
     const fields = toolFields(one, one.sources, i, showFullSentence);
     const marker = controls.marker({ footnoteId: one.id, sourceId: source.id });
     const left =
       fields
-        .map(({ name, content, style }, at) => field(name, bookmarks.linkedLines(content), style, at === fields.length - 1 ? marker : undefined))
+        .map(({ name, content, style }, at) => field(name, bookmarks.linkedLines(content, one), style, at === fields.length - 1 ? marker : undefined))
         .join("") +
-      signOffTable(one, controls) +
-      [...customFields, NOTES].map((name) => field(name, undefined, "ToFillIn")).join("");
+      signOffTable(signOffsOf(one, source, round), controls) +
+      customFields.map((name, at) => field(name, source.customFields?.[at]?.split("\n").map((line) => run(line, {})), "ToFillIn")).join("") +
+      field(NOTES, undefined, "ToFillIn");
     const right =
       source.screenshots?.map((screenshot) => paragraph(pictures.show(screenshot))).join("") ||
-      paragraph(run(NO_PROOF, {}), "NoProof");
+      paragraph(run(noProof(one), {}), "NoProof");
     return `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cell(SIDE_WIDTHS[0]!, left)}${cell(SIDE_WIDTHS[1]!, right)}</w:tr>`;
   });
   return heading(one, bookmarks) + table(SIDE_WIDTHS, rows);
@@ -170,25 +176,46 @@ const styles = `<w:styles xmlns:w="${W}">
 <w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:basedOn w:val="TableNormal"/><w:tblPr><w:tblBorders>${["top", "left", "bottom", "right", "insideH", "insideV"].map((side) => `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="A6A6A6"/>`).join("")}</w:tblBorders></w:tblPr></w:style>
 </w:styles>`;
 
-const footnoteRecord = ({ id, number, atl, fullSentence, btl, formats, change, sources, cc, qc }: Entry): RecordedFootnote => ({
+const sourceRecord = ({ cc, qc }: Entry, { id, text, formats, signOffs, screenshots = [] }: EntrySource): RecordedSource => ({
   id,
-  number,
-  atl,
-  fullSentence,
-  btl,
+  text,
   formats,
-  ...(change && { change }),
-  sources: sources.map(({ id, text, formats, screenshots = [] }) => ({ id, text, formats, cc, qc, screenshots: screenshots.map(({ bytes }) => fingerprint(bytes)) })),
+  cc: signOffs ? namesIn(signOffs, "CC").filter(Boolean) : cc,
+  qc: signOffs ? namesIn(signOffs, "QC").filter(Boolean) : qc,
+  ...(signOffs && { signOffs }),
+  screenshots: screenshots.map(({ bytes }) => fingerprint(bytes)),
 });
 
-/** Writes a Word sub doc with one entry per footnote, each on its own page, and in it one row per source. */
-export function writeSubDoc(entries: Entry[], settings: SubDocSettings = {}): Uint8Array {
+const footnoteRecord = (entry: Entry): RecordedFootnote => {
+  const { id, number, atl, fullSentence, btl, formats, change, sources } = entry;
+  return {
+    id,
+    number,
+    atl,
+    fullSentence,
+    btl,
+    formats,
+    ...(change && { change }),
+    sources: sources.map((source) => sourceRecord(entry, source)),
+  };
+};
+
+/**
+ * Writes a Word sub doc with one entry per footnote, each on its own page, and in it one row per source. Deleted footnotes
+ * go in a section at the end, so they must come last.
+ */
+export function writeSubDoc(entries: Entry[], settings: SubDocSettings = {}, round = 1): Uint8Array {
   const { showFullSentence = true, customFields = [] } = settings;
-  const record = newRecord({ round: 1, settings: { showFullSentence, customFields }, footnotes: entries.map(footnoteRecord) });
+  const record = newRecord({ round, settings: { showFullSentence, customFields }, footnotes: entries.map(footnoteRecord) });
   const bookmarks = new Bookmarks(entries);
   const controls = new Controls(bookmarks);
   const pictures = new Pictures();
-  const body = writeIndex(entries, bookmarks) + entries.map((one) => entry(one, settings, { controls, pictures, bookmarks })).join("");
+  const write = (some: Entry[]) => some.map((one) => entry(one, round, settings, { controls, pictures, bookmarks })).join("");
+  const deleted = entries.filter(isDeleted);
+  const body =
+    writeIndex(entries, bookmarks, round) +
+    write(entries.filter((one) => !isDeleted(one))) +
+    (deleted.length > 0 ? paragraph(run(DELETED_TITLE, {}), "Heading2") + paragraph(run(DELETED_ABOUT, {})) + write(deleted) : "");
   const parts: Record<string, string> = {
     "[Content_Types].xml": `<Types xmlns="${PACKAGE}/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>

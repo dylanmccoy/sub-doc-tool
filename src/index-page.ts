@@ -2,24 +2,30 @@ import type { Job } from "./assignments";
 import type { Bookmarks } from "./bookmarks";
 import { atlOrWhyNot, signOffsOf, type Entry } from "./entry";
 import { NAME_STYLE } from "./entry-fields";
-import { LABEL_COLORS } from "./labels";
+import { isDeleted, LABEL_COLORS } from "./labels";
 import { cell, formattedRuns, inches, labelRun, paragraph, run, styledRun, table } from "./markup";
+import { isDone, namesIn } from "./sign-offs";
 
-const ABOUT =
+const about = (round: number) =>
   "Click a footnote number to go to its entry. If a click doesn't work, hold Ctrl, or Command on a Mac, while you click. " +
-  "This index is a snapshot. It shows round 1 as it was when the round was created. It doesn't update as people work, so " +
+  `This index is a snapshot. It shows round ${round} as it was when the round was created. It doesn't update as people work, so ` +
   "a sign-off listed here may already be done.";
+const NOT_READY =
+  "Don't use this sub doc for real work yet. This version of the tool doesn't carry over screenshots, notes or comments from " +
+  "earlier rounds, so keep the earlier sub docs. It also can't recognize a footnote that was edited: its old version is " +
+  "labeled Deleted and its new version is labeled New.";
 /** Shown where there is nothing to say, so that a cell never looks forgotten. */
 const NONE = "–";
 
 /** The front of a sub doc: who has work to do in this round, then every footnote with what changed. */
-export const writeIndex = (entries: Entry[], bookmarks: Bookmarks) =>
+export const writeIndex = (entries: Entry[], bookmarks: Bookmarks, round: number) =>
   paragraph(bookmarks.markIndex(run("Index", {})), "Heading2") +
-  paragraph(run(ABOUT, {})) +
+  paragraph(run(about(round), {})) +
+  (round > 1 ? paragraph(run(NOT_READY, {}), "NoProof") : "") +
   paragraph(run("Needs attention this round", {}), "Heading3") +
-  needsAttention(entries, bookmarks) +
+  needsAttention(entries, bookmarks, round) +
   paragraph(run("All footnotes", {}), "Heading3") +
-  allFootnotes(entries, bookmarks);
+  allFootnotes(entries, bookmarks, round);
 
 const line = (runs: string) => paragraph(runs, "IndexLine");
 const text = (words: string) => line(run(words, {}));
@@ -39,16 +45,19 @@ function indexTable(columns: { name: string; width: number }[], rows: { content:
 
 const linkedNumber = (entry: Entry, bookmarks: Bookmarks) => bookmarks.linkToEntry(entry, styledRun(String(entry.number), "Hyperlink"));
 
-function needsAttention(entries: Entry[], bookmarks: Bookmarks): string {
-  const groups = new Map<string, { person: string; job: Job; entries: Entry[] }>();
-  for (const entry of entries) {
-    for (const { person, job } of signOffsOf(entry)) {
+const allSignOffs = (entry: Entry, round: number) => entry.sources.flatMap((source) => signOffsOf(entry, source, round));
+
+function needsAttention(entries: Entry[], bookmarks: Bookmarks, round: number): string {
+  const groups = new Map<string, { person: string; job: Job; entries: Set<Entry> }>();
+  for (const entry of entries.filter((one) => !isDeleted(one))) {
+    for (const { name: person, job } of allSignOffs(entry, round).filter((one) => !isDone(one))) {
       const key = `${job} ${person}`;
-      const group = groups.get(key) ?? { person, job, entries: [] };
-      group.entries.push(entry);
+      const group = groups.get(key) ?? { person, job, entries: new Set() };
+      group.entries.add(entry);
       groups.set(key, group);
     }
   }
+  if (groups.size === 0) return text("Nothing. Every sign-off was done when this round was created.");
   // Without a name, work comes first, because "" sorts before any name.
   const sorted = [...groups.values()].sort((a, b) => a.person.localeCompare(b.person, "en") || a.job.localeCompare(b.job, "en"));
   return indexTable(
@@ -60,13 +69,12 @@ function needsAttention(entries: Entry[], bookmarks: Bookmarks): string {
     sorted.map((group) => [
       { content: line(run(group.person || "Unassigned", { bold: true })) },
       { content: text(group.job) },
-      { content: line(group.entries.map((entry) => linkedNumber(entry, bookmarks)).join(run(", ", {}))) },
+      { content: line([...group.entries].map((entry) => linkedNumber(entry, bookmarks)).join(run(", ", {}))) },
     ]),
   );
 }
 
-function allFootnotes(entries: Entry[], bookmarks: Bookmarks): string {
-  const people = (names: string[]) => ({ content: (names.length > 0 ? names : ["Unassigned"]).map(text).join("") });
+function allFootnotes(entries: Entry[], bookmarks: Bookmarks, round: number): string {
   return indexTable(
     [
       { name: "FN", width: 0.6 },
@@ -78,18 +86,22 @@ function allFootnotes(entries: Entry[], bookmarks: Bookmarks): string {
       { name: "QC", width: 1.5 },
     ],
     entries.map((entry) => {
-      const { cc, qc, change } = entry;
+      const { change } = entry;
+      const signOffs = allSignOffs(entry, round);
+      const people = (job: Job) => ({ content: namesIn(signOffs, job).map((name) => text(name || "Unassigned")).join("") });
+      const number = line(linkedNumber(entry, bookmarks));
       return [
-        { content: line(linkedNumber(entry, bookmarks)) },
-        { content: text(String(change?.previousNumber ?? NONE)) },
+        // A deleted footnote has only an old number, so that one is the link to its entry.
+        { content: isDeleted(entry) ? text(NONE) : number },
+        { content: isDeleted(entry) ? number : text(String(change?.previousNumber ?? NONE)) },
         {
           content: line(change ? labelRun(change.label) : run(NONE, {})),
           background: change && LABEL_COLORS[change.label].background,
         },
         { content: line(formattedRuns(atlOrWhyNot(entry))) },
         { content: text(change?.reason ?? NONE) },
-        people(cc),
-        people(qc),
+        people("CC"),
+        people("QC"),
       ];
     }),
   );

@@ -1,0 +1,293 @@
+import { readFileSync } from "node:fs";
+import { expect, test } from "@playwright/test";
+import { createSubDoc } from "../src/create-sub-doc";
+import { LeadError } from "../src/lead-error";
+import { readSubDoc } from "../src/sub-doc-reader";
+import type { AnswerKey } from "./known-answer/answer-key";
+import { buildDraft, fn, p, t } from "./fixtures/draft";
+import { editBody, editEntries } from "./support/edit-word";
+import { NOBODY, readBack, readIndex, readIndexTable } from "./support/read-back";
+
+/** A draft with one paragraph and footnote for each "sentence | BTL". */
+const draftOf = (...footnotes: string[]) => {
+  const parts = footnotes.map((one) => one.split(" | ") as [string, string]);
+  return buildDraft({ body: parts.map(([sentence], i) => p(t(sentence), fn(i + 1))).join(""), footnotes: Object.fromEntries(parts.map(([, btl], i) => [i + 1, btl])) });
+};
+
+const LAMPS = "Lamps glow. | See Doe, Oils 5 (1803); Roe, Wicks 6 (1804).";
+const OILS = "Oils burn. | Moss, Tar 7 (1805).";
+const WAX = "Wax melts. | Reed, Wax 8 (1806).";
+const ICE = "Ice cracks. | Hale, Ice 9 (1807).";
+
+const round1 = (draft = draftOf(LAMPS, OILS, WAX)) =>
+  createSubDoc({
+    draft,
+    cc: [{ person: "Ana Lark", footnotes: "1-2" }],
+    qc: [{ person: "Ben Moss", footnotes: "1" }, { person: "Cy Fenn", footnotes: "2-3" }],
+    customFields: ["Topic"],
+  }).subDoc;
+const next = (previousSubDoc: Uint8Array, ...footnotes: string[]) => createSubDoc({ draft: draftOf(...footnotes), previousSubDoc });
+
+/** Each row's sign-offs, such as "1 CC Ana Lark: Oct 6, 2026". */
+const signOffs = (subDoc: Uint8Array) =>
+  readBack(subDoc).map(({ heading, sources }) => [heading.split("   ")[0], ...sources.map((source) => source.signOffs.map(({ round, job, who, date }) => `${round} ${job} ${who === NOBODY ? "-" : who}${date === "[pick a date]" ? "" : `: ${date}`}`))]);
+
+/** Acts out Word on the nth sign-off below the index: someone types a name and picks a date. */
+const sign = (subDoc: Uint8Array, nth: number, name: string, date?: string) =>
+  editEntries(subDoc, (xml) => {
+    const lines = xml.split(/(?=<w:tr><w:tc><w:tcPr><w:tcW w:w="1008")/);
+    const own = lines.filter((line) => /<w:t xml:space="preserve">(?:CC|QC)<\/w:t>/.test(line.slice(0, 900)));
+    const line = own[nth]!;
+    const [before, nameControl, ...rest] = line.split(/(?=<w:sdt>)/);
+    const fill = (control: string, words: string) =>
+      control.replace("<w:showingPlcHdr/>", "").replace(/<w:sdtContent>.*?<\/w:sdtContent>/, () => `<w:sdtContent>${t(words)}</w:sdtContent>`);
+    let [dateControl, ...others] = rest;
+    if (date) dateControl = fill(dateControl!, date).replace("<w:date>", '<w:date w:fullDate="2026-10-06T00:00:00Z">');
+    lines[lines.indexOf(line)] = [before, fill(nameControl!, name), dateControl, ...others].join("");
+    return lines.join("");
+  });
+
+test("a new draft and the current sub doc become the next round, with a label and the old number on every entry", () => {
+  const result = next(round1(), LAMPS, ICE, WAX);
+  expect(result).toMatchObject({ round: 2, entryCount: 4, labels: { Unchanged: 2, New: 1, Deleted: 1 }, assignmentWarnings: [] });
+  expect(readSubDoc(result.subDoc).record.round).toBe(2);
+});
+
+test("the headings say what happened to each footnote, and deleted ones are in a section at the end", () => {
+  const { subDoc } = next(round1(), ICE, LAMPS, WAX);
+  expect(readBack(subDoc).map(({ heading, section }) => [heading, section])).toEqual([
+    ["FN 1   New   Added or edited in round 2. No footnote in round 1 has the same text", undefined],
+    ["FN 2 (was 1)   Renumbered   Only the number changed", undefined],
+    ["FN 3   Unchanged   Nothing changed", undefined],
+    ["Old FN 2   Deleted   Deleted or edited in round 2, where no footnote has the same text", "Deleted footnotes"],
+  ]);
+  const deleted = readBack(subDoc).at(-1)!;
+  expect(deleted.sources[0]!.footnote).toBe("Old FN 2");
+  expect(deleted.fields).toMatchObject({ ATL: ["Oils burn."], BTL: ["Moss, Tar 7 (1805)."] });
+});
+
+test("the index lists every footnote with its old and new number, label, reason, and CC and QC people", () => {
+  const { subDoc } = next(round1(), ICE, LAMPS, WAX);
+  const [NEW, OLD] = ["Added or edited in round 2. No footnote in round 1 has the same text", "Deleted or edited in round 2, where no footnote has the same text"];
+  expect(readIndexTable(subDoc, "All footnotes")).toEqual([
+    [[`[1 → FN 1   New   ${NEW}]`], ["–"], ["New"], ["Ice cracks."], [NEW], ["Unassigned"], ["Unassigned"]],
+    [["[2 → FN 2 (was 1)   Renumbered   Only the number changed]"], ["1"], ["Renumbered"], ["Lamps glow."], ["Only the number changed"], ["Ana Lark"], ["Ben Moss"]],
+    [["[3 → FN 3   Unchanged   Nothing changed]"], ["3"], ["Unchanged"], ["Wax melts."], ["Nothing changed"], ["Unassigned"], ["Cy Fenn"]],
+    [["–"], [`[2 → Old FN 2   Deleted   ${OLD}]`], ["Deleted"], ["Oils burn."], [OLD], ["Ana Lark"], ["Cy Fenn"]],
+  ]);
+});
+
+test("the comparison uses what the previous sub doc stored, not the text that people can see and change", () => {
+  const edited = editEntries(round1(), (xml) => xml.replaceAll("Lamps glow.", "Edited by mistake.").replaceAll("Moss, Tar 7", "Moss, Tar 77").replaceAll(">FN 3<", ">FN 30<"));
+  const labels = readBack(next(edited, LAMPS, OILS, WAX).subDoc).map(({ heading, fields }) => [heading, fields.ATL, fields.BTL]);
+  expect(labels).toEqual([
+    ["FN 1   Unchanged   Nothing changed", ["Lamps glow."], ["See Doe, Oils 5 (1803); Roe, Wicks 6 (1804)."]],
+    ["FN 2   Unchanged   Nothing changed", ["Oils burn."], ["Moss, Tar 7 (1805)."]],
+    ["FN 3   Unchanged   Nothing changed", ["Wax melts."], ["Reed, Wax 8 (1806)."]],
+  ]);
+});
+
+test("assignments follow the footnote, and a new footnote has blank sign-offs in the new round", () => {
+  expect(signOffs(next(round1(), ICE, WAX, LAMPS).subDoc)).toEqual([
+    ["FN 1", ["2 CC -", "2 QC -"]],
+    ["FN 2 (was 3)", ["1 CC -", "1 QC Cy Fenn"]],
+    ["FN 3 (was 1)", ["1 CC Ana Lark", "1 QC Ben Moss"], ["1 CC Ana Lark", "1 QC Ben Moss"]],
+    ["Old FN 2", ["1 CC Ana Lark", "1 QC Cy Fenn"]],
+  ]);
+});
+
+test("names and dates that people filled in follow each source, and finished work needs no attention", () => {
+  // Sign-offs 0 to 3 are the two sources of FN 1. Number 4 is the CC of FN 2, and 6 the CC of FN 3.
+  let worked = sign(round1(), 0, "Di Reed", "Oct 6, 2026");
+  worked = sign(worked, 3, "Eli Voss");
+  worked = sign(worked, 4, "Ana Lark", "Oct 6, 2026");
+  worked = sign(worked, 6, "Flo Hart", "soon");
+  const { subDoc, warnings } = next(worked, WAX, LAMPS, OILS);
+  expect(warnings).toEqual([]);
+  expect(signOffs(subDoc)).toEqual([
+    ["FN 1 (was 3)", ["1 CC Flo Hart: soon", "1 QC Cy Fenn"]],
+    ["FN 2 (was 1)", ["1 CC Di Reed: Oct 6, 2026", "1 QC Ben Moss"], ["1 CC Ana Lark", "1 QC Eli Voss"]],
+    ["FN 3 (was 2)", ["1 CC Ana Lark: Oct 6, 2026", "1 QC Cy Fenn"]],
+  ]);
+  const plain = (cells: string[][]) => cells.map((cell) => cell.join().replace(/\[(\d+) → [^\]]*\]/g, "$1"));
+  expect(readIndexTable(subDoc, "Needs attention this round").map(plain)).toEqual([
+    ["Ana Lark", "CC", "2"],
+    ["Ben Moss", "QC", "2"],
+    ["Cy Fenn", "QC", "1, 3"],
+    ["Eli Voss", "QC", "2"],
+    ["Flo Hart", "CC", "1"],
+  ]);
+  expect(readSubDoc(subDoc).rows[1]!.signOffs[0]).toEqual({ round: "1", job: "CC", name: "Di Reed", date: "Oct 6, 2026", storedDate: "2026-10-06" });
+});
+
+test("a deleted footnote's unfinished sign-offs need no attention", () => {
+  const seen = readIndexTable(next(round1(), WAX).subDoc, "Needs attention this round").map((row) => row.map((cell) => cell.join()));
+  expect(seen).toEqual([["Unassigned", "CC", expect.stringMatching(/^\[1 → FN 1 [^\]]*\]$/)], ["Cy Fenn", "QC", expect.stringMatching(/^\[1 → FN 1 [^\]]*\]$/)]]);
+});
+
+test("when nothing needs attention, the index says so", () => {
+  const worked = [0, 1].reduce((subDoc, nth) => sign(subDoc, nth, "Ana Lark", "Oct 6, 2026"), round1(draftOf(OILS)));
+  expect(readIndex(next(worked, OILS).subDoc)).toContain("Nothing. Every sign-off was done when this round was created.");
+});
+
+test("a finished sign-off is asked for again when the sentence changed, and an unfinished one isn't doubled", () => {
+  const worked = sign(round1(draftOf(OILS)), 0, "Ana Lark", "Oct 6, 2026");
+  const { subDoc } = next(worked, "Most oils burn. | Moss, Tar 7 (1805).");
+  expect(readBack(subDoc)[0]!.heading).toBe("FN 1   Changed   The sentence changed");
+  expect(signOffs(subDoc)).toEqual([["FN 1", ["1 CC Ana Lark: Oct 6, 2026", "1 QC Ben Moss", "2 CC -"]]]);
+  expect(readIndexTable(subDoc, "All footnotes")[0]!.slice(5)).toEqual([["Ana Lark", "Unassigned"], ["Ben Moss"]]);
+});
+
+test("custom fields and settings follow, with what people typed for each source", () => {
+  const draft = buildDraft({ body: p(t("Lamps glow"), fn(1), t(" and dim.")), footnotes: { 1: "See Doe, Oils 5 (1803); Roe, Wicks 6 (1804)." } });
+  const { subDoc } = createSubDoc({ draft, customFields: ["Topic", "Rule"], showFullSentence: false });
+  const typed = editEntries(subDoc, (xml) => {
+    let nth = 0;
+    return xml.replace(/>Topic<\/w:t><\/w:r><w:r><w:t xml:space="preserve"> {2}<\/w:t><\/w:r>/g, (all) => all + (++nth === 2 ? `${t("Taxes & <tar>")}</w:p><w:p>${t("in 1802")}` : ""));
+  });
+  const after = createSubDoc({ draft, previousSubDoc: typed, customFields: ["Ignored"], showFullSentence: true });
+  const [{ sources }] = readBack(after.subDoc) as [ReturnType<typeof readBack>[number]];
+  expect(sources.map(({ fields }) => [fields.Topic, fields.Rule, fields["Full sentence"]])).toEqual([[[""], [""], undefined], [["Taxes & <tar>", "in 1802"], [""], undefined]]);
+  expect(readSubDoc(after.subDoc).rows.map(({ customFields }) => customFields.map(({ text }) => text))).toEqual([["", ""], ["Taxes & <tar>\nin 1802", ""]]);
+});
+
+test("repeated footnotes such as Id. are matched by their position and sentence", () => {
+  const before = [OILS, "Lamps glow. | Id.", "Ice cracks. | Id.", WAX, "Tar sticks. | Id."];
+  const names = createSubDoc({ draft: draftOf(...before), cc: ["Ana", "Ben", "Cy", "Di", "Eli"].map((person, i) => ({ person, footnotes: `${i + 1}` })) }).subDoc;
+  const { subDoc } = next(names, "Air cools. | Hale, Air 3 (1809).", OILS, "Lamps glow. | Id.", WAX, "Most tar sticks. | Id.");
+  const cc = readBack(subDoc).map(({ heading, sources }) => `${heading.split(/ {3}/).slice(0, 2).join(" ")}: ${sources[0]!.signOffs[0]!.who}`);
+  expect(cc).toEqual([`FN 1 New: ${NOBODY}`, "FN 2 (was 1) Renumbered: Ana", "FN 3 (was 2) Renumbered: Ben", "FN 4 Renumbered: Di", "FN 5 Changed: Eli", "Old FN 3 Deleted: Cy"].map((one) => one.replace("FN 4 Renumbered", "FN 4 Unchanged")));
+});
+
+test("links go to the footnote that has the number now, and a deleted footnote's text has none", () => {
+  const before = [LAMPS, "Oils burn. | Doe, supra note 1, at 4.", "Tar sticks. | See supra note 2."];
+  const { subDoc } = next(round1(draftOf(...before)), LAMPS, WAX, "Oils burn. | Doe, supra note 1, at 4.");
+  const seen = readBack(subDoc, { showLinks: true }).map(({ heading, fields }) => [heading.split("   ")[0], fields.BTL![0]]);
+  expect(seen.slice(2)).toEqual([
+    ["FN 3 (was 2)", "Doe, supra [note 1 → FN 1   Unchanged   Nothing changed], at 4."],
+    ["Old FN 3", "See supra note 2."],
+  ]);
+});
+
+test("a third round keeps the deleted footnotes, compares with the second, and never uses an ID again", () => {
+  const second = next(round1(), LAMPS, ICE, WAX);
+  const third = next(second.subDoc, ICE, OILS, WAX);
+  expect(third.round).toBe(3);
+  expect(third.warnings).toEqual([]);
+  expect(readBack(third.subDoc).map(({ heading }) => heading.split("   ").slice(0, 2).join(" "))).toEqual(["FN 1 (was 2) Renumbered", "FN 2 New", "FN 3 Unchanged", "Old FN 1 Deleted", "Old FN 2 Deleted"]);
+  expect(readBack(third.subDoc).at(-1)!.heading).toContain("Deleted or edited in round 2");
+  expect(signOffs(third.subDoc).slice(0, 2)).toEqual([["FN 1 (was 2)", ["2 CC -", "2 QC -"]], ["FN 2", ["3 CC -", "3 QC -"]]]);
+  const { footnotes } = readSubDoc(third.subDoc).record;
+  expect(footnotes.map(({ id, sources }) => [id, ...sources.map((source) => source.id)])).toEqual([["f4", "s5"], ["f5", "s6"], ["f3", "s4"], ["f1", "s1", "s2"], ["f2", "s3"]]);
+});
+
+test("nothing the tool wrote in a later round is taken for something people added", () => {
+  const { subDoc } = next(round1(), ICE, LAMPS, WAX);
+  const { rows, outsideRows } = readSubDoc(subDoc);
+  expect(outsideRows).toEqual([]);
+  expect(rows.map(({ otherText, notes }) => [otherText, notes])).toEqual(rows.map(() => [[], ""]));
+  const typed = editBody(subDoc, (xml) => xml.replace(/(Its new version has an entry of its own\.<\/w:t><\/w:r><\/w:p>)/, (all) => all + p(t("Ask Ana about these."))));
+  expect(readSubDoc(typed).outsideRows).toEqual([{ heading: "", otherText: ["Ask Ana about these."], screenshots: [], linkedPictures: [] }]);
+});
+
+test("the sub doc says that it isn't ready for real use, and where earlier proof is", () => {
+  const { subDoc } = next(round1(), ICE, LAMPS);
+  const words = readIndex(subDoc).filter((block) => typeof block === "string").join("\n");
+  expect(words).toContain("It shows round 2 as it was when the round was created.");
+  expect(words).toContain("Don't use this sub doc for real work yet.");
+  const proof = readBack(subDoc).map(({ sources }) => sources[0]!.proof[0]);
+  expect(proof).toEqual([
+    "No proof yet. Paste the screenshot over this line.",
+    expect.stringMatching(/^Screenshots and notes from earlier rounds aren't in this file\. Look in the earlier sub docs first\./),
+    "Screenshots and notes from earlier rounds aren't in this file. They are in the earlier sub docs.",
+    "Screenshots and notes from earlier rounds aren't in this file. They are in the earlier sub docs.",
+  ]);
+  expect(readIndex(round1()).join()).not.toContain("real work");
+});
+
+test.describe("when it isn't certain which source a sign-off belongs to, the lead is told where to look", () => {
+  const rowsOf = (xml: string) => [...xml.matchAll(/<w:tr><w:trPr><w:cantSplit\/><\/w:trPr>.*?NoProof.*?<\/w:tr>/gs)].map(([row]) => row);
+  const warning = (...where: string[]) => [expect.stringMatching(new RegExp(`Compare these entries with the round 1 sub doc: ${where.join(", ")}\\.$`))];
+  const signed = () => sign(round1(), 0, "Di Reed", "Oct 6, 2026");
+
+  test("a row was deleted", () => {
+    const { subDoc, warnings } = next(editEntries(signed(), (xml) => xml.replace(rowsOf(xml)[0]!, "")), LAMPS, OILS, WAX, ICE);
+    expect(warnings).toEqual(warning("FN 1"));
+    expect(signOffs(subDoc)[0]).toEqual(["FN 1", ["1 CC Ana Lark", "1 QC Ben Moss"], ["1 CC Ana Lark", "1 QC Ben Moss"]]);
+  });
+
+  test("a row was copied without its bookmark, so the original is still certain, but the copy has names too", () => {
+    const copy = (row: string) => row.replace(/<w:bookmark(?:Start|End)[^>]*>/g, "");
+    const { subDoc, warnings } = next(editEntries(signed(), (xml) => xml.replace(rowsOf(xml)[0]!, (row) => row + copy(row))), LAMPS, OILS, WAX, ICE);
+    expect(warnings).toEqual(warning("FN 1"));
+    expect(signOffs(subDoc)[0]![1]).toEqual(["1 CC Di Reed: Oct 6, 2026", "1 QC Ben Moss"]);
+  });
+
+  test("the line of one job was deleted", () => {
+    const { subDoc, warnings } = next(editEntries(round1(), (xml) => xml.replace(/<w:tr>(?:(?!<w:tr>).)*?>QC<.*?<\/w:tr>/s, "")), LAMPS, OILS, WAX, ICE);
+    expect(warnings).toEqual(warning("FN 1"));
+    expect(signOffs(subDoc)[0]![1]).toEqual(["1 CC Ana Lark", "1 QC Ben Moss"]);
+  });
+});
+
+test.describe("files that are probably the wrong ones", () => {
+  const messageOf = (make: () => unknown) => {
+    try {
+      make();
+    } catch (error) {
+      expect(error).toBeInstanceOf(LeadError);
+      return (error as Error).message;
+    }
+    return undefined;
+  };
+
+  test("the same draft again, or another article", () => {
+    expect(next(round1(), LAMPS, OILS, WAX).warnings).toEqual(["Every footnote in this draft is the same as in round 1. Check that you selected the new draft."]);
+    expect(next(round1(), ICE).warnings).toEqual(["No footnote in this draft matches one in the round 1 sub doc. Check that both files are for the same article."]);
+  });
+
+  test("a draft in place of the sub doc, and a sub doc in place of the draft", () => {
+    expect(messageOf(() => createSubDoc({ draft: draftOf(LAMPS), previousSubDoc: draftOf(LAMPS) }))).toContain("doesn't have the information this tool stores in a sub doc");
+    expect(messageOf(() => createSubDoc({ draft: round1(), previousSubDoc: round1() }))).toBe("The file selected as the article draft is a sub doc that this tool made. Select the article draft.");
+  });
+});
+
+test("the files are never changed", () => {
+  const [draft, previousSubDoc] = [draftOf(ICE, LAMPS), round1()];
+  const copies = [draft.slice(), previousSubDoc.slice()];
+  createSubDoc({ draft, previousSubDoc });
+  expect([draft, previousSubDoc]).toEqual(copies);
+});
+
+test("the invented pair: each footnote's names follow it, and only footnotes the key allows are matched", () => {
+  const file = (name: string) => readFileSync(`tests/fixtures/known-answer/${name}`);
+  const key = JSON.parse(file("answer-key.json").toString()) as AnswerKey;
+  const cc = key.round1.footnotes.map(({ number }) => ({ person: `Person ${number}`, footnotes: String(number) }));
+  const first = createSubDoc({ draft: file("round-1.docx"), cc }).subDoc;
+  const { subDoc, labels, entryCount } = createSubDoc({ draft: file("round-2.docx"), previousSubDoc: first });
+  const { rows, outsideRows, record } = readSubDoc(subDoc);
+  expect(outsideRows).toEqual([]);
+  expect(rows.flatMap(({ otherText }) => otherText)).toEqual([]);
+
+  const live = record.footnotes.filter(({ change }) => change!.label !== "Deleted");
+  expect(live.map(({ number }) => number)).toEqual(key.round2.footnotes.map(({ number }) => number));
+  live.forEach(({ change, sources }, i) => {
+    const old = change!.previousNumber;
+    if (old !== undefined) expect(key.round2.footnotes[i]!.previous).toContain(old);
+    for (const source of sources) expect(source.cc).toEqual(old === undefined ? [] : [`Person ${old}`]);
+  });
+  // Every round 1 footnote is in the new sub doc once.
+  const kept = record.footnotes.flatMap(({ change }) => change!.previousNumber ?? []);
+  expect(kept.sort((a, b) => a - b)).toEqual(key.round1.footnotes.map(({ number }) => number));
+  expect(entryCount).toBe(record.footnotes.length);
+  expect(Object.values(labels).reduce((sum, count) => sum + count, 0)).toBe(entryCount);
+});
+
+test("a sub doc that people edited in desktop Word can start a new round", () => {
+  const previousSubDoc = readFileSync("tests/fixtures/worked-in.docx");
+  const { footnotes } = readSubDoc(previousSubDoc).record;
+  const { subDoc, warnings } = next(previousSubDoc, ...footnotes.map(({ atl, btl }) => `${atl} (all of it). | ${btl}`).reverse());
+  expect(warnings).toEqual([expect.stringContaining("Compare these entries with the round 1 sub doc: FN 3, FN 5, FN 6.")]);
+  expect(signOffs(subDoc).find(([heading]) => heading === "FN 6 (was 1)")![1]).toEqual(["1 CC Di Reed: Oct 6, 2026", "1 QC Ben Moss: Oct 9, 2026", "2 CC -", "2 QC -"]); // Its ATL changed.
+  expect(readSubDoc(subDoc).outsideRows).toEqual([]);
+});

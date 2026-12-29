@@ -188,7 +188,7 @@ test.describe("the heading", () => {
     const labels = Object.keys(LABEL_COLORS) as Label[];
     expect(labels).toEqual(["New", "Unsure", "Changed", "Minor", "Renumbered", "Deleted", "Unchanged"]);
     const seen = labels.map((label) => headingOf({ label }));
-    expect(seen.map(([heading]) => heading)).toEqual(labels.map((label) => `FN 5   ${label}`));
+    expect(seen.map(([heading]) => heading)).toEqual(labels.map((label) => `${label === "Deleted" ? "Old FN" : "FN"} 5   ${label}`));
     expect(new Set(seen.map(([, color]) => color)).size).toBe(labels.length);
   });
 });

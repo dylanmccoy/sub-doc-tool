@@ -2,13 +2,14 @@ import { DOMParser, type Element } from "@xmldom/xmldom";
 import type { Job } from "./assignments";
 import { Bookmarks, INDEX } from "./bookmarks";
 import type { Entry } from "./entry";
-import { BACK_TO_INDEX, HEADING_GAP, headingParts, NAME_STYLE, NO_PROOF, NOTES, plainLines, PROMPTS, SIGN_OFF_HEADER, toolFields } from "./entry-fields";
+import { BACK_TO_INDEX, DELETED_ABOUT, DELETED_PROOF, DELETED_TITLE, EARLIER_PROOF, HEADING_GAP, headingParts, NAME_STYLE, NO_PROOF, NOTES, plainLines, PROMPTS, SIGN_OFF_HEADER, toolFields } from "./entry-fields";
 import { writeIndex } from "./index-page";
 import { LeadError } from "./lead-error";
 import { readHeadingBookmark, readMarkerName, type SourceIds } from "./markers";
 import { isGone, readParagraphs, type Paragraph } from "./paragraphs";
 import { readRecord, RECORD_NAMESPACE, type SubDocRecord } from "./record";
 import { fingerprint } from "./screenshots";
+import type { SignOff } from "./sign-offs";
 import { Styles } from "./styles";
 import { attr, childElements, damaged, elements, findW, isW, valOf, W, WordFile } from "./word-file";
 
@@ -48,16 +49,6 @@ export interface Marker extends SourceIds {
   isCopy: boolean;
 }
 
-/** One line of a row's sign-offs, as people see it. A name or date that nobody filled in is empty. */
-export interface SignOff {
-  round: string;
-  job: Job;
-  name: string;
-  date: string;
-  /** The date Word has stored for it, such as "2026-10-06". Word doesn't always store one, and it can differ. */
-  storedDate?: string;
-}
-
 export interface FoundScreenshot {
   fingerprint: string;
   bytes: Uint8Array;
@@ -93,7 +84,10 @@ const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 const withWords = (lines: string[]) => lines.map((line) => line.trim()).filter(Boolean);
 const linesOf = (paragraphs: Paragraph[]) => withWords(paragraphs.flatMap(({ text }) => text.split("\n")));
 
-/** A heading and what follows it, up to the next one. The first section has no heading, and holds the index. */
+/**
+ * A heading and what follows it, up to the next one. The first section has no heading, and holds the index. The start of
+ * the deleted footnotes, above their first heading, has none either.
+ */
 interface Section {
   heading?: Paragraph;
   rows: Element[];
@@ -153,10 +147,11 @@ class BodyReader {
         if (!paragraphsOf.has(row)) sections.at(-1)!.rows.push(row);
         paragraphsOf.set(row, [...(paragraphsOf.get(row) ?? []), paragraph]);
       } else if (this.headingIds(paragraph).length > 0 || looksLikeHeading(paragraph)) sections.push({ heading: paragraph, rows: [], outsideRows: [] });
+      else if (oneLine(paragraph.text) === DELETED_TITLE) sections.push({ rows: [], outsideRows: [paragraph] });
       else sections.at(-1)!.outsideRows.push(paragraph);
     }
 
-    const index = this.indexLines();
+    const toolLines = [...this.indexLines(), DELETED_TITLE, DELETED_ABOUT];
     const rows: ReadRow[] = [];
     const outsideRows: Content[] = [];
     for (const section of sections) {
@@ -173,9 +168,9 @@ class BodyReader {
       };
       if (section.heading) outside(section.heading, otherText);
       for (const paragraph of section.outsideRows) {
-        const at = section.heading ? -1 : index.indexOf(oneLine(paragraph.text));
+        const at = section.heading ? -1 : toolLines.indexOf(oneLine(paragraph.text));
         // Each counts once, so that a name someone types is found even if the tool wrote it elsewhere in the index.
-        if (at >= 0) index.splice(at, 1);
+        if (at >= 0) toolLines.splice(at, 1);
         outside(paragraph, at >= 0 ? [] : paragraph.text.split("\n"));
       }
     }
@@ -186,9 +181,9 @@ class BodyReader {
   private indexLines(): string[] {
     const entries = this.record.footnotes.map((footnote): Entry => {
       const [{ cc, qc } = { cc: [], qc: [] }] = footnote.sources;
-      return { ...footnote, cc, qc, sources: [] };
+      return { ...footnote, cc, qc, sources: footnote.sources.map((source) => ({ ...source, screenshots: undefined })) };
     });
-    const xml = `<w:body xmlns:w="${W}">${writeIndex(entries, new Bookmarks(entries))}</w:body>`;
+    const xml = `<w:body xmlns:w="${W}">${writeIndex(entries, new Bookmarks(entries), this.record.round)}</w:body>`;
     return this.paragraphs(new DOMParser().parseFromString(xml, "text/xml").documentElement!).map(({ text }) => oneLine(text));
   }
 
@@ -338,7 +333,7 @@ function readLines(row: Element, paragraphs: Paragraph[], signOffs: Set<Element>
     }
     const isBelowSignOffs = cell !== undefined && cell === cellWithSignOffs;
     const startsWithName = valOf(findW(visible(p!).find((el) => isW(el, "r") && el.textContent), "rPr"), "rStyle") === NAME_STYLE;
-    return text.replace(NO_PROOF, "").split("\n").map((line, i) => ({ text: line, cell, isBelowSignOffs, startsWithName: startsWithName && i === 0 }));
+    return [NO_PROOF, EARLIER_PROOF, DELETED_PROOF].reduce((left, words) => left.replace(words, ""), text).split("\n").map((line, i) => ({ text: line, cell, isBelowSignOffs, startsWithName: startsWithName && i === 0 }));
   });
 }
 

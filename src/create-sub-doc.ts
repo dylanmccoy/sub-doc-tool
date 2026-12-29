@@ -1,13 +1,22 @@
 import { Assignments, type AssignmentInput } from "./assignments";
 import { readCustomFields } from "./custom-fields";
-import { readDraft } from "./draft-reader";
+import { readDraft, type Footnote } from "./draft-reader";
+import type { Entry } from "./entry";
+import type { Label } from "./labels";
 import { LeadError } from "./lead-error";
 import { footnoteId, sourceId } from "./markers";
+import { nextRound } from "./next-round";
+import { readSubDoc } from "./sub-doc-reader";
 import { writeSubDoc, type SubDocSettings } from "./sub-doc-writer";
 
 export interface CreateSubDocInput extends SubDocSettings {
   /** The bytes of the Word draft. They are never changed. */
   draft: Uint8Array;
+  /**
+   * The bytes of the current sub doc, to make the next round from it. They are never changed. The people and settings below
+   * are only for round 1, because a later round takes them from the current sub doc.
+   */
+  previousSubDoc?: Uint8Array;
   /** Who does the cite check. */
   cc?: AssignmentInput[];
   /** Who does the quote check. */
@@ -17,14 +26,21 @@ export interface CreateSubDocInput extends SubDocSettings {
 export interface SettingsCheck {
   /** What the lead has to fix before a sub doc can be made. */
   problems: string[];
-  /** Footnotes with nobody or more than one person for CC or QC, and assignments that look like mistakes. */
+  /**
+   * Footnotes with nobody or more than one person for CC or QC, and assignments that look like mistakes. It is always empty
+   * after round 1.
+   */
   assignmentWarnings: string[];
 }
 
 export interface CreateSubDocResult {
   /** The bytes of the new Word sub doc. */
   subDoc: Uint8Array;
+  round: number;
+  /** With the deleted footnotes. */
   entryCount: number;
+  /** How many footnotes have each label. It is empty in round 1. */
+  labels: Partial<Record<Label, number>>;
   /** Plain-language messages for the lead. */
   warnings: string[];
   /** See {@link SettingsCheck}. */
@@ -36,14 +52,11 @@ export interface CreateSubDocResult {
  * should see first, belongs in prepare, so that checkSettings shows it too.
  */
 export function createSubDoc(input: CreateSubDocInput): CreateSubDocResult {
-  const { entries, customFields, warnings, problems, assignmentWarnings } = prepare(input);
+  const { entries, round, settings, warnings, problems, assignmentWarnings } = prepare(input);
   if (problems.length > 0) throw new LeadError(problems.join("\n"));
-  return {
-    subDoc: writeSubDoc(entries, { showFullSentence: input.showFullSentence, customFields }),
-    entryCount: entries.length,
-    warnings,
-    assignmentWarnings,
-  };
+  const labels: CreateSubDocResult["labels"] = {};
+  for (const { change } of entries) if (change) labels[change.label] = (labels[change.label] ?? 0) + 1;
+  return { subDoc: writeSubDoc(entries, settings, round), round, entryCount: entries.length, labels, warnings, assignmentWarnings };
 }
 
 /** Does the first half of createSubDoc, to show the lead what it would find while they fill in the settings. */
@@ -52,8 +65,23 @@ export function checkSettings(input: CreateSubDocInput): SettingsCheck {
   return { problems, assignmentWarnings };
 }
 
-function prepare({ draft, cc = [], qc = [], customFields = [] }: CreateSubDocInput) {
+interface Prepared extends SettingsCheck {
+  entries: Entry[];
+  round: number;
+  settings: SubDocSettings;
+  warnings: string[];
+}
+
+function prepare({ draft, previousSubDoc, ...settings }: CreateSubDocInput): Prepared {
+  // The sub doc is read first, so that a mix-up of the two files is explained by its own message.
+  const previous = previousSubDoc && readSubDoc(previousSubDoc);
   const { footnotes, warnings } = readDraft(draft);
+  if (!previous) return { ...firstRound(footnotes, settings), warnings };
+  const next = nextRound(footnotes, previous);
+  return { ...next, settings: previous.record.settings, warnings: [...next.warnings, ...warnings], problems: [], assignmentWarnings: [] };
+}
+
+function firstRound(footnotes: Footnote[], { cc = [], qc = [], customFields = [], showFullSentence }: Omit<CreateSubDocInput, "draft">): Omit<Prepared, "warnings"> {
   const ccAssignments = new Assignments("CC", cc);
   const qcAssignments = new Assignments("QC", qc);
   const custom = readCustomFields(customFields);
@@ -67,8 +95,8 @@ function prepare({ draft, cc = [], qc = [], customFields = [] }: CreateSubDocInp
       cc: ccAssignments.peopleFor(note.number),
       qc: qcAssignments.peopleFor(note.number),
     })),
-    customFields: custom.names,
-    warnings,
+    round: 1,
+    settings: { showFullSentence, customFields: custom.names },
     problems: [...ccAssignments.problems, ...qcAssignments.problems, ...custom.problems],
     assignmentWarnings: [...ccAssignments.warningsFor(numbers), ...qcAssignments.warningsFor(numbers)],
   };

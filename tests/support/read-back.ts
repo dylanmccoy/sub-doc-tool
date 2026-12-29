@@ -17,7 +17,7 @@ export const NOBODY = "[Unassigned: type a name]";
 
 /** One row of an entry. */
 export interface SeenSource {
-  /** The footnote number beside the ATL, such as "FN 4". */
+  /** The footnote number beside the ATL, such as "FN 4" or "Old FN 4". */
   footnote: string;
   /** The lines of each field on the left side, by its name, in order. "FN 4 ATL" is under "ATL". */
   fields: Record<string, string[]>;
@@ -29,6 +29,8 @@ export interface SeenSource {
 export interface SeenEntry {
   /** Without its link back to the index. */
   heading: string;
+  /** The title of the section it is in, if it isn't with the footnotes of the draft. */
+  section?: string;
   /** The link in the heading, such as "[Back to index → Index]". */
   headingLink: string;
   /** The background color of the heading, if it has one. */
@@ -108,7 +110,7 @@ function readSource(row: Element, show: Show): SeenSource {
   for (const par of children(left, "p")) {
     const [label, ...runs] = all(par, "r");
     if (label && styleOf(label, "rStyle") === "FieldLabel") {
-      const [, number, name = ""] = /^(?:(FN \d+) (?=ATL$))?(.*)$/.exec(plainText(label))!;
+      const [, number, name = ""] = /^(?:((?:Old )?FN \d+) (?=ATL$))?(.*)$/.exec(plainText(label))!;
       footnote ||= number ?? "";
       if (name in fields) throw new Error(`Two fields named ${name}`);
       // A gap separates the name from the text.
@@ -126,20 +128,26 @@ function readSource(row: Element, show: Show): SeenSource {
 
 const blocksOf = (subDoc: Uint8Array) =>
   Array.from(all(part(subDoc, "word/document.xml"), "body")[0]!.childNodes as Iterable<Element>).filter((el) => el.localName !== "sectPr");
-const isEntryHeading = (block: Element) => block.localName === "p" && /^FN \d/.test(plainText(block));
+const isEntryHeading = (block: Element) => block.localName === "p" && /^(?:Old )?FN \d/.test(plainText(block));
 
 export function readBack(subDoc: Uint8Array, show: Show = {}): SeenEntry[] {
   const styles = new Map(all(part(subDoc, "word/styles.xml"), "style").map((s) => [s.getAttributeNS(W, "styleId"), s]));
   const entries: SeenEntry[] = [];
   const blocks = blocksOf(subDoc);
-  for (const block of blocks.slice(blocks.findIndex(isEntryHeading))) {
+  let section: string | undefined;
+  const first = blocks.findIndex((block) => isEntryHeading(block) || plainText(block) === "Deleted footnotes");
+  for (const [i, block] of blocks.slice(first).entries()) {
     const entry = entries.at(-1);
-    if (block.localName === "p") {
+    if (plainText(block) === "Deleted footnotes") section = plainText(block);
+    // One paragraph below the title says what the section is.
+    else if (section && plainText(blocks[first + i - 1]!) === section) continue;
+    else if (block.localName === "p") {
       const style = styles.get(styleOf(block, "pStyle"));
       if (!style || !val(all(style, "name")[0])?.startsWith("heading")) throw new Error(`Text outside an entry: ${plainText(block)}`);
       const has = (name: string) => all(block, name).length > 0 || all(style, name).length > 0;
       entries.push({
         heading: withoutLinks(block).map(plainText).join("").trimEnd(),
+        ...(section && { section }),
         headingLink: seenText(all(block, "r").filter((run) => isLink(run.parentNode)), { showLinks: true }),
         headingColor: all(block, "shd")[0]?.getAttributeNS(W, "fill") ?? null,
         inNavigation: has("outlineLvl"),
@@ -161,7 +169,7 @@ export function readIndex(subDoc: Uint8Array): (string | string[][][])[] {
   const blocks = blocksOf(subDoc);
   const lines = (el: Element) => children(el, "p").map((par) => seenText(all(par, "r"), { showLinks: true }));
   return blocks
-    .slice(0, blocks.findIndex(isEntryHeading))
+    .slice(0, blocks.findIndex((block) => isEntryHeading(block) || plainText(block) === "Deleted footnotes"))
     .map((block) => (block.localName === "p" ? plainText(block) : children(block, "tr").map((row) => children(row, "tc").map(lines))));
 }
 

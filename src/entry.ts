@@ -1,8 +1,8 @@
-import type { Job } from "./assignments";
 import type { Footnote } from "./draft-reader";
 import type { FormattedText } from "./formatted-text";
 import type { RecordedFootnote, RecordedSource } from "./record";
 import type { Screenshot } from "./screenshots";
+import { toSignOff, type SignOff } from "./sign-offs";
 
 export interface Entry extends Omit<Footnote, "sources">, Pick<RecordedFootnote, "id" | "change"> {
   sources: EntrySource[];
@@ -12,17 +12,16 @@ export interface Entry extends Omit<Footnote, "sources">, Pick<RecordedFootnote,
   qc: string[];
 }
 
-export interface EntrySource extends FormattedText, Pick<RecordedSource, "id"> {
+export interface EntrySource extends FormattedText, Pick<RecordedSource, "id" | "signOffs"> {
+  /** What people typed in the custom fields, in the order of the lead's settings. */
+  customFields?: string[];
   /** Goes on the right side of its row, in this order. */
   screenshots?: Screenshot[];
 }
 
-/** The sign-offs that each source asks for. A job with nobody assigned has one without a name. */
-export function signOffsOf({ cc, qc }: Pick<Entry, "cc" | "qc">): { job: Job; person: string }[] {
-  // Someone who is assigned with others signs off alone, so that it's clear who did the work.
-  const signOffs = (job: Job, people: string[]) => (people.length > 0 ? people : [""]).map((person) => ({ job, person }));
-  return [...signOffs("CC", cc), ...signOffs("QC", qc)];
-}
+/** The sign-offs in a source's row: its own, or a blank one for each person assigned to the entry. */
+export const signOffsOf = ({ cc, qc }: Pick<Entry, "cc" | "qc">, { signOffs }: Pick<EntrySource, "signOffs">, round: number): SignOff[] =>
+  signOffs ?? [...toSignOff(round, "CC", cc), ...toSignOff(round, "QC", qc)];
 
 export function atlOrWhyNot({ atl, fullSentence, formats }: Pick<Entry, "atl" | "fullSentence" | "formats">): FormattedText {
   if (atl) return { text: atl, formats: formats.atl };

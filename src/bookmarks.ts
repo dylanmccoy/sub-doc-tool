@@ -1,6 +1,7 @@
 import { findCrossReferences } from "./cross-references";
 import type { Entry } from "./entry";
 import { lines, slice, type FormattedText } from "./formatted-text";
+import { isDeleted } from "./labels";
 import { bookmark, formattedRuns, link } from "./markup";
 
 /** The name of the bookmark on the index's heading. */
@@ -29,10 +30,13 @@ export class Bookmarks {
   linkToEntry = (entry: Entry, runs: string) => link(this.nameOf(entry), runs);
   private nameOf = (entry: Entry) => `Entry_${this.ids.get(entry)}`;
 
-  /** The runs of each line of a text, with links where it refers to a footnote that has an entry. */
-  linkedLines(content: FormattedText): string[] {
-    const references = findCrossReferences(content.text).flatMap(({ start, end, footnote }) => {
-      const [entry, another] = this.entries.filter(({ number }) => number === footnote);
+  /**
+   * The runs of each line of a text in an entry, with links where it refers to a footnote that has an entry. The text of a
+   * deleted footnote has none, because its numbers are the ones of an earlier round.
+   */
+  linkedLines(content: FormattedText, from: Entry): string[] {
+    const references = (isDeleted(from) ? [] : findCrossReferences(content.text)).flatMap(({ start, end, footnote }) => {
+      const [entry, another] = this.entries.filter((one) => one.number === footnote && !isDeleted(one));
       return entry && !another ? [{ start, end, entry }] : [];
     });
     let lineStart = 0;

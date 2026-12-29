@@ -3,6 +3,7 @@ import type { Footnote } from "./draft-reader";
 import type { FormattedText } from "./formatted-text";
 import type { Change } from "./labels";
 import { LeadError } from "./lead-error";
+import type { SignOff } from "./sign-offs";
 
 /** The namespace that tells the record apart from other data in a Word file. It must never change. */
 export const RECORD_NAMESPACE = "urn:sub-doc-tool:record";
@@ -16,7 +17,7 @@ export interface SubDocRecord {
   toolVersion: string;
   round: number;
   settings: { showFullSentence: boolean; customFields: string[] };
-  /** The skeleton, in the order of the entries. */
+  /** The skeleton, in the order of the entries. The deleted footnotes of every earlier round come last. */
   footnotes: RecordedFootnote[];
 }
 
@@ -34,6 +35,8 @@ export interface RecordedSource extends FormattedText {
   /** The people assigned when the round was created. The visible sign-offs say who really did the work. */
   cc: string[];
   qc: string[];
+  /** The sign-offs the tool wrote in its row. Without them, it wrote a blank one for each person assigned. */
+  signOffs?: SignOff[];
   /** The fingerprint of each screenshot the tool put in the source's row, in order. */
   screenshots: string[];
 }
