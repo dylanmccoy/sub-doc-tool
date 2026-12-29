@@ -5,14 +5,11 @@ const NEVER_LAST = setOf(
   "v vs cf Cf e.g E.g i.e I.e Mr Mrs Ms Dr Prof Profs Messrs Hon Sen Sens Gov Capt Lt Sgt Col Maj Cmdr Supt Amb St rel nom",
 );
 
-/** These are abbreviations in front of a number, as in "No. 5" or "art. IV". Several are also ordinary words. */
-const BEFORE_NUMBER = setOf(
-  "no No nos Nos art Art arts Arts sec Sec secs Secs ch Ch chs cl Cl cls pt Pt pts para Para paras fig Fig figs " +
-    "vol Vol vols app App ex Ex tit Tit bk Bk amend Amend amends pp n nn illus col cols " +
-    "subd subds reg regs sched scheds div subsec",
+/** These are abbreviations in front of a number or letter, as in "No. 5" or "art. IV". Several are also ordinary words. */
+const REFERENCE = setOf(
+  "no nos art arts sec secs ch chs cl cls pt pts para paras fig figs vol vols app apps ex exs tit bk amend amends " +
+    "pp n nn illus col cols subd subds reg regs sched scheds div subch subpt subsec",
 );
-/** Of those, the ones that come before a number but never before a letter, as in "art. A". */
-const NOT_BEFORE_LETTER = setOf("no No nos Nos art Art arts Arts");
 
 /** These can be the last word of a sentence too. Mostly from legal citations: courts, places, journals, companies. */
 const SOMETIMES_LAST = setOf(
@@ -52,7 +49,15 @@ const STARTER = new RegExp(
 /** Names a part of something by letter, as in "Exhibit A", so the letter isn't an initial. */
 const LETTERED = /(?:Part|Exhibit|Appendix|Section|Article|Title|Chapter|Class|Type|Model|Phase|Group|Table|Figure)\s+\p{L}$/u;
 
-const NUMBER_FOLLOWS = /^(?:§|\S*\d)/;
+/** A number or letter that a reference points to: "§ 5", "LV-12", "IV" or "B", but not the "U" of "U.S.". */
+const POINTS_TO = /^(?:§|\S*\d|(?:[IVXLC]+|\p{Lu})(?![\p{L}'’]|\.\p{Lu}))/u;
+/** "The answer was no. I left" and "a work of art. A lamp glowed" are ordinary sentence ends. */
+const ORDINARY_END = /(?<![\p{L}\p{N}])(?:no\. [AI]|arts?\. A)\s+\p{Ll}/iu;
+
+/** Short capitals after an ordinary word are an acronym, as in "the INS" or "5 AM". "SEC" is one unless a word in capitals is before it. */
+const ACRONYM = /(?<![\p{L}\p{N}'’.])(?:\p{Ll}[\p{L}'’-]*\s+\p{Lu}{2,4}|\d+\s+AM|(?<!\p{Lu}{2}\s+)SEC)$/u;
+
+const titleCase = (word: string) => (/^[\p{Lu}']{2,}$/u.test(word) ? word[0] + word.slice(1).toLowerCase() : word);
 
 /** Includes plurals, such as "Labs". */
 const canBeLast = (word: string) =>
@@ -61,33 +66,41 @@ const canBeLast = (word: string) =>
 /** Whether the next word is itself an abbreviation that can't start a sentence, as in "Zorbs. Corp." */
 function abbreviationFollows(after: string): boolean {
   const next = /^(\p{Lu}[\p{L}'’]+)\./u.exec(after)?.[1];
-  return next !== undefined && canBeLast(next) && !/^(?:Id|Ibid|Gen|Rep|Rev)$/.test(next);
+  return next !== undefined && canBeLast(titleCase(next)) && !/^(?:Id|Ibid|Gen|Rep|Rev)$/i.test(next);
 }
 
-/** Whether the period between these two pieces of text belongs to an abbreviation instead of ending a sentence. */
+/**
+ * Whether the period between these two pieces of text belongs to an abbreviation instead of ending a sentence. What
+ * follows decides which question to ask about the word. Each answer can only keep the sentence whole, so a word that
+ * looks ordinary in one place never hides a citation in another.
+ */
 export function isAbbreviation(before: string, after: string): boolean {
   const written = /[\p{L}\p{M}\p{N}.'’]*$/u.exec(before)![0].replaceAll("’", "'").replace(/^['.]+/, "");
-  if (/\d/.test(written)) return false; // "1990s", "5th" and "10b" are not shortened.
-  const inCapitals = written.length > 1 && /^[\p{Lu}']+$/u.test(written); // "CONST."
-  const word = inCapitals && written !== "SEC" ? written[0] + written.slice(1).toLowerCase() : written;
-
+  const word = titleCase(written);
   if (NEVER_LAST.has(word)) return true;
-  if (BEFORE_NUMBER.has(word)) {
-    if (NUMBER_FOLLOWS.test(after) || /^[IVXLC]+(?![\p{L}'’])/u.test(after)) return true;
-    if (!NOT_BEFORE_LETTER.has(word) && /^\p{Lu}(?![\p{L}'’])/u.test(after)) return true;
-  }
-  const abbreviated =
+
+  const isAcronym = ACRONYM.test(before);
+
+  // Before a number or letter: "SEC. 5", "art. IV", "app. B"
+  const isOrdinaryEnd = ORDINARY_END.test(`${written}. ${after}`) || (isAcronym && STARTER.test(after)); // "the SEC. A court"
+  if (REFERENCE.has(written.toLowerCase()) && POINTS_TO.test(after) && !isOrdinaryEnd) return true;
+
+  // An unknown name, or the "2d" in "2d. Cir.", is most likely part of a citation before another abbreviation or a
+  // number, because sentences rarely start with those. One that starts with a volume, as in "42 U.S.C.", is the exception.
+  const isOrdinal = /\d(?:st|nd|rd|d|th)$/i.test(written);
+  if ((/^\p{Lu}\p{L}/u.test(written) || isOrdinal) && abbreviationFollows(after)) return true;
+  const isName = /^\p{Lu}\p{Ll}/u.test(written) || (word !== written && !isAcronym);
+  if ((isName || isOrdinal) && /^[§\d]/.test(after) && !/^\d+\s+\p{Lu}/u.test(after)) return true;
+
+  // Before anything else, only a known abbreviation or the shape of one counts.
+  if (STARTER.test(after) || /\d/.test(written) || (isAcronym && /^\p{Lu}\p{Ll}/u.test(after))) return false;
+  return (
     canBeLast(word) ||
     // Initials, "U.S." and "p.m."
     (/(?:^|\.)\p{L}$/u.test(word) && !LETTERED.test(before)) ||
     // Shortened in the middle, as in "Int'l" and "Comm'rs", but not "Lamp's" or "Can't"
     /^\p{Lu}\p{Ll}*(?!n't)\p{Ll}'(?!(?:s|re|ve|ll|d|m)$)\p{Ll}+$/u.test(word) ||
     // No vowels, as in "Mfg.", but not "FTC".
-    (!inCapitals && /^[b-df-hj-np-tv-xz]{2,}$/i.test(word));
-  if (abbreviated) return !STARTER.test(after);
-
-  // An unknown name in front of a number is most likely a citation, because sentences rarely start with a number. One
-  // that starts with a volume, as in "42 U.S.C.", is the exception.
-  const isName = /^\p{Lu}\p{Ll}/u.test(written);
-  return isName && (abbreviationFollows(after) || (NUMBER_FOLLOWS.test(after) && !/^\d+\s+\p{Lu}/u.test(after)));
+    (word === written && /^[b-df-hj-np-tv-xz]{2,}$/i.test(word))
+  );
 }
