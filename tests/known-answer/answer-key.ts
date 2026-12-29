@@ -30,8 +30,11 @@ export interface AnsweredFootnote extends Omit<Footnote, "sources"> {
   /** For a new footnote that was split off another: that footnote's round 1 number. */
   splitFrom?: number;
   label: Label;
-  /** Why Unsure is acceptable too. Without this, Unsure is wrong. An Unsure footnote needs all new sign-offs. */
-  unsureIsFineBecause?: string;
+  /**
+   * Set when Unsure is acceptable too, with the round 1 footnotes it may then be matched to. Without this, Unsure is
+   * wrong. An Unsure footnote needs new sign-offs on every source.
+   */
+  orUnsure?: { because: string; previous: number[] };
   /** What was done to it. */
   change: string;
 }

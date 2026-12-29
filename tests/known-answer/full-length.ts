@@ -40,16 +40,20 @@ export function privateFolder(): string {
 }
 
 /** The article with 210 footnotes, if it is on this computer. */
-export function findLocalArticle(): Uint8Array | undefined {
-  const folder = `${privateFolder()}/test-articles`;
+export function findLocalArticle(folder = `${privateFolder()}/test-articles`): Uint8Array | undefined {
   if (!existsSync(folder)) return undefined;
   return readdirSync(folder, { recursive: true, encoding: "utf8" })
     .filter((name) => name.endsWith(".docx"))
     .map((name) => new Uint8Array(readFileSync(`${folder}/${name}`)))
-    .find((docx) => {
-      const document = strFromU8(unzipSync(docx)["word/document.xml"]!);
-      return document.split("<w:footnoteReference ").length - 1 === ARTICLE_FOOTNOTES;
-    });
+    .find((docx) => countFootnotes(docx) === ARTICLE_FOOTNOTES);
+}
+
+function countFootnotes(docx: Uint8Array): number {
+  try {
+    return strFromU8(unzipSync(docx)["word/document.xml"]!).split("<w:footnoteReference ").length - 1;
+  } catch {
+    return 0; // Not a Word file, such as the "~$" file Word makes while a document is open.
+  }
 }
 
 interface Note {
@@ -84,7 +88,7 @@ interface Outcome {
   from: number[];
   sources: AnsweredSource[];
   splitFrom?: number;
-  unsureIsFineBecause?: string;
+  orUnsure?: { because: string; previous: number[] };
 }
 
 const REFERENCE = /(?<=\(n )\d+(?=[),;])/g;
@@ -123,6 +127,7 @@ export function splitWhenCertain(btl: string): string[] | undefined {
 const INVENTED = {
   sentence: "Lanterns were taxed in much the same way.",
   phrase: " in most towns",
+  ending: "was left for the harbor council and the keepers of lanterns to settle among themselves",
   sources: ["Lantern Act of 1802, s 4", "Harbor Town Ledger (1803) 14", "Wick Rules (1808) 3", "Glass Duty Order (1806) 7"],
 };
 
@@ -193,6 +198,8 @@ export function makeFullLengthPair(article: Uint8Array): KnownAnswerPair {
     const length = paragraphText(text).length;
     runsBetween(text, leadingSpace(text), length).forEach(remove);
     childrenOf(element).slice(1).forEach(remove);
+    // Word's ID for the paragraph belongs to the original.
+    for (const name of ["paraId", "textId"]) text.removeAttribute(`w14:${name}`);
     footnotesRoot.appendChild(element);
     return { id, mark, text };
   };
@@ -282,14 +289,14 @@ export function makeFullLengthPair(article: Uint8Array): KnownAnswerPair {
     record(note, { label: "Changed", change: "Footnote rewritten on the same sentence", sources });
   }
   {
-    const note = take((n) => n.ownSentence && canAddPhrase(n) && replaceable(n));
+    const note = take((n) => n.ownSentence && replaceable(n) && secondHalfOfSentence(n) !== undefined);
     const sources = [invented(1)];
-    addPhrase(note, false);
+    replaceText(note.paragraph, ...secondHalfOfSentence(note)!, INVENTED.ending);
     rewrite(note, sources);
     record(note, {
       label: "Changed",
-      change: "Footnote rewritten, and words added to the sentence",
-      unsureIsFineBecause: "The footnote is completely different and its sentence changed too.",
+      change: "Footnote rewritten, and half of the sentence reworded",
+      orUnsure: { because: "The footnote is completely different, and so is half of its sentence.", previous: [note.number] },
       sources,
     });
   }
@@ -518,6 +525,18 @@ function lastRunBefore(note: Note): Element {
 }
 
 const canAddPhrase = (note: Note) => / \p{L}+\.$/u.test(paragraphText(lastRunBefore(note)));
+/** Where the second half of a note's sentence is, up to its period, if the sentence is long enough to keep a first half. */
+function secondHalfOfSentence(note: Note): [from: number, to: number] | undefined {
+  const sibling = (node: typeof note.mark.previousSibling): Element[] =>
+    node ? [...sibling(node.previousSibling), ...(node.nodeType === 1 ? [node as Element] : [])] : [];
+  const before = sibling(note.mark.previousSibling).map(paragraphText).join("");
+  // Stopping at any punctuation may find less than the whole sentence, but never more.
+  const ending = /[^.?!:;]*\.$/.exec(before)![0];
+  const words = [...ending.matchAll(/\S+/g)];
+  if (words.length < 12 || words.length > 30) return undefined;
+  return [before.length - ending.length + words[Math.floor(words.length / 2)]!.index, before.length - 1];
+}
+
 const canChangePage = (source: string) => /(?:\s|–)\d+\.$/.test(source);
 
 /** Splits the run before a mark around a match, and returns the run with just the match. */
@@ -569,7 +588,9 @@ function makeComments(take: (fits: (note: Note) => boolean) => Note, document: P
     resolved: false,
     ...extra,
   });
-  const [kept, dropped, added] = [take(() => true), take(() => true), take(() => true)] as const;
+  // Each on a sentence with no other footnote, so that it belongs in exactly one entry.
+  const alone = (note: Note) => note.ownSentence;
+  const [kept, dropped, added] = [take(alone), take(alone), take(alone)] as const;
   const attach = (note: Note, id: number, replyTo?: number) => {
     note.mark.parentNode!.insertBefore(make(document, commentStart(id)), note.mark);
     const answered = within(document, "commentReference").find((el) => el.getAttributeNS(W, "id") === String(replyTo));

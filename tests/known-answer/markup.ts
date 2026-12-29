@@ -34,7 +34,8 @@ export interface Answer {
   /** The round 1 footnotes it matches, if not the one with the same name. */
   from?: string[];
   splitFrom?: string;
-  unsureIsFineBecause?: string;
+  /** Why Unsure is acceptable too. It would match the same footnote, or for a split, the one it was split from. */
+  orUnsureBecause?: string;
   /**
    * For each source in turn, "2" for the footnote's second source in round 1, "name.2" for one from another footnote,
    * or "new". A "*" means that it needs new sign-offs. Needed only for Changed: the other labels allow one answer.
@@ -66,7 +67,9 @@ export function buildPair({ round1, round2, answers, deleted }: PairText): Known
       previous: from.map(oldNumber),
       ...(answer.splitFrom && { splitFrom: oldNumber(answer.splitFrom) }),
       label: answer.label,
-      ...(answer.unsureIsFineBecause && { unsureIsFineBecause: answer.unsureIsFineBecause }),
+      ...(answer.orUnsureBecause && {
+        orUnsure: { because: answer.orUnsureBecause, previous: (answer.splitFrom ? [answer.splitFrom] : from).map(oldNumber) },
+      }),
       change: answer.change,
       sources: sources.map((text, i): AnsweredSource => {
         const [, source, star] = /^(.*?)(\*?)$/.exec(plan[i]!)!;

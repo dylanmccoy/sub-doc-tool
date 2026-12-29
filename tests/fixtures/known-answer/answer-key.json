@@ -162,7 +162,7 @@
         "sentence": "Fines were rare.",
         "atl": "Fines were rare.",
         "sources": [
-          "Fine Book 2 (1845);",
+          "Fine Book of the Harbor Court 2 (1845);",
           "Treasurer's Summary 8 (1846)."
         ]
       },
@@ -630,7 +630,12 @@
           12
         ],
         "label": "Changed",
-        "unsureIsFineBecause": "The sentence and the footnote were both partly reworded, so it could be an edit or a replacement.",
+        "orUnsure": {
+          "because": "The sentence and the footnote were both partly reworded, so it could be an edit or a replacement.",
+          "previous": [
+            12
+          ]
+        },
         "change": "Sentence and footnote both reworded",
         "sources": [
           {
@@ -850,11 +855,16 @@
           19
         ],
         "label": "Changed",
-        "unsureIsFineBecause": "Each half has one of the two sources, so either could be the old footnote.",
-        "change": "Split in half",
+        "orUnsure": {
+          "because": "Each part has one of the two sources, so it isn't certain which one is the old footnote.",
+          "previous": [
+            19
+          ]
+        },
+        "change": "Split in two; the longer of its two sources stayed",
         "sources": [
           {
-            "text": "Fine Book 2 (1845).",
+            "text": "Fine Book of the Harbor Court 2 (1845).",
             "previous": {
               "footnote": 19,
               "source": 1
@@ -870,7 +880,12 @@
         "previous": [],
         "splitFrom": 19,
         "label": "New",
-        "unsureIsFineBecause": "Each half has one of the two sources, so either could be the old footnote.",
+        "orUnsure": {
+          "because": "Each part has one of the two sources, so it isn't certain which one is the old footnote.",
+          "previous": [
+            19
+          ]
+        },
         "change": "Split off the footnote before it",
         "sources": [
           {

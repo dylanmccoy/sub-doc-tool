@@ -31,18 +31,28 @@ const isDeleted = (el: Element) => el.localName === "del" || el.localName === "m
 export const parsePart = (docx: Uint8Array, name: string): Element =>
   new DOMParser().parseFromString(strFromU8(unzipSync(docx)[name]!), "text/xml").documentElement!;
 
-function readParagraph(p: Element): { chars: Char[]; marks: { id: string; offset: number }[] } {
+interface ReadParagraph {
+  chars: Char[];
+  marks: { id: string; offset: number }[];
+  /** Where each comment starts and ends, by its ID. */
+  places: Map<string, { from: number; to: number }>;
+}
+
+function readParagraph(p: Element): ReadParagraph {
   const chars: Char[] = [];
+  const places: ReadParagraph["places"] = new Map();
   const marks: { id: string; offset: number }[] = [];
   const visit = (el: Element, format: string) => {
     if (isDeleted(el)) return;
     if (el.localName === "footnoteReference") marks.push({ id: el.getAttributeNS(W, "id")!, offset: chars.length });
+    if (el.localName === "commentRangeStart") places.set(el.getAttributeNS(W, "id")!, { from: chars.length, to: chars.length });
+    if (el.localName === "commentRangeEnd") places.get(el.getAttributeNS(W, "id")!)!.to = chars.length;
     const text = el.localName === "t" ? el.textContent! : SHOWN[el.localName!];
     if (text) chars.push(...Array.from(text, (character) => ({ text: character, format })));
     else for (const c of children(el)) visit(c, el.localName === "r" ? formatOf(el) : format);
   };
   for (const c of children(p)) if (c.localName !== "pPr") visit(c, "");
-  return { chars, marks };
+  return { chars, marks, places };
 }
 
 function formatOf(run: Element): string {
@@ -70,6 +80,46 @@ export function readFootnotes(docx: Uint8Array): SeenFootnote[] {
   };
   visit(parsePart(docx, "word/document.xml"));
   return footnotes;
+}
+
+export interface SeenComment {
+  durableId: string;
+  author: string;
+  date: string;
+  text: string;
+  replyTo?: string;
+  resolved: boolean;
+  /** The paragraph it is in, and the part of its text that is commented. */
+  paragraph: string;
+  from: number;
+  to: number;
+}
+
+/** Reads every comment, in the order Word stores them. */
+export function readComments(docx: Uint8Array): SeenComment[] {
+  const named = (part: string, name: string) => Array.from(parsePart(docx, part).getElementsByTagName(name));
+  const paraIdOf = (comment: Element) => children(comment).at(-1)!.getAttribute("w14:paraId");
+  const durableIds = new Map(named("word/commentsIds.xml", "w16cid:commentId").map((el) => [el.getAttribute("w16cid:paraId"), el.getAttribute("w16cid:durableId")!]));
+  const extended = new Map(named("word/commentsExtended.xml", "w15:commentEx").map((el) => [el.getAttribute("w15:paraId"), el]));
+  const places = new Map<string, { paragraph: string; from: number; to: number }>();
+  for (const p of named("word/document.xml", "w:p")) {
+    if (p.getElementsByTagName("w:commentRangeStart").length === 0) continue;
+    const { chars, places: found } = readParagraph(p);
+    for (const [id, { from, to }] of found) places.set(id, { paragraph: textOf(chars), from, to });
+  }
+  return named("word/comments.xml", "w:comment").map((comment) => {
+    const more = extended.get(paraIdOf(comment))!;
+    const parent = more.getAttribute("w15:paraIdParent");
+    return {
+      durableId: durableIds.get(paraIdOf(comment))!,
+      author: comment.getAttribute("w:author")!,
+      date: comment.getAttribute("w:date")!,
+      text: Array.from(comment.getElementsByTagName("w:t"), (t) => t.textContent).join(""),
+      ...(parent && { replyTo: durableIds.get(parent)! }),
+      resolved: more.getAttribute("w15:done") === "1",
+      ...places.get(comment.getAttribute("w:id")!)!,
+    };
+  });
 }
 
 export const textOf = (chars: Char[]) => chars.map((c) => c.text).join("");

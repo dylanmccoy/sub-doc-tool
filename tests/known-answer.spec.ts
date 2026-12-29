@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { strFromU8, unzipSync } from "fflate";
 import { readDraft } from "../src/draft-reader";
@@ -6,7 +8,7 @@ import type { AnsweredFootnote, KnownAnswerPair } from "./known-answer/answer-ke
 import { findLocalArticle, makeFullLengthPair, splitWhenCertain } from "./known-answer/full-length";
 import { invented } from "./known-answer/invented";
 import { buildPair } from "./known-answer/markup";
-import { parsePart, readFootnotes, textOf } from "./known-answer/read-draft-text";
+import { parsePart, readComments, readFootnotes, textOf } from "./known-answer/read-draft-text";
 import { crossReferences, deriveAnswers, readAll, withoutEnding } from "./known-answer/rules";
 
 const btlOf = (footnote: { sources: string[] }) => footnote.sources.join(" ");
@@ -51,6 +53,49 @@ function describePair(getPair: () => KnownAnswerPair) {
       const place = (durableId: string) => marks.indexOf(written[comments.findIndex((comment) => comment.durableId === durableId)]!);
       for (const { durableId, replyTo } of comments) if (replyTo) expect(place(durableId)).toBeGreaterThan(place(replyTo));
     }
+  });
+
+  test("the key gives every comment as the draft has it, under each footnote whose sentence it touches", () => {
+    const { round1, round2, key } = getPair();
+    for (const [docx, { comments }] of [[round1, key.round1], [round2, key.round2]] as const) {
+      const sentences = readDraft(docx).footnotes.map(({ fullSentence }) => fullSentence);
+      const attached = readFootnotes(docx).map(({ paragraph, offset }, i) => {
+        const text = textOf(paragraph);
+        const start = text.lastIndexOf(sentences[i]!, offset);
+        return { paragraph: text, start, end: start + sentences[i]!.length };
+      });
+      const seen = readComments(docx).map(({ paragraph, from, to, ...comment }) => ({
+        ...comment,
+        words: paragraph.slice(from, to),
+        footnotes: attached.flatMap((s, i) => (s.paragraph === paragraph && s.start <= to && from <= s.end ? [i + 1] : [])),
+      }));
+      expect(comments).toEqual(seen);
+    }
+  });
+
+  test("Unsure is fine only where the edit really is ambiguous, and names the footnote it may match", () => {
+    const { round1, round2, key } = getPair();
+    const words = (text: string): string[] => text.match(/[\p{L}\p{N}]+/gu) ?? [];
+    const alike = (a: string, b: string) => {
+      const shared = words(a).filter((word) => words(b).includes(word)).length;
+      return (2 * shared) / (words(a).length + words(b).length);
+    };
+    const [before, after] = [readDraft(round1).footnotes, readDraft(round2).footnotes];
+    const ambiguous = key.round2.footnotes.filter(({ orUnsure }) => orUnsure);
+    expect(ambiguous).not.toEqual([]);
+    for (const { number, orUnsure } of ambiguous) {
+      const [now, old] = [after[number - 1]!, before[orUnsure!.previous[0]! - 1]!];
+      const [btl, sentence] = [alike(now.btl, old.btl), alike(now.fullSentence, old.fullSentence)];
+      expect(btl, `footnote ${number}: the BTL is too alike to be ambiguous`).toBeLessThan(0.8);
+      // With a completely new BTL, the spec calls it Changed if the sentence is the same.
+      if (btl < 0.3) expect(sentence, `footnote ${number}: the sentence is too alike to be ambiguous`).toBeLessThan(0.8);
+    }
+  });
+
+  test("no two paragraphs in the footnotes share an ID", () => {
+    const { round2 } = getPair();
+    const ids = Array.from(parsePart(round2, "word/footnotes.xml").getElementsByTagName("w:p")).flatMap((p) => p.getAttribute("w14:paraId") ?? []);
+    expect(new Set(ids).size).toBe(ids.length);
   });
 
   test("every source is matched within its own footnote, and never missed", () => {
@@ -197,6 +242,18 @@ test.describe("the full-length pair lists sources one by one only when it is pla
     ["Lamp (n 3; Wick (n 5).", undefined],
   ];
   for (const [btl, sources] of cases) test(btl, () => expect(splitWhenCertain(btl)).toEqual(sources));
+});
+
+test("looking for the local article passes over files it can't read, such as the one Word makes while a file is open", () => {
+  const folder = mkdtempSync(join(tmpdir(), "articles-"));
+  try {
+    writeFileSync(join(folder, "~$article.docx"), "Editor A");
+    writeFileSync(join(folder, "notes.docx"), "not a Word file");
+    expect(findLocalArticle(folder)).toBeUndefined();
+    expect(findLocalArticle(join(folder, "missing"))).toBeUndefined();
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
 });
 
 test.describe("the full-length pair, made from the local article", () => {
