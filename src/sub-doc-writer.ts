@@ -139,12 +139,13 @@ function entry(one: Entry, { showFullSentence = true, customFields = [] }: SubDo
   const rows = sources.map((source, i) => {
     const citation = trim(source);
     const left =
-      field(i === 0 ? "ATL" : `FN ${number} ATL`, orWhyNot(atl, formats.atl, whyNoAtl), "ATL") +
+      // The number is on every row, because a tall screenshot can push a row to a page without the heading.
+      field(`FN ${number} ATL`, orWhyNot(atl, formats.atl, whyNoAtl), "ATL") +
       (i === 0 ? field("BTL", orWhyNot(btl, formats.btl, noBtl)) : "") +
       (showFullSentence && fullSentence !== atl ? field("Full sentence", { text: fullSentence, formats: formats.fullSentence }) : "") +
       field(`Source ${i + 1} of ${sources.length}`, orWhyNot(citation.text, citation.formats, noBtl), "Citation") +
       signOffTable(one, controls) +
-      [...customFields, "Notes"].map((name) => field(name)).join("");
+      [...customFields, "Notes"].map((name) => field(name, undefined, "ToFillIn")).join("");
     const right = paragraph(run("No proof yet. Paste the screenshot over this line.", {}), "NoProof");
     return `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cell(SIDES[0]!, left)}${cell(SIDES[1]!, right)}</w:tr>`;
   });
@@ -161,6 +162,7 @@ const styles = `<w:styles xmlns:w="${W}">
 <w:style w:type="paragraph" w:customStyle="1" w:styleId="ATL"><w:name w:val="ATL"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="60" w:after="60"/></w:pPr><w:rPr><w:sz w:val="26"/><w:szCs w:val="26"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:customStyle="1" w:styleId="Citation"><w:name w:val="Citation"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="200"/></w:pPr><w:rPr><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:customStyle="1" w:styleId="SignOff"><w:name w:val="Sign-off"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="40" w:after="40"/></w:pPr></w:style>
+<w:style w:type="paragraph" w:customStyle="1" w:styleId="ToFillIn"><w:name w:val="To Fill In"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="120"/></w:pPr></w:style>
 <w:style w:type="paragraph" w:customStyle="1" w:styleId="NoProof"><w:name w:val="No Proof"/><w:basedOn w:val="Normal"/><w:qFormat/><w:rPr><w:color w:val="A61C1C"/></w:rPr></w:style>
 <w:style w:type="character" w:customStyle="1" w:styleId="FieldLabel"><w:name w:val="Field Label"/><w:qFormat/><w:rPr><w:b/><w:color w:val="595959"/><w:sz w:val="18"/><w:szCs w:val="18"/></w:rPr></w:style>
 <w:style w:type="character" w:customStyle="1" w:styleId="WhatChanged"><w:name w:val="What Changed"/><w:qFormat/><w:rPr><w:b w:val="0"/><w:color w:val="444444"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:style>

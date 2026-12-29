@@ -33,12 +33,14 @@ test("a draft becomes a sub doc with one entry per numbered footnote, in article
   expect(seen.map(({ sources }) => sources)).toEqual([
     [
       {
+        footnote: "FN 1",
         fields: { ATL: ["Lanterns were taxed by weight."], BTL: ["First note."], "Source 1 of 1": ["First note."], Notes: [""] },
         ...UNTOUCHED,
       },
     ],
     [
       {
+        footnote: "FN 2",
         fields: {
           ATL: ["Few towns objected"],
           BTL: ["Second & last <notice>."],
@@ -51,6 +53,7 @@ test("a draft becomes a sub doc with one entry per numbered footnote, in article
     ],
     [
       {
+        footnote: "FN 3",
         fields: { ATL: ["The tax ended in 1911."], BTL: ["Third note."], "Source 1 of 1": ["Third note."], Notes: [""] },
         ...UNTOUCHED,
       },

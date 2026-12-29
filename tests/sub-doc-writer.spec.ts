@@ -34,6 +34,7 @@ test("a source has its text, sign-offs and room for notes on the left, and room 
   const [seen] = readBack(writeSubDoc([entry(1, "Lamps glow.", "First.\nSecond.")]));
   expect(seen!.sources.map(({ fields, ...rest }) => ({ fields: Object.entries(fields), ...rest }))).toEqual([
     {
+      footnote: "FN 1",
       fields: [
         ["ATL", ["Lamps glow."]],
         ["BTL", ["First.", "Second."]],
@@ -62,7 +63,7 @@ test("every source repeats the ATL and the full sentence, and only the first has
       ["Notes", [""]],
     ],
     [
-      ["FN 4 ATL", ["Lamps glow"]],
+      ["ATL", ["Lamps glow"]],
       ["Full sentence", ["Lamps glow and dim."]],
       ["Source 2 of 3", ["Wick 5;"]],
       ["Topic", [""]],
@@ -70,7 +71,7 @@ test("every source repeats the ATL and the full sentence, and only the first has
       ["Notes", [""]],
     ],
     [
-      ["FN 4 ATL", ["Lamps glow"]],
+      ["ATL", ["Lamps glow"]],
       ["Full sentence", ["Lamps glow and dim."]],
       ["Source 3 of 3", ["Oil 6."]],
       ["Topic", [""]],
@@ -78,6 +79,7 @@ test("every source repeats the ATL and the full sentence, and only the first has
       ["Notes", [""]],
     ],
   ]);
+  expect(seen!.sources.map(({ footnote }) => footnote)).toEqual(["FN 4", "FN 4", "FN 4"]);
   expect(seen!.sources.map(({ proof }) => proof)).toEqual([[NO_PROOF], [NO_PROOF], [NO_PROOF]]);
 });
 

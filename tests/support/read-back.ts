@@ -14,7 +14,9 @@ export interface SeenSignOff {
 
 /** One row of an entry. */
 export interface SeenSource {
-  /** The lines of each field on the left side, by its name, in order. */
+  /** The footnote number beside the ATL, such as "FN 4". */
+  footnote: string;
+  /** The lines of each field on the left side, by its name, in order. "FN 4 ATL" is under "ATL". */
   fields: Record<string, string[]>;
   signOffs: SeenSignOff[];
   /** The lines on the right side. */
@@ -64,11 +66,13 @@ function readSource(row: Element, showFormatting: boolean): SeenSource {
   const [left, right, ...more] = children(row, "tc");
   if (!left || !right || more.length > 0) throw new Error("A source's row doesn't have two sides");
   const fields: Record<string, string[]> = {};
+  let footnote = "";
   let field: string[] | undefined;
   for (const par of children(left, "p")) {
     const [label, ...runs] = all(par, "r");
     if (label && styleOf(label, "rStyle") === "FieldLabel") {
-      const name = plainText(label);
+      const [, number, name = ""] = /^(?:(FN \d+) (?=ATL$))?(.*)$/.exec(plainText(label))!;
+      footnote ||= number ?? "";
       if (name in fields) throw new Error(`Two fields named ${name}`);
       // A gap separates the name from the text.
       field = fields[name] = [seenText(runs, showFormatting).replace(/^ {2}/, "")];
@@ -80,7 +84,7 @@ function readSource(row: Element, showFormatting: boolean): SeenSource {
     if (header?.join() !== "Round,Job,Who,Date done") throw new Error(`Not a sign-off table: ${header?.join()}`);
     return rows.map(([round, job, who, date]) => ({ round: round!, job: job!, who: who!, date: date! }));
   });
-  return { fields, signOffs, proof: children(right, "p").map((par) => seenText(all(par, "r"), showFormatting)) };
+  return { footnote, fields, signOffs, proof: children(right, "p").map((par) => seenText(all(par, "r"), showFormatting)) };
 }
 
 /** With showFormatting, formatted words look like "{i:See} {b smallCaps:Ledger}", in Word's own names. */
