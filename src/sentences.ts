@@ -38,8 +38,8 @@ export function attachedText(paragraph: string, marks: number[]): AttachedText[]
   });
 }
 
-// Punctuation, any closing quotes or brackets, then what could start a sentence.
-const POSSIBLE_END = /[.?!]["'”’)\]]*(\s*)(?=["'“‘([]*[\p{Lu}\d])/gu;
+// Punctuation, any closing quotes or brackets, then what could start a sentence, such as "The", "42", "§ 5" or "eBay".
+const POSSIBLE_END = /[.?!](?:["'”’)\]]|\s”)*(\s*)(?=["'“‘([]*(?:\p{Ll}?\p{Lu}|[\d§$£€]))/gu;
 
 /**
  * Splits a paragraph into sentences. The rules can't be certain, so when in doubt they keep the longer sentence: an
@@ -66,16 +66,25 @@ function findSentences(paragraph: string, marks: number[]): Range[] {
 const SPEAKER =
   /^(?:\p{Lu}[\p{L}.'’-]*\s+){1,4}(?:asks?|asked|says?|said|writes?|wrote|replie[sd]|answer(?:s|ed)|argue[sd]|wonder(?:s|ed)|exclaim(?:s|ed))(?!\p{L})/u;
 
+/** Whether a question is part of a title, as in "Who Owns the Lamps? The Case for Oil", because every main word is capitalized. */
+function isInTitle(before: string, after: string): boolean {
+  const mainWords = (text: string) =>
+    (text.match(/[\p{L}\p{M}'’-]+/gu) ?? []).filter((word) => !/^(?:an?|the|and|or|of|in|on|to|for|by|with|from|as|at)$/i.test(word));
+  const words = [...mainWords(before).slice(-3), ...mainWords(after.slice(0, 80)).slice(0, 1)];
+  return words.length === 4 && words.every((word) => /^\p{Lu}/u.test(word));
+}
+
 /** Whether the sentence goes on after this punctuation. */
 function continues(paragraph: string, at: number, textEnd: number, next: number): boolean {
   const before = paragraph.slice(0, at);
   const after = paragraph.slice(next).replace(/^["'“‘([]+/, "");
+  const quoteEnds = /["'”’]/.test(paragraph.slice(at, textEnd));
   if (paragraph[at] !== ".") {
-    return /["'”’]/.test(paragraph.slice(at, textEnd)) ? SPEAKER.test(after) : /^(?:Inc|Co|Corp|Ltd)\./.test(after);
+    return quoteEnds ? SPEAKER.test(after) : /^(?:Inc|Co|Corp|Ltd)\./.test(after) || isInTitle(before, after);
   }
-  // Three dots stand for words left out. A fourth is the period that ends the sentence.
+  // Three dots stand for words left out. A fourth is the period that ends the sentence, and so is a closing quote.
   const dots = /(?:\.\s?)+$/.exec(before + ".")![0].replace(/\s/g, "").length;
-  if (dots > 1) return dots === 3;
+  if (dots > 1) return dots === 3 && (!quoteEnds || SPEAKER.test(after));
   return isAbbreviation(before, after);
 }
 
@@ -88,11 +97,12 @@ function findEnclosed(paragraph: string): Range[] {
   for (const { 0: character, index } of paragraph.matchAll(/[()[\]“”‘’"]/g)) {
     const opensHere = index === 0 || /[\s([“‘—–]/.test(paragraph[index - 1]!);
     const isApostrophe = character === "’" && /^\p{L}/u.test(paragraph.slice(index + 1));
+    const isYear = character === "‘" && /^\d/.test(paragraph.slice(index + 1)); // Word turns '90s into ‘90s.
     const at = isApostrophe ? -1 : open.map(({ closing }) => closing).lastIndexOf(character);
     if (at >= 0) {
       enclosed.push({ start: open[at]!.start, end: index + 1 });
       open = open.slice(0, at);
-    } else if (character === '"' ? opensHere : CLOSED_BY[character]) {
+    } else if (character === '"' ? opensHere : CLOSED_BY[character] && !isYear) {
       open.push({ closing: CLOSED_BY[character] ?? '"', start: index });
     }
   }

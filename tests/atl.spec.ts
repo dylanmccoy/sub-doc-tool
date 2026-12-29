@@ -95,6 +95,14 @@ test.describe("where a sentence starts and ends", () => {
       ["It ended. Many colors, e.g. The Red Lamp, i.e. Red, cf. Blue, glow.^", "Many colors, e.g. The Red Lamp, i.e. Red, cf. Blue, glow."],
       ["It ended. Dr. He and Prof. J.R. Lamp Jr. and Sen. Oil met on Sept. 5.^", "Dr. He and Prof. J.R. Lamp Jr. and Sen. Oil met on Sept. 5."],
       ["It ended. By Lamp et al. Oil glows at 5 p.m. Eastern time.^", "By Lamp et al. Oil glows at 5 p.m. Eastern time."],
+      ["It ended. Lamp v. Oil Labs. Sales and Wick Prods. Liab. and Glow Cnty. Sheriff agreed.^", "Lamp v. Oil Labs. Sales and Wick Prods. Liab. and Glow Cnty. Sheriff agreed."],
+      ["It ended. The Lamp Comm’rs. Board and the Opp’n. Brief glow.^", "The Lamp Comm’rs. Board and the Opp’n. Brief glow."],
+      ["It ended. Lamp Zorbs. Corp. and Oil Quills. Indus. glow.^", "Lamp Zorbs. Corp. and Oil Quills. Indus. glow."],
+      ["It ended. In State ex rel. Wick, aff’d sub nom. Glass, see illus. 2 and col. 4 and subd. 3.^", "In State ex rel. Wick, aff’d sub nom. Glass, see illus. 2 and col. 4 and subd. 3."],
+      ["It ended. See Cong. Rec. S12 and Rev. Rul. 99-7 and U.N. Doc. A/12 and H.R. Con. Res. 5.^", "See Cong. Rec. S12 and Rev. Rul. 99-7 and U.N. Doc. A/12 and H.R. Con. Res. 5."],
+      ["It ended. The rule in Cal. Assemb. B. 5 and Zorb. 99-7 and Lamp Code Ann. § 5 glows.^", "The rule in Cal. Assemb. B. 5 and Zorb. 99-7 and Lamp Code Ann. § 5 glows."],
+      ["It ended. Lt. Col. Wick and Maj. Glass filed a Mot. Summ. J. in June.^", "Lt. Col. Wick and Maj. Glass filed a Mot. Summ. J. in June."],
+      ["It ended. The Dep’t of Just. Manual and Op. Att’y Gen. Lamp agree.^", "The Dep’t of Just. Manual and Op. Att’y Gen. Lamp agree."],
       // Shapes found in full-length drafts, with invented words.
       ["It ended. Lamp et al. (2010) and Oil (1974, p. 76; 1975, pp. 4–5) agree.^", "Lamp et al. (2010) and Oil (1974, p. 76; 1975, pp. 4–5) agree."],
       ["It ended. Pat Q. Lamp Jr.’s lamps (Project No. LV.02.1/00) glow.^", "Pat Q. Lamp Jr.’s lamps (Project No. LV.02.1/00) glow."],
@@ -119,6 +127,11 @@ test.describe("where a sentence starts and ends", () => {
       ["Oil sued me. Lamps glowed.^", "Lamps glowed."],
       ["He could not see. Lamps glowed.^", "Lamps glowed."],
       ["He lit it in Part IV. Lamps glowed.^", "Lamps glowed."],
+      ["He joined the Lamp Corps. Dr. Oil left.^", "Dr. Oil left."],
+      ["It glowed in Ohio. 42 U.S.C. § 5 bans that.^", "42 U.S.C. § 5 bans that."],
+      ["Lamps cost much. § 5 covers them.^", "§ 5 covers them."],
+      ["Lamps cost much. $5 million was spent.^", "$5 million was spent."],
+      ["Lamps cost much. eBay sells them.^", "eBay sells them."],
       ["It passed in 1911. Lamps glowed.^", "Lamps glowed."],
       ["He cited Lamp v. Oil, 12 F.3d 34 (1st Cir. 1999). Lamps glowed.^", "Lamps glowed."],
     ]);
@@ -138,6 +151,9 @@ test.describe("where a sentence starts and ends", () => {
       ["“Lamps glow. Oils burn. The act says “Wicks last.”^", "The act says “Wicks last.”"],
       ["It ended. “Why glow?” Justice Lamp asked.^", "“Why glow?” Justice Lamp asked."],
       ["He asked “why glow?” Justice Lamp left.^", "Justice Lamp left."],
+      ["Lamps of the ‘90s were dim. Oil was cheap. The parents’ lamps glowed.^", "The parents’ lamps glowed."],
+      ["It ended. Who Owns the Lamps? The Case for Oil argues otherwise.^", "Who Owns the Lamps? The Case for Oil argues otherwise."],
+      ["Who should own the Lamp Act? The Oil Court left it open.^", "The Oil Court left it open."],
       ["It ended. He sued Glow! Inc. and won.^", "He sued Glow! Inc. and won."],
     ]);
   });
@@ -147,6 +163,8 @@ test.describe("where a sentence starts and ends", () => {
       ["It ended. Lamps . . . Oil . . . glow.^", "Lamps . . . Oil . . . glow."],
       ["It ended. Lamps ... Oil … Wicks glow.^", "Lamps ... Oil … Wicks glow."],
       ["Lamps glow. . . . Oils burn.^", "Oils burn."],
+      ["He wrote “lamps glow . . .” Oils burned.^", "Oils burned."],
+      ["He wrote “lamps glow . . . . ” Oils burned.^", "Oils burned."],
       ["Lamps glow.... Oils burn.^", "Oils burn."],
     ]);
   });

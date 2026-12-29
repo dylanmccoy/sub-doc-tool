@@ -1,12 +1,13 @@
 const words = (list: string) => new Set(list.split(/\s+/));
 
 /** Something always follows these, so the period never ends a sentence. */
-const NEVER_LAST = words("v vs cf Cf e.g E.g i.e I.e Mr Mrs Ms Dr Prof Messrs Hon Sen Gov Capt Lt Sgt St");
+const NEVER_LAST = words("v vs cf Cf e.g E.g i.e I.e Mr Mrs Ms Dr Prof Messrs Hon Sen Gov Capt Lt Sgt Col Maj Cmdr Supt Amb St rel nom");
 
 /** These are abbreviations only in front of a number, as in "No. 5" or "art. IV". Several are also ordinary words. */
 const BEFORE_NUMBER = words(
   "no No nos Nos art Art arts Arts sec Sec secs Secs ch Ch chs cl Cl cls pt Pt pts para Para paras fig Fig figs " +
-    "vol Vol vols app App ex Ex tit Tit bk Bk amend Amend amends pp n nn",
+    "vol Vol vols app App ex Ex tit Tit bk Bk amend Amend amends pp n nn illus col cols " +
+    "subd subds reg regs sched scheds div subsec",
 );
 /** Of those, the ones that come before a number but never before a letter, as in "art. A". */
 const NOT_BEFORE_LETTER = words("no No nos Nos art Art arts Arts");
@@ -17,14 +18,14 @@ const SOMETIMES_LAST = words(
     "Jan Feb Mar Apr Jun Jul Aug Sept Oct Nov Dec " +
     "Ala Ariz Ark Cal Colo Conn Del Fla Ga Haw Ill Ind Kan Ky La Me Mass Md Mich Minn Miss Mo Mont Neb Nev Okla Or Pa " +
     "Tenn Tex Va Vt Wash Wis Wyo " +
-    "Acad Adm'r Admin Advert Agric Am Ass'n Assoc Assocs Atl Auth Auto Ave Bankr Bd Behav Bhd Bldg Blvd Bros Bus " +
-    "Cas Cath Cent Chem Chron Cir Civ Cmty Co Colum Com Comm Comm'n Comm'r Comp Comput Conf Cong Consol Const Constr " +
-    "Cont'l Coop Corp Corr Cos Crim Ct Ctr Cty Def Dep't Dept Det Dev Dig Dir Dist Distrib Div Econ Ed Eds Educ Elec " +
-    "Emp Eng'g Eng Enter Env't Envtl Equip Est Eur Evid Exch Exec Exp Fam Fed Fid Fin Found Gen Glob Gov't Grp Guar " +
-    "Harv Hist Hosp Hous Hum Immigr Inc Indem Indep Indus Info Inj Ins Inst Int'l Inv Jud Juv Lab Legis Liab Lib Litig " +
-    "Ltd Mach Mag Mech Med Mem Merch Metro Mfg Mfr Mgmt Mkt Mktg Mortg Mun Mut Nat Nat'l Ne Nw Org Pac Pat Pers Pharm " +
-    "Phil Phys Pol Pol'y Prac Pres Priv Prob Proc Prod Prop Prot Psych Pub Publ'g Reg Regs Regul Rel Rels Rep Reps Res " +
-    "Resol Resp Rev Rts Sav Sch Sci Serv Sess Soc Stan Stat Std Sup Supp Sur Surv Sys Tech Tel Tr Transp Treas " +
+    "Acad Admin Advert Agric Am Ann Arg Assemb Assoc Atl Atty Auth Auto Ave Bankr Bd Behav Bhd Bldg Blvd Br Brit Bros Bus " +
+    "Cas Cath Cent Chem Chron Cir Civ Cmty Cnty Co Colum Com Comm Comp Compl Comput Conf Cong Consol Const Constr " +
+    "Coop Corp Corr Cos Crim Ct Ctr Cty Def Dept Det Dev Dig Dir Dist Distrib Div Doc Econ Ed Eds Educ Elec " +
+    "Emp Eng Enter Envtl Equip Est Eur Evid Exch Exec Exp Fam Fed Fid Fin Found Gen Glob Grp Guar " +
+    "Harv Hist Hosp Hous Hum Immigr Inc Indem Indep Indus Info Inj Ins Inst Inv Jud Just Juv Lab Legis Liab Lib Litig " +
+    "Ltd Mach Mag Mech Med Mem Merch Metro Mfg Mfr Mgmt Mkt Mktg Mortg Mot Mun Mut Nat Ne Nw Op Ord Org Pac Pat Pers Persp Pharm " +
+    "Phil Phys Pol Prac Pres Priv Prob Proc Prod Prop Prot Psych Pub Rec Reg Regs Regul Rel Rels Rep Reps Res " +
+    "Resol Resp Ret Rev Rts Rul Ry Sav Sch Sci Serv Sess Soc Sol Stan Stat Std Subcomm Summ Sup Supp Sur Surv Sys Tech Tel Tr Transp Treas " +
     "Twp Univ Util Wkly",
 );
 
@@ -46,6 +47,16 @@ const STARTER = new RegExp(
 /** Names a part of something by letter, as in "Exhibit A", so the letter isn't an initial. */
 const LETTERED = /(?:Part|Exhibit|Appendix|Section|Article|Title|Chapter|Class|Type|Model|Phase|Group|Table|Figure)\s+\p{L}$/u;
 
+/** In full or as a plural: "Lab" or "Labs". */
+const isListed = (word: string) =>
+  SOMETIMES_LAST.has(word) || (/^\p{Lu}.{2,}s$/u.test(word) && word !== "Corps" && SOMETIMES_LAST.has(word.slice(0, -1)));
+
+/** Whether the next word is itself an abbreviation that can't start a sentence, as in "Zorbs. Corp." */
+function abbreviationFollows(after: string): boolean {
+  const next = /^(\p{Lu}[\p{L}'’]+)\./u.exec(after)?.[1];
+  return next !== undefined && isListed(next.replaceAll("’", "'")) && !/^(?:Id|Ibid|Gen|Rep|Rev)$/.test(next);
+}
+
 /** Whether the period between these two pieces of text belongs to an abbreviation instead of ending a sentence. */
 export function isAbbreviation(before: string, after: string): boolean {
   const written = /[\p{L}\p{M}.'’]*$/u.exec(before)![0].replaceAll("’", "'").replace(/^['.]+/, "");
@@ -54,14 +65,21 @@ export function isAbbreviation(before: string, after: string): boolean {
 
   if (NEVER_LAST.has(word)) return true;
   if (BEFORE_NUMBER.has(word)) {
-    if (/^(?:\S*\d|[IVXLC]+(?![\p{L}'’]))/u.test(after)) return true;
+    if (/^(?:§|\S*\d|[IVXLC]+(?![\p{L}'’]))/u.test(after)) return true;
     return !NOT_BEFORE_LETTER.has(word) && /^\p{Lu}(?![\p{L}'’])/u.test(after);
   }
   const abbreviated =
-    SOMETIMES_LAST.has(word) ||
+    isListed(word) ||
     // Initials, "U.S." and "p.m."
     (/(?:^|\.)\p{L}$/u.test(word) && !LETTERED.test(before)) ||
+    // Shortened in the middle, as in "Int'l" and "Comm'rs", but not "Lamp's" or "Can't"
+    /^\p{Lu}\p{Ll}*(?!n't)\p{Ll}'(?!(?:s|re|ve|ll|d|m)$)\p{Ll}+$/u.test(word) ||
     // No vowels, as in "Mfg.", but not "FTC".
     (!inCapitals && /^[b-df-hj-np-tv-xz]{2,}$/i.test(word));
-  return abbreviated && !STARTER.test(after);
+  if (abbreviated) return !STARTER.test(after);
+
+  // An unknown name in front of a number is most likely a citation, because sentences rarely start with a number. One
+  // that starts with a volume, as in "42 U.S.C.", is the exception.
+  const isName = /^\p{Lu}\p{Ll}/u.test(written);
+  return isName && (abbreviationFollows(after) || (/^(?:§|\S*\d)/.test(after) && !/^\d+\s+\p{Lu}/u.test(after)));
 }
