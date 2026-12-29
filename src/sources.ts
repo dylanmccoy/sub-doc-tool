@@ -15,6 +15,16 @@ export function splitSources(btl: FormattedText): FormattedText[] {
   return [0, ...starts].map((start, i) => slice(btl, start, starts[i] ?? btl.text.length));
 }
 
+/** Whether a text certainly cites a source, and not only the one cited just before it, as "id." does. */
+export const citesItself = (text: string) =>
+  findStretches(text).some(({ outline }) => {
+    const cited = afterSignals(outline);
+    return !PREVIOUS_SOURCE.test(cited) && isCitation(cited, "sentence");
+  });
+
+/** Words for the source cited just before. */
+export const PREVIOUS_SOURCE = /(?<!\p{L})(?:id\.|ibid|ibidem|idem)(?!\p{L})/iu;
+
 /** A stretch of a footnote, up to a semicolon or the end of a sentence. */
 interface Stretch {
   start: number;

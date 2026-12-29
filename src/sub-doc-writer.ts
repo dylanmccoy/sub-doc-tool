@@ -132,7 +132,7 @@ interface Makers {
 }
 
 /** What a source's row says until someone pastes a screenshot. */
-const noProof = ({ change }: Entry) => (change?.label === "Deleted" ? DELETED_PROOF : change?.previousNumber === undefined ? NO_PROOF : EARLIER_PROOF);
+const noProof = (one: Entry) => (isDeleted(one) ? DELETED_PROOF : one.change?.previousNumber === undefined ? NO_PROOF : EARLIER_PROOF);
 
 function entry(one: Entry, round: number, { showFullSentence = true, customFields = [] }: SubDocSettings, { controls, pictures, bookmarks }: Makers): string {
   const rows = one.sources.map((source, i) => {

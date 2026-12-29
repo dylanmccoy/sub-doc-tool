@@ -41,11 +41,12 @@ the current one first. The new index and headings give each footnote a label, it
 
 The comparison uses the text stored in the previous sub doc, so typing over the visible text doesn't matter. Repeated footnotes
 such as "Id." are matched by their sentence and by the footnotes around them. When that isn't enough to be certain, they
-aren't matched. Sign-offs and custom fields follow each source. A Changed footnote asks again for each job that has a date.
+aren't matched. Sign-offs and custom fields follow each source. A Changed footnote asks again for each job that someone has
+already dated. Work counts as done when it has a name and nothing but a date, so "by Oct 15" still needs attention.
 
-Status: early version. Round 1 works. **Later rounds aren't ready for real use:** screenshots, notes and comments aren't
-carried over yet, and a footnote that was edited isn't recognized, so it is listed as Deleted and as New. Article comments are
-still to come.
+Status: early version. Round 1 works. **Later rounds aren't ready for real use:** screenshots, notes and sub doc
+comments aren't carried over yet, and a footnote that was edited isn't recognized, so it is listed as Deleted and as New.
+Article comments are still to come.
 
 ## Use it
 
@@ -116,7 +117,8 @@ pwsh -File tests/worked-in/edit-in-word.ps1
 - `src/entry-fields.ts`: the words the tool writes in a row, so that the reader can tell them from what people add.
 - `src/next-round.ts`: makes the entries of a later round. `src/comparer.ts` matches and labels the footnotes of two rounds, and
   knows nothing about Word. `tests/comparer.spec.ts` lists the cases it must get right.
-- `src/sign-offs.ts`: a source's sign-offs, and when one is done.
+- `src/sign-offs.ts`: a source's sign-offs, when one is done, and when it has to be asked for again.
+- `src/placeholders.ts`: the words that stand for what the tool doesn't read, such as an equation.
 - `src/labels.ts`: the labels that say what changed since the previous round, and their colors.
 - `src/paragraphs.ts` and `src/styles.ts`: read a paragraph with its tracked changes accepted, and work out the
   formatting Word shows. `tests/fixtures/tracked-shapes.ts` and `styled-shapes.ts` list what Word does in each case.

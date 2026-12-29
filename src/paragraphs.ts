@@ -1,5 +1,6 @@
 import type { Document, Element } from "@xmldom/xmldom";
 import { append, type Format, type FormattedText } from "./formatted-text";
+import { PLACEHOLDERS } from "./placeholders";
 import { isOn, type Styles } from "./styles";
 import { attr, childElements, elements, findW, isW, W } from "./word-file";
 
@@ -30,8 +31,8 @@ const SHOWN_AS: Record<string, string> = {
   br: "\n",
   cr: "\n",
   noBreakHyphen: "\u2011",
-  sym: "[symbol]",
-  object: "[object]",
+  sym: PLACEHOLDERS.symbol,
+  object: PLACEHOLDERS.object,
   // Parts that a reader never sees, or that are handled elsewhere.
   rPr: "",
   softHyphen: "",
@@ -44,9 +45,6 @@ const SHOWN_AS: Record<string, string> = {
   commentReference: "",
   annotationRef: "",
 };
-const NOT_COPIED = "[content not copied]";
-/** Finds the words that stand for something the tool doesn't read. The same words can stand for two different things. */
-export const STANDS_FOR_OTHER = /\[(?:symbol|object|equation|image|content not copied)\]/;
 
 /** Whether a tracked change takes this element away. Text that was moved is also stored in its new place. */
 const isDeletion = (el: Element) => isW(el, "del") || isW(el, "moveFrom");
@@ -62,7 +60,7 @@ interface ParagraphOptions {
 }
 
 /** Reads every paragraph under an element, in order, with tracked changes accepted. */
-export function readParagraphs(root: Element, styles: Styles, { picture = "[image]", joinCells = true }: ParagraphOptions = {}): Paragraph[] {
+export function readParagraphs(root: Element, styles: Styles, { picture = PLACEHOLDERS.picture, joinCells = true }: ParagraphOptions = {}): Paragraph[] {
   const paragraphs: Paragraph[] = [];
   // Paragraphs whose end was deleted run on into the next one, even when that one is in a table, as in Word.
   let joined: Element[] = [];
@@ -122,7 +120,7 @@ function readParagraph(joined: Element[], styles: Styles, picture: string): Para
     const name = el.localName!;
     if (el.namespaceURI !== W) {
       if (isRepeat(el)) return;
-      if (name === "oMath") return show(hasRuns(el) ? "[equation]" : "");
+      if (name === "oMath") return show(hasRuns(el) ? PLACEHOLDERS.equation : "");
     }
     if (isW(el, "r")) return readRun(el);
     if (isW(el, "pPr")) return;
@@ -149,7 +147,7 @@ function readParagraph(joined: Element[], styles: Styles, picture: string): Para
       const name = el.localName!;
       if (el.namespaceURI !== W) {
         if (name === "AlternateContent" || name === "Choice") childElements(el).forEach(visitPart);
-        else if (name !== "Fallback") showUnlessHidden(name === "symEx" ? "[symbol]" : NOT_COPIED);
+        else if (name !== "Fallback") showUnlessHidden(name === "symEx" ? PLACEHOLDERS.symbol : PLACEHOLDERS.other);
       } else if (name === "footnoteReference") {
         typedMarkFollows = isOn(attr(el, "customMarkFollows"), false);
         result.marks.push({ offset: result.text.length, id: attr(el, "id") ?? "", custom: typedMarkFollows });
@@ -186,5 +184,5 @@ function shownText(el: Element, picture: string): string {
     const floats = childElements(el).some((child) => /position:\s*absolute/.test(child.getAttribute("style") ?? ""));
     return floats ? "" : picture;
   }
-  return SHOWN_AS[name] ?? NOT_COPIED;
+  return SHOWN_AS[name] ?? PLACEHOLDERS.other;
 }

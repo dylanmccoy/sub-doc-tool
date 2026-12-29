@@ -11,7 +11,7 @@ const about = (round: number) =>
   `This index is a snapshot. It shows round ${round} as it was when the round was created. It doesn't update as people work, so ` +
   "a sign-off listed here may already be done.";
 const NOT_READY =
-  "Don't use this sub doc for real work yet. This version of the tool doesn't carry over screenshots, notes or comments from " +
+  "Don't use this sub doc for real work yet. This version of the tool doesn't carry over screenshots, notes or sub doc comments from " +
   "earlier rounds, so keep the earlier sub docs. It also can't recognize a footnote that was edited: its old version is " +
   "labeled Deleted and its new version is labeled New.";
 /** Shown where there is nothing to say, so that a cell never looks forgotten. */
@@ -57,7 +57,7 @@ function needsAttention(entries: Entry[], bookmarks: Bookmarks, round: number): 
       groups.set(key, group);
     }
   }
-  if (groups.size === 0) return text("Nothing. Every sign-off was done when this round was created.");
+  if (groups.size === 0) return text("Nothing. Every sign-off had a name and a date when this round was created, except any on deleted footnotes.");
   // Without a name, work comes first, because "" sorts before any name.
   const sorted = [...groups.values()].sort((a, b) => a.person.localeCompare(b.person, "en") || a.job.localeCompare(b.job, "en"));
   return indexTable(

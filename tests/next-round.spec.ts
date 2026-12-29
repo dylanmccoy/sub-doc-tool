@@ -32,6 +32,9 @@ const next = (previousSubDoc: Uint8Array, ...footnotes: string[]) => createSubDo
 const signOffs = (subDoc: Uint8Array) =>
   readBack(subDoc).map(({ heading, sources }) => [heading.split("   ")[0], ...sources.map((source) => source.signOffs.map(({ round, job, who, date }) => `${round} ${job} ${who === NOBODY ? "-" : who}${date === "[pick a date]" ? "" : `: ${date}`}`))]);
 
+/** Who has what job to do, without the footnotes. */
+const needsAttention = (subDoc: Uint8Array) => readIndexTable(subDoc, "Needs attention this round").map((cells) => cells.slice(0, 2).flat());
+
 /** Acts out Word on the nth sign-off below the index: someone types a name and picks a date. */
 const sign = (subDoc: Uint8Array, nth: number, name: string, date?: string) =>
   editEntries(subDoc, (xml) => {
@@ -127,7 +130,65 @@ test("a deleted footnote's unfinished sign-offs need no attention", () => {
 
 test("when nothing needs attention, the index says so", () => {
   const worked = [0, 1].reduce((subDoc, nth) => sign(subDoc, nth, "Ana Lark", "Oct 6, 2026"), round1(draftOf(OILS)));
-  expect(readIndex(next(worked, OILS).subDoc)).toContain("Nothing. Every sign-off was done when this round was created.");
+  expect(readIndex(next(worked, OILS).subDoc)).toContain("Nothing. Every sign-off had a name and a date when this round was created, except any on deleted footnotes.");
+});
+
+test("only a name with nothing but a date counts as done", () => {
+  const isListed = (name: string, date: string) => {
+    const worked = sign(sign(round1(draftOf(OILS)), 0, name, date), 1, "Cy Fenn", "Oct 6, 2026");
+    return !readIndex(next(worked, OILS).subDoc).some((block) => typeof block === "string" && block.startsWith("Nothing."));
+  };
+  const done = ["Oct 6, 2026", "October 6", "Tue, Oct. 6th, 2026", "6 Oct 2026", "6. Oct. 26", "10/6", "10/6/26", "31/12/2026", "6.10.2026", "2026-10-06"];
+  const notDone = ["by Oct 15", "asked 10/12", "week 2", "half done, 3 of 5", "3-5", "Oct 2026", "soon", "10/45", "45/10/2026", "10/0626", "Oct 6, 2026?", "20261006"];
+  expect(done.filter((date) => isListed("Ana Lark", date))).toEqual([]);
+  expect(notDone.filter((date) => !isListed("Ana Lark", date))).toEqual([]);
+});
+
+test("a date without a name still needs attention", () => {
+  const worked = editEntries(sign(createSubDoc({ draft: draftOf(OILS) }).subDoc, 1, "Cy Fenn", "Oct 6, 2026"), (xml) => xml.replace("<w:showingPlcHdr/><w:date>", "<w:date>").replace(">pick a date<", ">Oct 6, 2026<"));
+  const { subDoc } = next(worked, OILS);
+  expect(signOffs(subDoc)).toEqual([["FN 1", ["1 CC -: Oct 6, 2026", "1 QC Cy Fenn: Oct 6, 2026"]]]);
+  expect(needsAttention(subDoc)).toEqual([["Unassigned", "CC"]]);
+});
+
+for (const [kind, field] of [
+  ["a simple field", '<w:fldSimple w:instr=" DATE \\@ &quot;M/d/yyyy&quot; "><w:r><w:t>10/6/2026</w:t></w:r></w:fldSimple>'],
+  ["a field in parts", '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> DA</w:instrText></w:r><w:r><w:instrText>TE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>10/6/2026</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>'],
+] as const) {
+  test(`a date that Word updates by itself never counts as done, even in later rounds: ${kind}`, () => {
+    const worked = [0, 1].reduce((subDoc, nth) => sign(subDoc, nth, "Ana Lark", "Oct 6, 2026"), round1(draftOf(OILS)));
+    const second = next(editEntries(worked, (xml) => xml.replace(t("Oct 6, 2026"), () => field)), OILS).subDoc;
+    const third = next(second, OILS).subDoc;
+    for (const subDoc of [second, third]) {
+      expect(signOffs(subDoc)).toEqual([["FN 1", ["1 CC Ana Lark: 10/6/2026 (from a date that Word kept updating)", "1 QC Ana Lark: Oct 6, 2026"]]]);
+      expect(needsAttention(subDoc)).toEqual([["Ana Lark", "CC"]]);
+    }
+  });
+}
+
+test("when one of two people did a job and the sentence changed, it is asked for again, but only once", () => {
+  const first = createSubDoc({ draft: draftOf(OILS), cc: [{ person: "Ana Lark", footnotes: "1" }, { person: "Bo Finch", footnotes: "1" }], qc: [{ person: "Cy Fenn", footnotes: "1" }] }).subDoc;
+  const second = next(sign(first, 0, "Ana Lark", "Oct 6, 2026"), "Most oils burn. | Moss, Tar 7 (1805).").subDoc;
+  expect(signOffs(second)).toEqual([["FN 1", ["1 CC Ana Lark: Oct 6, 2026", "1 CC Bo Finch", "1 QC Cy Fenn", "2 CC -"]]]);
+  const third = next(second, "Many oils burn. | Moss, Tar 7 (1805).").subDoc;
+  expect(signOffs(third)).toEqual([["FN 1", ["1 CC Ana Lark: Oct 6, 2026", "1 CC Bo Finch", "1 QC Cy Fenn", "2 CC -"]]]);
+});
+
+for (const job of ["", "CC/QC", "CC (2nd)", "Cite check"]) {
+  test(`the lead is told about a sign-off on a line whose job is "${job}"`, () => {
+    const worked = editEntries(createSubDoc({ draft: draftOf(OILS, WAX) }).subDoc, (xml) =>
+      xml.replace(/<w:tr>(?:(?!<w:tr>).)*?>QC<.*?<\/w:tr>/s, (line) => line + `<w:tr>${["1", job, "Dana Reed", "Oct 7, 2026"].map((words) => `<w:tc>${p(t(words))}</w:tc>`).join("")}</w:tr>`),
+    );
+    expect(next(worked, OILS, WAX, ICE).warnings).toEqual([expect.stringMatching(/some may be missing or out of date: FN 1\.$/)]);
+  });
+}
+
+test("the lead is told about words between the entries, but not about an arrow on a screenshot", () => {
+  const first = createSubDoc({ draft: draftOf(OILS, WAX) }).subDoc;
+  const beside = (xml: string, more: string) => xml.replace(/(<w:p>(?:(?!<w:p>).)*NoProof.*?)<\/w:p>/s, (_, line: string) => `${line}${more}</w:p>`);
+  expect(next(editEntries(first, (xml) => beside(xml, "<w:r><w:pict/></w:r>")), OILS, WAX, ICE).warnings).toEqual([]);
+  const between = editEntries(first, (xml) => xml.replace(/(<w:pStyle w:val="Heading2"\/>.*?<\/w:p>)/s, (all) => all + p(t("CC Dana Reed, Oct 7, 2026"))));
+  expect(next(between, OILS, WAX, ICE).warnings).toEqual([expect.stringMatching(/some may be missing or out of date: FN 1\.$/)]);
 });
 
 test("a finished sign-off is asked for again when the sentence changed, and an unfinished one isn't doubled", () => {
@@ -341,7 +402,7 @@ test("a sub doc that people edited in desktop Word can start a new round", () =>
   const previousSubDoc = readFileSync("tests/fixtures/worked-in.docx");
   const { footnotes } = readSubDoc(previousSubDoc).record;
   const { subDoc, warnings } = next(previousSubDoc, ...footnotes.map(({ atl, btl }) => `${atl} (all of it). | ${btl}`).reverse());
-  expect(warnings).toEqual([expect.stringContaining("some may be missing or out of date: FN 3, FN 5, FN 6.")]);
+  expect(warnings).toEqual([expect.stringContaining("some may be missing or out of date: FN 3, FN 4, FN 5, FN 6, text outside the entries.")]);
   expect(signOffs(subDoc).find(([heading]) => heading === "FN 6 (was 1)")![1]).toEqual(["1 CC Di Reed: Oct 6, 2026", "1 QC Ben Moss: Oct 9, 2026", "2 CC -", "2 QC -"]); // Its ATL changed.
   expect(readSubDoc(subDoc).outsideRows).toEqual([]);
 });

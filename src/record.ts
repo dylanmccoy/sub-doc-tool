@@ -32,7 +32,10 @@ export interface RecordedFootnote extends Omit<Footnote, "sources"> {
 export interface RecordedSource extends FormattedText {
   /** Stays the same in every round, and no other source in the sub doc has it, even in another footnote. */
   id: string;
-  /** The people assigned when the round was created. The visible sign-offs say who really did the work. */
+  /**
+   * The people assigned in round 1. In a later round, everyone named in the sign-offs it started with. The visible sign-offs
+   * say who really did the work.
+   */
   cc: string[];
   qc: string[];
   /** The sign-offs the tool wrote in its row. Without them, it wrote a blank one for each person assigned. */

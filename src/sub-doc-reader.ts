@@ -70,6 +70,9 @@ export function readSubDoc(bytes: Uint8Array): SubDoc {
   return { record, ...new BodyReader(file, record).read(body) };
 }
 
+/** Stands for something drawn, such as an arrow on a screenshot. */
+export const DRAWING = "[drawing]";
+
 /** What Word shows in a name or date that someone cleared, besides the tool's own prompts. */
 const WORD_PROMPTS = [
   "Click or tap here to enter text.",
@@ -78,6 +81,9 @@ const WORD_PROMPTS = [
   "Click here to enter a date.",
 ];
 const ALL_PROMPTS = [...Object.values(PROMPTS), ...WORD_PROMPTS];
+
+/** The fields that show today's date, or another that changes with the file. */
+const UPDATING_FIELD = /^\s*(?:DATE|TIME|SAVEDATE|CREATEDATE|PRINTDATE)(?!\p{L})/iu;
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 /** The lines that have words, without the spaces around them. */
@@ -263,12 +269,14 @@ class BodyReader {
       if (cells.length !== SIGN_OFF_HEADER.length) continue;
       if ([round, job, name, date].join() === SIGN_OFF_HEADER.join()) found.set(line, undefined);
       if (!/^(CC|QC)$/i.test(job!)) continue;
+      // A date that Word keeps changing doesn't say when the work was done. The words keep the next round from trusting it.
+      const updates = date && UPDATING_FIELD.test(visible(cells[3]!).map((el) => (isW(el, "instrText") ? el.textContent : isW(el, "fldSimple") ? attr(el, "instr") : "")).join(""));
       const storedDate = visible(cells[3]!).flatMap((el) => (isW(el, "date") ? (attr(el, "fullDate") ?? "") : [])).find(Boolean);
       found.set(line, {
         round: round!,
         job: job!.toUpperCase() as Job,
         name: name!,
-        date: date!,
+        date: updates ? `${date} (from a date that Word kept updating)` : date!,
         // Word can keep the date of a sign-off that someone cleared.
         ...(date && storedDate && { storedDate: storedDate.slice(0, 10) }),
       });
@@ -291,7 +299,7 @@ class BodyReader {
         return note ? linesOf(readParagraphs(note, this.styles)) : [];
       }
       const isDrawing = isW(el, "drawing") || isW(el, "pict");
-      return isDrawing && !visible(el).some((part) => part.localName! in PICTURE_LINKS || part.localName === "txbxContent") ? ["[drawing]"] : [];
+      return isDrawing && !visible(el).some((part) => part.localName! in PICTURE_LINKS || part.localName === "txbxContent") ? [DRAWING] : [];
     });
   }
 

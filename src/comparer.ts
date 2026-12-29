@@ -1,8 +1,9 @@
-import { mentionedFootnotes } from "./cross-references";
+import { mentionedFootnotes, mentionedNeighbors } from "./cross-references";
 import type { Footnote } from "./draft-reader";
 import { sameFormats } from "./formatted-text";
 import type { Change } from "./labels";
-import { STANDS_FOR_OTHER } from "./paragraphs";
+import { hasPlaceholder } from "./placeholders";
+import { citesItself, PREVIOUS_SOURCE } from "./sources";
 
 export interface Comparison {
   /** One for each footnote of the new draft, in order. */
@@ -17,10 +18,10 @@ export interface Comparison {
  */
 export function compare(before: Footnote[], now: Footnote[], previousRound: number): Comparison {
   const matches = new Matcher(before, now).run();
-  const changes = new Differences(before, now, matches);
+  const previousOf = new Map([...matches].map(([b, n]) => [n, b]));
+  const changes = new Differences(before, now, matches, previousOf);
   const [then, current] = [`round ${previousRound}`, `round ${previousRound + 1}`];
 
-  const previousOf = new Map([...matches].map(([b, n]) => [n, b]));
   /** Tells whether other footnotes have this text, and whether one of them has no match. */
   const sameText = (btl: string, others: Footnote[], isMatched: (i: number) => boolean) => {
     const same = others.flatMap((other, i) => (other.btl === btl ? [i] : []));
@@ -146,30 +147,30 @@ class Matcher {
 
 const range = (from: number, to: number) => Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i);
 
-/** Words for the source cited just before. In a footnote's first source, that is in the footnote before it. */
-const PREVIOUS_SOURCE = /(?<!\p{L})(?:id\.|ibid|ibidem|idem)(?!\p{L})/iu;
-
-/** Signs that a footnote cites something itself. A number alone isn't one, as in "Oil was scarce in 1801." */
-const CITES = /\(\D*\d{4}\)|§|\sv\.?\s|\d\s+\p{Lu}[\p{L}.]*\.?.*\s\d|\p{L}\.?,?\s\d{1,3}(?!\d).*\d{4}/u;
-
 /** Works out what else changed about footnotes that have the same BTL. */
 class Differences {
   /** For each footnote, what may be a different source now, although its text is the same. */
-  private readonly mayCiteAnother: { notes: number[]; previousSource: boolean }[] = [];
+  private readonly mayCiteAnother: { notes: number[]; neighbor: boolean; previousSource: boolean }[] = [];
 
-  constructor(private readonly before: Footnote[], private readonly now: Footnote[], private readonly matches: Map<number, number>) {
-    const previousOf = new Map([...matches].map(([b, n]) => [n, b]));
+  constructor(
+    private readonly before: Footnote[],
+    private readonly now: Footnote[],
+    private readonly matches: Map<number, number>,
+    previousOf: Map<number, number>,
+  ) {
     /** Whether an "Id." right after the footnote before this one may refer to a different source now. */
     let mayDiffer = false;
     now.forEach((footnote, n) => {
       const b = previousOf.get(n);
-      const notes = mentionedFootnotes(`${footnote.btl}\n${footnote.fullSentence}`).filter((number) => !this.isSameNote(number));
-      const isAfterSameNote = b !== undefined && (n === 0 ? b === 0 : matches.get(b - 1) === n - 1);
-      const followsAnother = mayDiffer || !isAfterSameNote;
+      const text = `${footnote.btl}\n${footnote.fullSentence}`;
+      const notes = mentionedFootnotes(text).filter((number) => !this.isSameNote(number));
+      const neighbor = mentionedNeighbors(text).some((steps) => b === undefined || !this.isSameNeighbor(b, n, steps));
+      const followsAnother = mayDiffer || b === undefined || !this.isSameNeighbor(b, n, -1);
+      // In a footnote's first source, the source cited just before is in the footnote before it.
       const refersBack = PREVIOUS_SOURCE.test(footnote.sources[0]!.text);
-      this.mayCiteAnother.push({ notes, previousSource: refersBack && followsAnother });
+      this.mayCiteAnother.push({ notes, neighbor, previousSource: refersBack && followsAnother });
       // An "Id." after a footnote that cites nothing itself refers to a source before that one.
-      mayDiffer = b === undefined || notes.length > 0 || (followsAnother && (refersBack || !CITES.test(footnote.btl)));
+      mayDiffer = b === undefined || notes.length > 0 || neighbor || (followsAnother && (refersBack || !citesItself(footnote.btl)));
     });
   }
 
@@ -181,16 +182,23 @@ class Differences {
     return b === undefined ? n === undefined : n !== undefined && this.matches.get(b) === n;
   }
 
+  /** Whether the footnote so many steps from a matched one is the same in both rounds, or there is none in either. */
+  private isSameNeighbor(b: number, n: number, steps: number): boolean {
+    const isInBoth = this.before[b + steps] !== undefined && this.now[n + steps] !== undefined;
+    return isInBoth ? this.matches.get(b + steps) === n + steps : this.before[b + steps] === this.now[n + steps];
+  }
+
   describe(b: number, n: number): Change {
     const [before, now] = [this.before[b]!, this.now[n]!];
-    const { notes, previousSource } = this.mayCiteAnother[n]!;
+    const { notes, neighbor, previousSource } = this.mayCiteAnother[n]!;
     const reasons = [
       now.fullSentence !== before.fullSentence && "The sentence changed",
       now.fullSentence === before.fullSentence && now.atl !== before.atl && "The ATL covers a different part of the sentence",
       notes.length === 1 && `Note ${notes[0]} may be a different footnote now`,
       notes.length > 1 && `Notes ${notes.join(", ")} may be different footnotes now`,
+      neighbor && "It mentions the footnotes before or after it, which may be different ones now",
       previousSource && "“Id.” may refer to a different source now",
-      STANDS_FOR_OTHER.test(`${now.btl}\n${now.fullSentence}`) && "It has a symbol, equation, picture or other content that the tool can't compare",
+      hasPlaceholder(`${now.btl}\n${now.fullSentence}`) && "It has a symbol, equation, picture or other content that the tool can't compare",
     ].filter((reason) => reason !== false);
     const previousNumber = before.number;
     if (reasons.length > 0) return { label: "Changed", previousNumber, reason: reasons.join(". ") };

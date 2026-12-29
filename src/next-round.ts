@@ -6,12 +6,12 @@ import { slice, type FormattedText } from "./formatted-text";
 import { isDeleted, type Change } from "./labels";
 import { footnoteId, sourceId } from "./markers";
 import type { RecordedFootnote, RecordedSource, SubDocRecord } from "./record";
-import { hasDate, JOBS, toSignOff } from "./sign-offs";
-import type { SubDoc, SubDocRow } from "./sub-doc-reader";
+import { isWorkedOn, JOBS, toSignOff } from "./sign-offs";
+import { DRAWING, type Content, type SubDoc, type SubDocRow } from "./sub-doc-reader";
 
 /**
  * Makes the entries of the next round from the previous sub doc and the footnotes of the new draft. Sign-offs and custom
- * fields follow their sources. Screenshots, notes and comments don't yet.
+ * fields follow their sources. Screenshots, notes and sub doc comments don't yet.
  */
 export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Entry[]; deletedEarlier: number; round: number; warnings: string[] } {
   const { record } = subDoc;
@@ -23,8 +23,8 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
 
   const carry = (source: RecordedSource, content: FormattedText, isChanged: boolean): EntrySource => {
     const { signOffs, customFields } = rows.contentsOf(source);
-    // Work without a date will be done on the new text, so only a job whose sign-offs all have one has to be done again.
-    const again = isChanged ? JOBS.filter((job) => signOffs.every((one) => one.job !== job || hasDate(one))) : [];
+    // Work that nobody has started will be done on the new text. The rest was for the old one.
+    const again = isChanged ? JOBS.filter((job) => isWorkedOn(signOffs, job)) : [];
     return { ...content, id: source.id, customFields, signOffs: [...signOffs, ...again.flatMap((job) => toSignOff(round, job, []))] };
   };
   const carryDeleted = (footnote: RecordedFootnote, change = footnote.change): Entry => ({
@@ -91,7 +91,7 @@ class Rows {
   private readonly own = new Map<string, SubDocRow>();
 
   constructor(private readonly subDoc: SubDoc) {
-    const { record, rows } = subDoc;
+    const { record, rows, outsideRows } = subDoc;
     const isKnown = new Set(record.footnotes.flatMap(({ sources }) => sources.map(({ id }) => id)));
     const rowsOf = new Map<string, SubDocRow[]>();
     for (const row of rows) {
@@ -104,14 +104,16 @@ class Rows {
     const owned = new Set(this.own.values());
     for (const row of rows) {
       const hasContents = row.customFields.some(({ text }) => text) || row.signOffs.some(({ name, date }) => name || date);
-      // Words that aren't in a field could be from a custom field whose name was typed over.
-      const mayMissText = record.settings.customFields.length > 0 && row.otherText.length > 0;
-      if ((hasContents && !owned.has(row)) || mayMissText) this.unclear.add(row.heading.split(HEADING_GAP)[0] || "a row above the first entry");
+      if (hasContents && !owned.has(row)) this.addUnclear(row);
     }
+    // Words that aren't in a field could be a sign-off, or a custom field whose name was typed over.
+    for (const content of [...rows, ...outsideRows]) if (content.otherText.some((line) => line !== DRAWING)) this.addUnclear(content);
     for (const footnote of record.footnotes) {
       if (!footnote.sources.every(({ id }) => this.hasEveryJob(id))) this.unclear.add(headingParts(footnote)[0]);
     }
   }
+
+  private addUnclear = ({ heading }: Content) => this.unclear.add(heading.split(HEADING_GAP)[0] || "text outside the entries");
 
   private hasEveryJob = (id: string) => JOBS.every((job) => this.own.get(id)?.signOffs.some((one) => one.job === job));
 
@@ -129,10 +131,12 @@ class Rows {
 
   warnings(): string[] {
     if (this.unclear.size === 0) return [];
-    const { round } = this.subDoc.record;
+    const { round, footnotes } = this.subDoc.record;
+    // In the order of the entries, then anything that isn't in one.
+    const names = footnotes.map((footnote) => headingParts(footnote)[0]).filter((name) => this.unclear.has(name));
     return [
       `The tool wasn't certain about every sign-off and custom field in the round ${round} sub doc. Compare these entries with it, because ` +
-        `some may be missing or out of date: ${[...this.unclear].join(", ")}.`,
+        `some may be missing or out of date: ${[...new Set([...names, ...this.unclear])].join(", ")}.`,
     ];
   }
 }
