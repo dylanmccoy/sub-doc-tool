@@ -15,6 +15,11 @@ const stylesWith = (normal: string) =>
   style("paragraph", "PlainPar", '<w:b w:val="0"/>', "BoldPar") +
   style("paragraph", "UnderlinedPar", '<w:u w:val="single"/>') +
   style("paragraph", "SmallCapsPar", "<w:smallCaps/>") +
+  style("paragraph", "DoubleStruckPar", "<w:dstrike/>") +
+  style("paragraph", "NotDoubleStruckPar", '<w:dstrike w:val="0"/>') +
+  style("paragraph", "LoweredPar", '<w:vertAlign w:val="subscript"/>') +
+  style("character", "DoubleStruck", "<w:dstrike/>") +
+  style("character", "NotDoubleStruck", '<w:dstrike w:val="0"/>') +
   style("character", "Bold", "<w:b/>") +
   style("character", "BoldAgain", "<w:b/>", "Bold") +
   style("character", "BoldItalic", "<w:i/>", "Bold") +
@@ -68,6 +73,17 @@ export const styledShapes: StyledShape[] = [
   shape("superscript from a character style, undone in the text", "Normal", uses("Raised") + '<w:vertAlign w:val="baseline"/>', ""),
   shape("subscript and strikethrough", "Normal", '<w:strike/><w:vertAlign w:val="subscript"/>', "strike vertAlign=subscript"),
   shape("double strikethrough", "Normal", "<w:dstrike/>", "dstrike"),
+  shape("double strikethrough from both styles, which doesn't cancel out", "DoubleStruckPar", uses("DoubleStruck"), "dstrike"),
+  shape("a double strikethrough paragraph with a style that isn't", "DoubleStruckPar", uses("NotDoubleStruck"), ""),
+  shape(
+    "the document's default of double strikethrough, undone by the paragraph style and set again by the character style",
+    "NotDoubleStruckPar",
+    uses("DoubleStruck"),
+    "dstrike",
+    "<w:dstrike/>",
+  ),
+  shape("the document's default of double strikethrough, undone by both styles", "NotDoubleStruckPar", uses("NotDoubleStruck"), "", "<w:dstrike/>"),
+  shape("a subscript paragraph with a superscript style", "LoweredPar", uses("Raised"), "vertAlign=superscript"),
   shape("a paragraph that uses the default style", "Normal", "", "i", "", "<w:i/>"),
   shape("a paragraph style that the file doesn't have, which means the default one", "Missing", "", "i", "", "<w:i/>"),
   joined("text joined to a heading, which gives it its style", "b", p(parMark("del"), t("Lamps"), fn(1)), p(parStyle("BoldPar"), t(" glow."))),

@@ -2,11 +2,14 @@ import type { Document, Element } from "@xmldom/xmldom";
 import type { Format } from "./formatted-text";
 import { attr, childElements, elements, findW, valOf, W } from "./word-file";
 
-/** Settings that are on or off. In styles, they can cancel each other out. */
-const TOGGLES = ["b", "i", "caps", "smallCaps", "strike", "dstrike", "vanish"] as const;
+/** Settings that are on or off, and that a paragraph style and a character style can cancel out. */
+const TOGGLES = ["b", "i", "caps", "smallCaps", "strike", "vanish"] as const;
 type Toggle = (typeof TOGGLES)[number];
+/** Double strikethrough is on or off too, but it never cancels out. Like an underline, the closest setting wins. */
+const ON_OFF = [...TOGGLES, "dstrike"] as const;
+type OnOff = (typeof ON_OFF)[number];
 /** What one place, such as a style, says about formatting. A setting it doesn't mention is missing. */
-type Settings = Partial<Record<Toggle, boolean> & Record<"u" | "vertAlign", string>>;
+type Settings = Partial<Record<OnOff, boolean> & Record<"u" | "vertAlign", string>>;
 
 /** Reads an on/off setting, which Word may write as 1, true or on. */
 export const isOn = (value: string | null, whenMissing: boolean) =>
@@ -19,7 +22,7 @@ function readSettings(parent: Element | undefined): Settings {
     if (el.namespaceURI !== W) continue;
     const name = el.localName!;
     const value = attr(el, "val");
-    if (TOGGLES.includes(name as Toggle)) settings[name as Toggle] = isOn(value, true);
+    if (ON_OFF.includes(name as OnOff)) settings[name as OnOff] = isOn(value, true);
     else if ((name === "u" || name === "vertAlign") && value) settings[name] = value;
   }
   return settings;
@@ -67,7 +70,7 @@ export class Styles {
       const byDefault = this.defaults[name] ?? false;
       return own[name] ?? (byParagraph[name] ?? byDefault) !== ((byCharacter[name] ?? byDefault) !== byDefault);
     };
-    const { u, vertAlign } = { ...this.defaults, ...byParagraph, ...byCharacter, ...own };
+    const { dstrike, u, vertAlign } = { ...this.defaults, ...byParagraph, ...byCharacter, ...own };
     return {
       hidden: isSet("vanish"),
       format: {
@@ -76,7 +79,7 @@ export class Styles {
         ...(isSet("caps") && { allCaps: true }),
         ...(isSet("smallCaps") && { smallCaps: true }),
         ...(isSet("strike") && { strikethrough: true }),
-        ...(isSet("dstrike") && { doubleStrikethrough: true }),
+        ...(dstrike && { doubleStrikethrough: true }),
         ...(u && u !== "none" && { underline: u }),
         ...((vertAlign === "superscript" || vertAlign === "subscript") && { position: vertAlign }),
       },
