@@ -59,14 +59,14 @@ function readNumbers(text: string, start: number, at: number, isPlural: boolean)
   };
   const first = read(NUMBER, at);
   if (!first) return [];
-  const found = [{ start, end: first.end, footnote: Number(first.digits) }];
+  const found: CrossReference[] = [{ start, end: first.end, footnote: Number(first.digits) }];
   // A list needs an "and" before its last number, so until then a number after "and" is a note.
-  let isFinished = false;
+  let isFinished: boolean = false;
   while (isPlural) {
     const { end: from, footnote: previous } = found.at(-1)!;
     const range = read(RANGE_END, from);
     const last: FoundNumber | null = range || isFinished ? null : read(LAST, from);
-    const next = range ?? last ?? read(ONE_MORE, from);
+    const next: FoundNumber | null = range ?? last ?? read(ONE_MORE, from);
     if (!next) break;
     const footnote = range?.group1 ? endOfRange(previous, next.digits) : Number(next.digits);
     if (range && footnote <= previous) break;
