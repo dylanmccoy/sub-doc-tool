@@ -30,8 +30,10 @@ interface Stretch {
 function startsSource(stretches: Stretch[], i: number): boolean {
   const [before, stretch] = [stretches[i - 1]!, stretches[i]!];
   const cited = afterSignals(before.outline);
-  if (!isCitation(cited, supportFor(before, cited))) return false;
   const next = withoutSignal(stretch);
+  // The first source often has no signal, and the next one's signal shows that both are cited: "Doe, Lamps 4 (1802). See also ...".
+  const isFirstBeforeSignal = before.follows === "sentence" && next !== stretch.outline;
+  if (!isCitation(cited, supportFor(before, cited) ?? (isFirstBeforeSignal ? "sentence" : undefined))) return false;
   if (stretch.follows === "semicolon") return !stretch.compares && isCitation(next, supportFor(stretch, next)) && !canShareTitle(cited, stretches.slice(i));
   // "Accord" can also be the subject of a sentence.
   return next !== stretch.outline && (isCitation(next, "signal") || (NAMES_A_SOURCE.test(next) && !/^(?:accord|contra)/i.test(stretch.outline)));
