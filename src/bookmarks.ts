@@ -3,7 +3,8 @@ import type { Entry } from "./entry";
 import { lines, slice, type FormattedText } from "./formatted-text";
 import { bookmark, formattedRuns, link } from "./markup";
 
-const INDEX = "Index";
+/** The name of the bookmark on the index's heading. */
+export const INDEX = "Index";
 
 /**
  * Makes every bookmark in a sub doc, since each needs its own ID. Links go to the ones on the index and on the heading of

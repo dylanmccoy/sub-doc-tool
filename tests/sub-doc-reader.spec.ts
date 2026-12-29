@@ -315,13 +315,15 @@ test.describe("what people put in the index is found, and nothing that the tool 
   const read = (edit: (xml: string) => string) => {
     const one = { ...entry(1, "Id."), ...people };
     one.sources[0]!.screenshots = [a];
-    const { rows, outsideRows } = readSubDoc(editBody(writeSubDoc([one, entry(2, "Id., supra note 1.")]), edit));
+    const { rows, outsideRows } = readSubDoc(editBody(writeSubDoc([one, { ...entry(2, "Id., supra note 1."), cc: [] }]), edit));
     return { rows: rows.map(({ heading, markers }) => [heading, markers[0]?.sourceId]), outsideRows };
   };
   const ROWS = [["FN 1", "s10"], ["FN 2", "s20"]];
   const cases: [name: string, edit: (xml: string) => string, expected: Partial<typeof NOTHING>][] = [
     ["a line of its own", (xml) => xml.replace(/<w:p><w:pPr><w:pStyle w:val="Heading3"/, (heading) => p(t("Ana is away.")) + heading), { otherText: ["Ana is away."] }],
     ["words in a cell", (xml) => xml.replace(/(?<=>Lamp 1 glows\.<\/w:t><\/w:r>)/, t(" Ask Cy.")), { otherText: ["Lamp 1 glows. Ask Cy."] }],
+    ["a name in place of Unassigned that the tool wrote for another footnote", (xml) => xml.replace(/(?<=>Lamp 2 glows\.<(?:(?!<\/w:tr>).)*)>Unassigned</, ">Ben Moss<"), { otherText: ["Ben Moss"] }],
+    ["words on its heading that name a footnote", (xml) => xml.replace(/(?<=>Index<\/w:t><\/w:r>)/, t(" - start with FN 2")), { otherText: ["Index - start with FN 2"] }],
     ["a screenshot in a cell", (xml) => xml.replace(/(?<=>Lamp 1 glows\.<\/w:t><\/w:r>)/, inline(xml)), { screenshots: [shot] }],
     ["a row of its own", (xml) => xml.replace("</w:tbl>", `<w:tr><w:tc>${p(t("Di Reed"))}</w:tc></w:tr></w:tbl>`), { otherText: ["Di Reed"] }],
   ];

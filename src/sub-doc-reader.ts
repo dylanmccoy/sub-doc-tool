@@ -1,6 +1,6 @@
 import { DOMParser, type Element } from "@xmldom/xmldom";
 import type { Job } from "./assignments";
-import { Bookmarks } from "./bookmarks";
+import { Bookmarks, INDEX } from "./bookmarks";
 import type { Entry } from "./entry";
 import { BACK_TO_INDEX, HEADING_GAP, headingParts, NAME_STYLE, NO_PROOF, NOTES, plainLines, PROMPTS, SIGN_OFF_HEADER, toolFields } from "./entry-fields";
 import { writeIndex } from "./index-page";
@@ -173,21 +173,23 @@ class BodyReader {
       };
       if (section.heading) outside(section.heading, otherText);
       for (const paragraph of section.outsideRows) {
-        const isTools = !section.heading && index.has(oneLine(paragraph.text));
-        outside(paragraph, isTools ? [] : paragraph.text.split("\n"));
+        const at = section.heading ? -1 : index.indexOf(oneLine(paragraph.text));
+        // Each counts once, so that a name someone types is found even if the tool wrote it elsewhere in the index.
+        if (at >= 0) index.splice(at, 1);
+        outside(paragraph, at >= 0 ? [] : paragraph.text.split("\n"));
       }
     }
     return { rows: markCopies(rows), outsideRows };
   }
 
   /** The lines of the index as the tool wrote them. Where someone changed one, the whole line is reported. */
-  private indexLines(): Set<string> {
+  private indexLines(): string[] {
     const entries = this.record.footnotes.map((footnote): Entry => {
       const [{ cc, qc } = { cc: [], qc: [] }] = footnote.sources;
       return { ...footnote, cc, qc, sources: [] };
     });
     const xml = `<w:body xmlns:w="${W}">${writeIndex(entries, new Bookmarks(entries))}</w:body>`;
-    return new Set(this.paragraphs(new DOMParser().parseFromString(xml, "text/xml").documentElement!).map(({ text }) => oneLine(text)));
+    return this.paragraphs(new DOMParser().parseFromString(xml, "text/xml").documentElement!).map(({ text }) => oneLine(text));
   }
 
   /** Each cell is read on its own, so that what people put in one is never taken for part of another, or of a heading. */
@@ -318,9 +320,11 @@ function findWhole(line: string, heading: string): { start: number; end: number 
   return { start, end: start + heading.length };
 }
 
-/** One without a marker is a copy, or was typed over. */
+/** An entry's heading without a marker is a copy, or was typed over. The index's heading isn't one, even if it names a footnote. */
 const looksLikeHeading = (paragraph: Paragraph) =>
-  /FN \d/.test(paragraph.text) && valOf(findW(paragraph.storedIn.at(-1), "pPr"), "pStyle") === "Heading2";
+  /FN \d/.test(paragraph.text) &&
+  !paragraph.storedIn.flatMap(visible).some((el) => isW(el, "bookmarkStart") && attr(el, "name") === INDEX) &&
+  valOf(findW(paragraph.storedIn.at(-1), "pPr"), "pStyle") === "Heading2";
 
 /** The lines of a row, without its sign-offs. */
 function readLines(row: Element, paragraphs: Paragraph[], signOffs: Set<Element>): Line[] {
