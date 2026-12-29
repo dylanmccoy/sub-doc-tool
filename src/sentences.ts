@@ -52,7 +52,7 @@ const POSSIBLE_END = /[.?!](?:["'”’)\]]|\s”)*(\s*)(?=["'“‘([]*(?:\p{Ll
  * Splits a paragraph into sentences. The rules can't be certain, so when in doubt they keep the longer sentence: an
  * extra sentence is easy to see, but missing words are not.
  */
-function findSentences(paragraph: string, marks: number[]): Span[] {
+export function findSentences(paragraph: string, marks: number[]): Span[] {
   const keptWhole = [...findEnclosed(paragraph), ...findCitations(paragraph)];
   const sentences: Span[] = [];
   let start = 0;
@@ -106,8 +106,11 @@ function findEnclosed(paragraph: string): Span[] {
   return enclosed;
 }
 
-/** A volume, a reporter or journal, then a page, as in "12 Harv. L. Rev. 34", whether or not the name is a known one. */
-const CITATION = /(?<![\p{L}\p{N}])\d+\s+(?:\p{Lu}[\p{L}'’.]*\.\s*|&\s+){1,7}\d/gu;
+/**
+ * A volume, a reporter or journal, then a page, as in "12 Harv. L. Rev. 34", whether or not the name is a known one. Each
+ * name is taken whole, because trying every way to divide a long run such as "L.L.L.L." takes too long.
+ */
+const CITATION = /(?<![\p{L}\p{N}])\d+\s+(?:\p{Lu}[\p{L}'’.]*\.(?![\p{L}'’.])\s*|&\s+){1,7}\d/gu;
 
 function findCitations(paragraph: string): Span[] {
   return Array.from(paragraph.matchAll(CITATION), ({ 0: text, index }) => ({ start: index, end: index + text.length }));

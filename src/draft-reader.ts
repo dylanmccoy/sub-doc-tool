@@ -1,8 +1,9 @@
 import type { Document, Element } from "@xmldom/xmldom";
 import { LeadError } from "./lead-error";
-import { joinLines, slice, trim, type FormatSpan } from "./formatted-text";
+import { joinLines, slice, trim, type FormatSpan, type FormattedText } from "./formatted-text";
 import { hasTrackedChanges, readParagraphs, type Paragraph } from "./paragraphs";
 import { attachedText } from "./sentences";
+import { splitSources } from "./sources";
 import { Styles } from "./styles";
 import { attr, damaged, elements, findW, valOf, WordFile } from "./word-file";
 
@@ -15,6 +16,8 @@ export interface Footnote {
   btl: string;
   /** Where each of those texts is formatted. */
   formats: Record<"atl" | "fullSentence" | "btl", FormatSpan[]>;
+  /** The BTL cut into the sources it cites. There is always at least one. Put back together, they are exactly the BTL. */
+  sources: FormattedText[];
 }
 
 export interface Draft {
@@ -64,6 +67,7 @@ export function readDraft(bytes: Uint8Array): Draft {
         fullSentence: fullSentence.text,
         btl: btl.text,
         formats: { atl: atl.formats, fullSentence: fullSentence.formats, btl: btl.formats },
+        sources: splitSources(btl),
       });
     });
   }
