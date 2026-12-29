@@ -23,18 +23,30 @@ export interface Entry extends Footnote {
 }
 
 export interface SubDocSettings {
+  /** Show the full sentence in entries whose ATL is only part of it. On unless it is set to false. */
+  showFullSentence?: boolean;
   /** Names of blank fields added to every entry, in this order. */
   customFields?: string[];
 }
 
-const entry = ({ number, fullSentence, btl, cc, qc }: Entry, customFields: string[]) =>
-  paragraph(`FN ${number}`, "Heading2") +
-  field("Full sentence", fullSentence || "(This footnote's paragraph has no visible text.)") +
-  field("BTL", btl || "(This footnote has no visible text.)") +
-  field("CC", cc.join("\n") || "Unassigned") +
-  field("QC", qc.join("\n") || "Unassigned") +
-  customFields.map((name) => field(name, "")).join("") +
-  field("Sourcing", "\n\n");
+const entry = (
+  { number, atl, fullSentence, btl, cc, qc }: Entry,
+  { showFullSentence = true, customFields = [] }: SubDocSettings,
+) => {
+  const whyNoAtl = fullSentence
+    ? "(This footnote comes before all the text in its paragraph.)"
+    : "(This footnote's paragraph has no visible text.)";
+  return (
+    paragraph(`FN ${number}`, "Heading2") +
+    field("ATL", atl || whyNoAtl) +
+    field("BTL", btl || "(This footnote has no visible text.)") +
+    (showFullSentence && fullSentence !== atl ? field("Full sentence", fullSentence) : "") +
+    field("CC", cc.join("\n") || "Unassigned") +
+    field("QC", qc.join("\n") || "Unassigned") +
+    customFields.map((name) => field(name, "")).join("") +
+    field("Sourcing", "\n\n")
+  );
+};
 
 const styles = `<w:styles xmlns:w="${W}">
 <w:docDefaults>
@@ -47,7 +59,7 @@ const styles = `<w:styles xmlns:w="${W}">
 </w:styles>`;
 
 /** Writes a Word sub doc with one entry per footnote, each on its own page. */
-export function writeSubDoc(entries: Entry[], { customFields = [] }: SubDocSettings = {}): Uint8Array {
+export function writeSubDoc(entries: Entry[], settings: SubDocSettings = {}): Uint8Array {
   const parts: Record<string, string> = {
     "[Content_Types].xml": `<Types xmlns="${PACKAGE}/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
@@ -65,7 +77,7 @@ export function writeSubDoc(entries: Entry[], { customFields = [] }: SubDocSetti
 <Relationship Id="rId1" Type="${OFFICE}/relationships/styles" Target="styles.xml"/>
 <Relationship Id="rId2" Type="${OFFICE}/relationships/settings" Target="settings.xml"/>
 </Relationships>`,
-    "word/document.xml": `<w:document xmlns:w="${W}"><w:body>${entries.map((one) => entry(one, customFields)).join("")}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1008" w:right="1152" w:bottom="1008" w:left="1152" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+    "word/document.xml": `<w:document xmlns:w="${W}"><w:body>${entries.map((one) => entry(one, settings)).join("")}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1008" w:right="1152" w:bottom="1008" w:left="1152" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`,
     "word/styles.xml": styles,
     // Without this setting, Word opens the file in Compatibility Mode.
     "word/settings.xml": `<w:settings xmlns:w="${W}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`,

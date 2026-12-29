@@ -2,7 +2,14 @@ import { expect, test } from "@playwright/test";
 import { writeSubDoc } from "../src/sub-doc-writer";
 import { readBack } from "./support/read-back";
 
-const entry = (number: number, fullSentence = "Lamps glow.", btl = "Id.") => ({ number, fullSentence, btl, cc: [], qc: [] });
+const entry = (number: number, atl = "Lamps glow.", btl = "Id.", fullSentence = atl) => ({
+  number,
+  atl,
+  fullSentence,
+  btl,
+  cc: [],
+  qc: [],
+});
 
 test("each footnote gets an entry on its own page, in the order given, with its own number", () => {
   const seen = readBack(writeSubDoc([entry(5), entry(6), entry(11)]));
@@ -13,10 +20,10 @@ test("each footnote gets an entry on its own page, in the order given, with its 
   ]);
 });
 
-test("each entry has the full sentence, the BTL, its people and room for sourcing, in that order", () => {
+test("each entry has the ATL, the BTL, its people and room for sourcing, in that order", () => {
   const [seen] = readBack(writeSubDoc([entry(1, "Lamps glow.", "First.\nSecond.")]));
   expect(Object.entries(seen!.fields)).toEqual([
-    ["Full sentence", ["Lamps glow."]],
+    ["ATL", ["Lamps glow."]],
     ["BTL", ["First.", "Second."]],
     ["CC", ["Unassigned"]],
     ["QC", ["Unassigned"]],
@@ -24,16 +31,41 @@ test("each entry has the full sentence, the BTL, its people and room for sourcin
   ]);
 });
 
+test("an ATL that is only part of its sentence is followed by the BTL and the full sentence", () => {
+  const [seen] = readBack(writeSubDoc([entry(1, "Lamps glow", "Id.", "Lamps glow and dim.")]));
+  expect(Object.entries(seen!.fields)).toEqual([
+    ["ATL", ["Lamps glow"]],
+    ["BTL", ["Id."]],
+    ["Full sentence", ["Lamps glow and dim."]],
+    ["CC", ["Unassigned"]],
+    ["QC", ["Unassigned"]],
+    ["Sourcing", ["", "", ""]],
+  ]);
+});
+
+test("no entry has the full sentence when the lead turns it off", () => {
+  const notes = [entry(1, "Lamps glow", "Id.", "Lamps glow and dim."), entry(2)];
+  const seen = readBack(writeSubDoc(notes, { showFullSentence: false }));
+  expect(seen.map((e) => Object.keys(e.fields))).toEqual([
+    ["ATL", "BTL", "CC", "QC", "Sourcing"],
+    ["ATL", "BTL", "CC", "QC", "Sourcing"],
+  ]);
+  expect(seen[0]!.fields.ATL).toEqual(["Lamps glow"]);
+});
+
 test("characters that mean something in XML, and outer spaces, are written as text", () => {
   const [seen] = readBack(writeSubDoc([entry(1, "A < B & C > D “x” 'y' ]]>", " two  spaces ")]));
-  expect(seen!.fields["Full sentence"]).toEqual(["A < B & C > D “x” 'y' ]]>"]);
+  expect(seen!.fields.ATL).toEqual(["A < B & C > D “x” 'y' ]]>"]);
   expect(seen!.fields.BTL).toEqual([" two  spaces "]);
 });
 
-test("a missing sentence or footnote text is explained, not left blank", () => {
-  const [seen] = readBack(writeSubDoc([entry(1, "", "")]));
-  expect(seen!.fields["Full sentence"]).toEqual(["(This footnote's paragraph has no visible text.)"]);
-  expect(seen!.fields.BTL).toEqual(["(This footnote has no visible text.)"]);
+test("missing text is explained, not left blank", () => {
+  const seen = readBack(writeSubDoc([entry(1, "", ""), entry(2, "", "Id.", "Lamps glow.")]));
+  expect(seen[0]!.fields.ATL).toEqual(["(This footnote's paragraph has no visible text.)"]);
+  expect(seen[0]!.fields.BTL).toEqual(["(This footnote has no visible text.)"]);
+  expect(seen[0]!.fields).not.toHaveProperty("Full sentence");
+  expect(seen[1]!.fields.ATL).toEqual(["(This footnote comes before all the text in its paragraph.)"]);
+  expect(seen[1]!.fields["Full sentence"]).toEqual(["Lamps glow."]);
 });
 
 test("each person is on a line of their own, and custom fields come before the sourcing, in the order given", () => {

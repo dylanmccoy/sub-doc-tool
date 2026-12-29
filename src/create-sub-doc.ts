@@ -37,7 +37,12 @@ export interface CreateSubDocResult {
 export function createSubDoc(input: CreateSubDocInput): CreateSubDocResult {
   const { entries, customFields, warnings, problems, assignmentWarnings } = prepare(input);
   if (problems.length > 0) throw new LeadError(problems.join("\n"));
-  return { subDoc: writeSubDoc(entries, { customFields }), entryCount: entries.length, warnings, assignmentWarnings };
+  return {
+    subDoc: writeSubDoc(entries, { showFullSentence: input.showFullSentence, customFields }),
+    entryCount: entries.length,
+    warnings,
+    assignmentWarnings,
+  };
 }
 
 /** Does the first half of createSubDoc, to show the lead what it would find while they fill in the settings. */

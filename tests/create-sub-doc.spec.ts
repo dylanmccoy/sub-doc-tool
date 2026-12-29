@@ -24,7 +24,7 @@ test("a draft becomes a sub doc with one entry per numbered footnote, in article
       inNavigation: true,
       startsNewPage: true,
       fields: {
-        "Full sentence": ["Lanterns were taxed by weight."],
+        ATL: ["Lanterns were taxed by weight."],
         BTL: ["First note."],
         CC: ["Unassigned"],
         QC: ["Unassigned"],
@@ -36,8 +36,9 @@ test("a draft becomes a sub doc with one entry per numbered footnote, in article
       inNavigation: true,
       startsNewPage: true,
       fields: {
-        "Full sentence": ["Few towns objected at first."],
+        ATL: ["Few towns objected"],
         BTL: ["Second & last <notice>."],
+        "Full sentence": ["Few towns objected at first."],
         CC: ["Unassigned"],
         QC: ["Unassigned"],
         Sourcing: ["", "", ""],
@@ -48,7 +49,7 @@ test("a draft becomes a sub doc with one entry per numbered footnote, in article
       inNavigation: true,
       startsNewPage: true,
       fields: {
-        "Full sentence": ["The tax ended in 1911."],
+        ATL: ["The tax ended in 1911."],
         BTL: ["Third note."],
         CC: ["Unassigned"],
         QC: ["Unassigned"],
@@ -56,6 +57,14 @@ test("a draft becomes a sub doc with one entry per numbered footnote, in article
       },
     },
   ]);
+});
+
+test("the lead can turn the full sentence off", () => {
+  const draft = buildDraft({ body: p(t("Lamps glow"), fn(1), t(" and dim.")), footnotes: { 1: "One." } });
+  const fields = (showFullSentence?: boolean) => readBack(createSubDoc({ draft, showFullSentence }).subDoc)[0]!.fields;
+  expect(fields()["Full sentence"]).toEqual(["Lamps glow and dim."]);
+  expect(fields(true)).toEqual(fields());
+  expect(fields(false)).toEqual({ ATL: ["Lamps glow"], BTL: ["One."], CC: ["Unassigned"], QC: ["Unassigned"], Sourcing: ["", "", ""] });
 });
 
 const body = p(t("Lanterns glow."), fn(1));

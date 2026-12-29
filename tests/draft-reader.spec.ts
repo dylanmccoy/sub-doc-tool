@@ -15,14 +15,16 @@ test.describe("footnote numbers match the ones Word shows", () => {
   test("a draft saved by desktop Word, with an author note marked *", () => {
     const draft = readDraft(readFileSync("tests/fixtures/saved-by-word.docx"));
     expect(draft.footnotes).toEqual([
-      { number: 1, fullSentence: "Lanterns were taxed by weight.", btl: "Lantern Act 4 (invented)." },
+      { number: 1, atl: "Lanterns were taxed by weight.", fullSentence: "Lanterns were taxed by weight.", btl: "Lantern Act 4 (invented)." },
       {
         number: 2,
+        atl: "Few towns objected at first,",
         fullSentence: "Few towns objected at first, although several wrote letters.",
         btl: "Id. at 7.",
       },
       {
         number: 3,
+        atl: "The tax ended in 1911.",
         fullSentence: "The tax ended in 1911.",
         btl: "See Example v. Sample, 12 Inv. Rep. 34 (1911).",
       },
@@ -35,7 +37,7 @@ test.describe("footnote numbers match the ones Word shows", () => {
   test("a number the author typed over is not part of the sentence", () => {
     const body = p(t("Lanterns glow"), customFn(1, "†"), t(" at night."), fn(2));
     expect(readDraft(buildDraft({ body, footnotes })).footnotes).toEqual([
-      { number: 1, fullSentence: "Lanterns glow at night.", btl: "Two." },
+      { number: 1, atl: "Lanterns glow at night.", fullSentence: "Lanterns glow at night.", btl: "Two." },
     ]);
   });
 
@@ -140,7 +142,7 @@ test.describe("the sentence shows the article's words, whatever Word stores arou
   for (const [name, content, fullSentence] of shapes) {
     test(name, () => {
       const draft = readDraft(buildDraft({ body: p(...content), footnotes }));
-      expect(draft).toEqual({ footnotes: [{ number: 1, fullSentence, btl: "One." }], warnings: [] });
+      expect(draft).toEqual({ footnotes: [{ number: 1, atl: fullSentence, fullSentence, btl: "One." }], warnings: [] });
     });
   }
 
@@ -178,7 +180,7 @@ test("tracked changes are read as if accepted, with a warning", () => {
     fn(2),
   );
   expect(readDraft(buildDraft({ body, footnotes }))).toEqual({
-    footnotes: [{ number: 1, fullSentence: "Lanterns often here glow.", btl: "Two." }],
+    footnotes: [{ number: 1, atl: "Lanterns often here glow.", fullSentence: "Lanterns often here glow.", btl: "Two." }],
     warnings: [
       "This draft has tracked changes. This version of the tool leaves out deleted text and keeps inserted text, but " +
         "can miss other tracked changes. For a reliable sub doc, accept or reject them all in Word first.",
@@ -286,7 +288,7 @@ test.describe("hidden text is left out, with a warning", () => {
     const note = p(t("Id. "), hidden("CHECK "), t("at 9."));
     const body = p(t("Lamps "), hidden("CHECK "), t("glow."), fn(1));
     expect(readDraft(buildDraft({ body, footnotes: { 1: note } }))).toEqual({
-      footnotes: [{ number: 1, fullSentence: "Lamps glow.", btl: "Id. at 9." }],
+      footnotes: [{ number: 1, atl: "Lamps glow.", fullSentence: "Lamps glow.", btl: "Id. at 9." }],
       warnings,
     });
   });
@@ -310,7 +312,7 @@ test.describe("hidden text is left out, with a warning", () => {
     const body = p(style, t("CHECK "), hidden("Lamps ", '<w:rStyle w:val="Note"/>'), hidden("glow.", '<w:vanish w:val="0"/>'), fn(1));
     const note = p(t("Id.")) + p(style, t("CHECK"));
     expect(readDraft(buildDraft({ body, footnotes: { 1: note }, styles }))).toEqual({
-      footnotes: [{ number: 1, fullSentence: "Lamps glow.", btl: "Id." }],
+      footnotes: [{ number: 1, atl: "Lamps glow.", fullSentence: "Lamps glow.", btl: "Id." }],
       warnings,
     });
   });
@@ -324,7 +326,7 @@ test.describe("hidden text is left out, with a warning", () => {
   test("a hidden emoji", () => {
     const emoji = r('<w:rPr><w:vanish/></w:rPr><mc:AlternateContent><mc:Choice Requires="w16se"><s:symEx xmlns:s="urn:s"/></mc:Choice></mc:AlternateContent>');
     const draft = readDraft(buildDraft({ body: p(t("Lamps "), emoji, t("glow."), fn(1)), footnotes }));
-    expect(draft).toEqual({ footnotes: [{ number: 1, fullSentence: "Lamps glow.", btl: "One." }], warnings });
+    expect(draft).toEqual({ footnotes: [{ number: 1, atl: "Lamps glow.", fullSentence: "Lamps glow.", btl: "One." }], warnings });
   });
 
   test("text that is explicitly not hidden stays", () => {

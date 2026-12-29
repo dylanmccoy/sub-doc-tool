@@ -4,6 +4,7 @@ import { LeadError } from "../lead-error";
 
 const form = document.querySelector("form")!;
 const input = document.querySelector<HTMLInputElement>("#draft")!;
+const fullSentence = document.querySelector<HTMLInputElement>("#full-sentence")!;
 const customFields = document.querySelector<HTMLTextAreaElement>("#custom-fields")!;
 const lineTemplate = document.querySelector("template")!;
 const assignmentCheck = document.querySelector("#assignment-check")!;
@@ -72,6 +73,7 @@ const readInput = async (file: File): Promise<CreateSubDocInput> => ({
   draft: await readFile(file),
   cc: readCc(),
   qc: readQc(),
+  showFullSentence: fullSentence.checked,
   customFields: customFields.value.split("\n"),
 });
 

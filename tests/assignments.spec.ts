@@ -138,7 +138,7 @@ test("a half-filled line stops with a message instead of losing what was typed",
 test("blank lines are ignored", () => {
   const blank = { person: " ", footnotes: "" };
   const { entries } = create(1, { cc: [blank, { person: "Ana", footnotes: "1" }], qc: [blank], customFields: ["", "Topic", " "] });
-  expect(Object.keys(entries[0]!.fields)).toEqual(["Full sentence", "BTL", "CC", "QC", "Topic", "Sourcing"]);
+  expect(Object.keys(entries[0]!.fields)).toEqual(["ATL", "BTL", "CC", "QC", "Topic", "Sourcing"]);
   expect([entries[0]!.fields.CC, entries[0]!.fields.QC]).toEqual([["Ana"], ["Unassigned"]]);
 });
 
