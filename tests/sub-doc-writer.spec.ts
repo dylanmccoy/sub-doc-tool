@@ -2,7 +2,14 @@ import { expect, test } from "@playwright/test";
 import { writeSubDoc } from "../src/sub-doc-writer";
 import { readBack } from "./support/read-back";
 
-const entry = (number: number, atl = "Lamps glow.", btl = "Id.", fullSentence = atl) => ({ number, atl, fullSentence, btl });
+const entry = (number: number, atl = "Lamps glow.", btl = "Id.", fullSentence = atl) => ({
+  number,
+  atl,
+  fullSentence,
+  btl,
+  cc: [],
+  qc: [],
+});
 
 test("each footnote gets an entry on its own page, in the order given, with its own number", () => {
   const seen = readBack(writeSubDoc([entry(5), entry(6), entry(11)]));
@@ -13,11 +20,13 @@ test("each footnote gets an entry on its own page, in the order given, with its 
   ]);
 });
 
-test("each entry has the ATL, the BTL and room for sourcing, in that order", () => {
+test("each entry has the ATL, the BTL, its people and room for sourcing, in that order", () => {
   const [seen] = readBack(writeSubDoc([entry(1, "Lamps glow.", "First.\nSecond.")]));
   expect(Object.entries(seen!.fields)).toEqual([
     ["ATL", ["Lamps glow."]],
     ["BTL", ["First.", "Second."]],
+    ["CC", ["Unassigned"]],
+    ["QC", ["Unassigned"]],
     ["Sourcing", ["", "", ""]],
   ]);
 });
@@ -28,6 +37,8 @@ test("an ATL that is only part of its sentence is followed by the BTL and the fu
     ["ATL", ["Lamps glow"]],
     ["BTL", ["Id."]],
     ["Full sentence", ["Lamps glow and dim."]],
+    ["CC", ["Unassigned"]],
+    ["QC", ["Unassigned"]],
     ["Sourcing", ["", "", ""]],
   ]);
 });
@@ -35,7 +46,10 @@ test("an ATL that is only part of its sentence is followed by the BTL and the fu
 test("no entry has the full sentence when the lead turns it off", () => {
   const notes = [entry(1, "Lamps glow", "Id.", "Lamps glow and dim."), entry(2)];
   const seen = readBack(writeSubDoc(notes, { showFullSentence: false }));
-  expect(seen.map((e) => Object.keys(e.fields))).toEqual([["ATL", "BTL", "Sourcing"], ["ATL", "BTL", "Sourcing"]]);
+  expect(seen.map((e) => Object.keys(e.fields))).toEqual([
+    ["ATL", "BTL", "CC", "QC", "Sourcing"],
+    ["ATL", "BTL", "CC", "QC", "Sourcing"],
+  ]);
   expect(seen[0]!.fields.ATL).toEqual(["Lamps glow"]);
 });
 
@@ -52,4 +66,16 @@ test("missing text is explained, not left blank", () => {
   expect(seen[0]!.fields).not.toHaveProperty("Full sentence");
   expect(seen[1]!.fields.ATL).toEqual(["(This footnote comes before all the text in its paragraph.)"]);
   expect(seen[1]!.fields["Full sentence"]).toEqual(["Lamps glow."]);
+});
+
+test("each person is on a line of their own, and custom fields come before the sourcing, in the order given", () => {
+  const one = { ...entry(1), cc: ["Ana Lark", "Ben Moss, Jr."], qc: ["Cy Fenn"] };
+  const [seen] = readBack(writeSubDoc([one], { customFields: ["Topic", "A & B"] }));
+  expect(Object.entries(seen!.fields).slice(2)).toEqual([
+    ["CC", ["Ana Lark", "Ben Moss, Jr."]],
+    ["QC", ["Cy Fenn"]],
+    ["Topic", [""]],
+    ["A & B", [""]],
+    ["Sourcing", ["", "", ""]],
+  ]);
 });
