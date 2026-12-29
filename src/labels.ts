@@ -1,0 +1,13 @@
+/** What happened to a footnote since the previous round. An entry gets the first of these that applies. */
+export type Label = "New" | "Unsure" | "Changed" | "Minor" | "Renumbered" | "Deleted" | "Unchanged";
+
+/** The colors of each label. They only help to find one: a label is always written out too. */
+export const LABEL_COLORS: Record<Label, { text: string; background: string }> = {
+  New: { text: "1E6B34", background: "E2F2E6" },
+  Unsure: { text: "7B2C83", background: "F3E5F5" },
+  Changed: { text: "9A4A00", background: "FDEBD8" },
+  Minor: { text: "5B5B00", background: "F7F5D7" },
+  Renumbered: { text: "2F5597", background: "E3EBF7" },
+  Deleted: { text: "A61C1C", background: "FBE4E4" },
+  Unchanged: { text: "595959", background: "F2F2F2" },
+};

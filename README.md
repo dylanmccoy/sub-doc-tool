@@ -4,17 +4,20 @@ A tool for law review source substantiation. The lead opens one HTML file in a b
 the article, and downloads a Word sub doc with one entry for each numbered footnote. Nothing is installed or
 uploaded, and the draft is never changed.
 
-Each entry shows the ATL, the BTL and, when the ATL is only part of its sentence, the full sentence. The lead can
-turn the full sentence off, enter who does CC and QC, and add custom fields. The text keeps its italics, bold,
-underlining, small caps, all caps, strikethrough, superscript and subscript.
+Each entry starts on its own page, 14 x 10 inches, and has one row for each source the footnote cites. On the left are
+the ATL, the BTL (first row only), the full sentence when the ATL is only part of it, the part of the BTL that cites the source, its CC and QC sign-offs,
+any custom fields, and notes. The screenshot goes on the right. When the tool isn't sure where one source ends, it keeps
+those sources together in one row.
 
-A footnote that cites several sources is divided into them, and each source gets its own room for sourcing. When the tool
-isn't sure where one source ends, it keeps those sources together.
+A sign-off shows the round, the job, who does it and the date done. A blank date means it isn't done. People can type over
+a name, and pick or type a date.
+
+The lead can turn the full sentence off, enter who does CC and QC, and add custom fields. The text keeps its italics, bold,
+underlining, small caps, all caps, strikethrough, superscript and subscript.
 
 Tracked changes are read as if they were all accepted, including the footnote numbers. Article comments are left out.
 
-Status: early version. It creates a basic round 1 sub doc. Later rounds, article comments and the final format are
-still to come.
+Status: early version. It creates a round 1 sub doc. The index, later rounds and article comments are still to come.
 
 ## Use it
 
@@ -66,6 +69,7 @@ If a real article with 210 footnotes is in `private/test-articles/`, this also m
 - `src/create-sub-doc.ts`: the one operation that makes a sub doc, and a check of the lead's settings that does its first
   half. Neither depends on the page.
 - `src/draft-reader.ts` and `src/sub-doc-writer.ts`: read the draft and write the sub doc.
+- `src/labels.ts`: the labels that say what changed since the previous round, and their colors.
 - `src/paragraphs.ts` and `src/styles.ts`: read a paragraph with its tracked changes accepted, and work out the
   formatting Word shows. `tests/fixtures/tracked-shapes.ts` and `styled-shapes.ts` list what Word does in each case.
 - `src/sources.ts`: divides a footnote into the sources it cites. `tests/sources.spec.ts` lists the citation shapes it must read.

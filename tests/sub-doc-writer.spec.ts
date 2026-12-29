@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
+import { strFromU8, unzipSync } from "fflate";
+import { LABEL_COLORS, type Label } from "../src/labels";
 import { writeSubDoc } from "../src/sub-doc-writer";
-import { readBack } from "./support/read-back";
+import { NOBODY, readBack, readTables, whoDoes } from "./support/read-back";
 
 const entry = (number: number, atl = "Lamps glow.", btl = "Id.", fullSentence = atl) => ({
   number,
@@ -9,9 +11,14 @@ const entry = (number: number, atl = "Lamps glow.", btl = "Id.", fullSentence = 
   btl,
   formats: { atl: [], fullSentence: [], btl: [] },
   sources: [{ text: btl, formats: [] }],
-  cc: [],
-  qc: [],
+  cc: [] as string[],
+  qc: [] as string[],
 });
+const three = { ...entry(4, "Lamps glow", "Lamp 4; Wick 5; Oil 6.", "Lamps glow and dim."), sources: ["Lamp 4; ", "Wick 5; ", "Oil 6."].map((text) => ({ text, formats: [] })) };
+
+const NOT_DONE = "[pick a date]";
+const NO_PROOF = "No proof yet. Paste the screenshot over this line.";
+const INCH = 1440;
 
 test("each footnote gets an entry on its own page, in the order given, with its own number", () => {
   const seen = readBack(writeSubDoc([entry(5), entry(6), entry(11)]));
@@ -22,36 +29,94 @@ test("each footnote gets an entry on its own page, in the order given, with its 
   ]);
 });
 
-test("each entry has the ATL, the BTL, its people and room for sourcing, in that order", () => {
+test("a source has its text, sign-offs and room for notes on the left, and room for its screenshot on the right", () => {
   const [seen] = readBack(writeSubDoc([entry(1, "Lamps glow.", "First.\nSecond.")]));
-  expect(Object.entries(seen!.fields)).toEqual([
-    ["ATL", ["Lamps glow."]],
-    ["BTL", ["First.", "Second."]],
-    ["CC", ["Unassigned"]],
-    ["QC", ["Unassigned"]],
-    ["Sourcing", ["", "", ""]],
+  expect(seen!.sources.map(({ fields, ...rest }) => ({ fields: Object.entries(fields), ...rest }))).toEqual([
+    {
+      footnote: "FN 1",
+      fields: [
+        ["ATL", ["Lamps glow."]],
+        ["BTL", ["First.", "Second."]],
+        ["BTL part 1 of 1", ["First.", "Second."]],
+        ["Notes", [""]],
+      ],
+      signOffs: [
+        { round: "1", job: "CC", who: NOBODY, date: NOT_DONE },
+        { round: "1", job: "QC", who: NOBODY, date: NOT_DONE },
+      ],
+      proof: [NO_PROOF],
+    },
   ]);
 });
 
-test("an ATL that is only part of its sentence is followed by the BTL and the full sentence", () => {
-  const [seen] = readBack(writeSubDoc([entry(1, "Lamps glow", "Id.", "Lamps glow and dim.")]));
-  expect(Object.entries(seen!.fields)).toEqual([
-    ["ATL", ["Lamps glow"]],
-    ["BTL", ["Id."]],
-    ["Full sentence", ["Lamps glow and dim."]],
-    ["CC", ["Unassigned"]],
-    ["QC", ["Unassigned"]],
-    ["Sourcing", ["", "", ""]],
+test("every source repeats the ATL and the full sentence, and only the first has the BTL", () => {
+  const [seen] = readBack(writeSubDoc([three], { customFields: ["Topic", "A & B"] }));
+  expect(seen!.sources.map(({ fields }) => Object.entries(fields))).toEqual([
+    [
+      ["ATL", ["Lamps glow"]],
+      ["BTL", ["Lamp 4; Wick 5; Oil 6."]],
+      ["Full sentence", ["Lamps glow and dim."]],
+      ["BTL part 1 of 3", ["Lamp 4;"]],
+      ["Topic", [""]],
+      ["A & B", [""]],
+      ["Notes", [""]],
+    ],
+    [
+      ["ATL", ["Lamps glow"]],
+      ["Full sentence", ["Lamps glow and dim."]],
+      ["BTL part 2 of 3", ["Wick 5;"]],
+      ["Topic", [""]],
+      ["A & B", [""]],
+      ["Notes", [""]],
+    ],
+    [
+      ["ATL", ["Lamps glow"]],
+      ["Full sentence", ["Lamps glow and dim."]],
+      ["BTL part 3 of 3", ["Oil 6."]],
+      ["Topic", [""]],
+      ["A & B", [""]],
+      ["Notes", [""]],
+    ],
   ]);
+  expect(seen!.sources.map(({ footnote }) => footnote)).toEqual(["FN 4", "FN 4", "FN 4"]);
+  expect(seen!.sources.map(({ proof }) => proof)).toEqual([[NO_PROOF], [NO_PROOF], [NO_PROOF]]);
+});
+
+test("a source keeps its formatting and its lines", () => {
+  const sources = [
+    { text: "See Lamp 4;\n", formats: [{ start: 0, end: 3, format: { italic: true as const } }] },
+    { text: "Wick 5.\nSame.", formats: [] },
+  ];
+  const [seen] = readBack(writeSubDoc([{ ...entry(1), sources }]), { showFormatting: true });
+  expect(seen!.sources.map(({ fields }, i) => fields[`BTL part ${i + 1} of 2`])).toEqual([["{i:See} Lamp 4;"], ["Wick 5.", "Same."]]);
+});
+
+test("every source has a CC and a QC sign-off for each person assigned, with no date yet", () => {
+  const [seen] = readBack(writeSubDoc([{ ...three, cc: ["Ana Lark", "Ben Moss, Jr."], qc: ["Cy <Fenn>"] }]));
+  for (const { signOffs } of seen!.sources) {
+    expect(signOffs).toEqual([
+      { round: "1", job: "CC", who: "Ana Lark", date: NOT_DONE },
+      { round: "1", job: "CC", who: "Ben Moss, Jr.", date: NOT_DONE },
+      { round: "1", job: "QC", who: "Cy <Fenn>", date: NOT_DONE },
+    ]);
+  }
+  expect(whoDoes("CC", seen!)).toHaveLength(3);
+});
+
+test("names and dates are controls that can be edited, and dates show the year", () => {
+  const xml = strFromU8(unzipSync(writeSubDoc([{ ...three, cc: ["Ana"] }, entry(5)]))["word/document.xml"]!);
+  const controls = xml.match(/<w:sdt>.*?<\/w:sdt>/g)!;
+  expect(controls).toHaveLength(4 * 4);
+  expect(controls.filter((control) => control.includes('<w:dateFormat w:val="MMM d, yyyy"/>'))).toHaveLength(8);
+  expect(controls.filter((control) => control.includes("<w:text/>"))).toHaveLength(8);
+  expect(xml).not.toContain("<w:lock"); // With a lock, Word doesn't let people split a row.
+  const ids = [...xml.matchAll(/<w:id w:val="(\d+)"\/>/g)].map(([, id]) => id);
+  expect(new Set(ids).size).toBe(controls.length);
 });
 
 test("no entry has the full sentence when the lead turns it off", () => {
-  const notes = [entry(1, "Lamps glow", "Id.", "Lamps glow and dim."), entry(2)];
-  const seen = readBack(writeSubDoc(notes, { showFullSentence: false }));
-  expect(seen.map((e) => Object.keys(e.fields))).toEqual([
-    ["ATL", "BTL", "CC", "QC", "Sourcing"],
-    ["ATL", "BTL", "CC", "QC", "Sourcing"],
-  ]);
+  const seen = readBack(writeSubDoc([three, entry(5)], { showFullSentence: false }));
+  for (const { sources } of seen) for (const { fields } of sources) expect(fields).not.toHaveProperty("Full sentence");
   expect(seen[0]!.fields.ATL).toEqual(["Lamps glow"]);
 });
 
@@ -65,37 +130,56 @@ test("missing text is explained, not left blank", () => {
   const seen = readBack(writeSubDoc([entry(1, "", ""), entry(2, "", "Id.", "Lamps glow.")]));
   expect(seen[0]!.fields.ATL).toEqual(["(This footnote's paragraph has no visible text.)"]);
   expect(seen[0]!.fields.BTL).toEqual(["(This footnote has no visible text.)"]);
+  expect(seen[0]!.fields["BTL part 1 of 1"]).toEqual(["(This footnote has no visible text.)"]);
   expect(seen[0]!.fields).not.toHaveProperty("Full sentence");
   expect(seen[1]!.fields.ATL).toEqual(["(This footnote comes before all the text in its paragraph.)"]);
   expect(seen[1]!.fields["Full sentence"]).toEqual(["Lamps glow."]);
 });
 
-test("each person is on a line of their own, and custom fields come before the sourcing, in the order given", () => {
-  const one = { ...entry(1), cc: ["Ana Lark", "Ben Moss, Jr."], qc: ["Cy Fenn"] };
-  const [seen] = readBack(writeSubDoc([one], { customFields: ["Topic", "A & B"] }));
-  expect(Object.entries(seen!.fields).slice(2)).toEqual([
-    ["CC", ["Ana Lark", "Ben Moss, Jr."]],
-    ["QC", ["Cy Fenn"]],
-    ["Topic", [""]],
-    ["A & B", [""]],
-    ["Sourcing", ["", "", ""]],
-  ]);
+test.describe("the heading", () => {
+  const headingOf = (change?: { label: Label; previousNumber?: number; reason?: string }) => {
+    const [{ heading, headingColor }] = readBack(writeSubDoc([{ ...entry(5), cc: ["Ana"], qc: ["Ben"], change }])) as [ReturnType<typeof readBack>[number]];
+    return [heading, headingColor];
+  };
+
+  test("has no label in round 1, and never a person", () => {
+    expect(headingOf()).toEqual(["FN 5", null]);
+  });
+
+  test("shows the old number if it is different, the label, and what changed", () => {
+    const color = LABEL_COLORS.Changed.background;
+    expect(headingOf({ label: "Changed", previousNumber: 4, reason: "ATL: “several” is now “most”" })).toEqual([
+      "FN 5 (was 4)   Changed   ATL: “several” is now “most”",
+      color,
+    ]);
+    expect(headingOf({ label: "Changed", previousNumber: 5, reason: "BTL & ATL" })).toEqual(["FN 5   Changed   BTL & ATL", color]);
+  });
+
+  test("what changed isn't bold", () => {
+    const xml = strFromU8(unzipSync(writeSubDoc([{ ...entry(5), change: { label: "Changed", reason: "BTL" } }]))["word/document.xml"]!);
+    // Turning bold off in a character style doesn't cancel the heading's bold, so the words themselves have to.
+    expect(xml).toMatch(/<w:rPr><w:rStyle w:val="WhatChanged"\/><w:b w:val="0"\/><\/w:rPr><w:t xml:space="preserve"> {3}BTL</);
+  });
+
+  test("every label is written out on its own color", () => {
+    const labels = Object.keys(LABEL_COLORS) as Label[];
+    expect(labels).toEqual(["New", "Unsure", "Changed", "Minor", "Renumbered", "Deleted", "Unchanged"]);
+    const seen = labels.map((label) => headingOf({ label }));
+    expect(seen.map(([heading]) => heading)).toEqual(labels.map((label) => `FN 5   ${label}`));
+    expect(new Set(seen.map(([, color]) => color)).size).toBe(labels.length);
+  });
 });
 
-test("each source has its own text and its own room for sourcing when a footnote cites more than one", () => {
-  const sources = [
-    { text: "See Lamp 4;\n", formats: [{ start: 0, end: 3, format: { italic: true as const } }] },
-    { text: "Wick 5.\nSame.", formats: [] },
-  ];
-  const [seen] = readBack(writeSubDoc([{ ...entry(1, "Lamps glow.", "See Lamp 4;\nWick 5.\nSame."), sources }], { customFields: ["Topic"] }), { showFormatting: true });
-  expect(Object.entries(seen!.fields).slice(1)).toEqual([
-    ["BTL", ["See Lamp 4;", "Wick 5.", "Same."]],
-    ["CC", ["Unassigned"]],
-    ["QC", ["Unassigned"]],
-    ["Topic", [""]],
-    ["BTL, part 1 of 2", ["{i:See} Lamp 4;"]],
-    ["Sourcing for part 1", ["", "", ""]],
-    ["BTL, part 2 of 2", ["Wick 5.", "Same."]],
-    ["Sourcing for part 2", ["", "", ""]],
-  ]);
+test("pages are 14 x 10 inches, and every table fits where it is, with a column grid that matches its cells", () => {
+  const { page, tables } = readTables(writeSubDoc([three, entry(5)], { customFields: ["Topic"] }));
+  expect(page).toEqual({ width: 14 * INCH, height: 10 * INCH });
+  expect(tables).toHaveLength(2 + 4); // One for each entry, and one for each source's sign-offs
+  for (const { grid, rows, width, isFixed, room } of tables) {
+    expect(isFixed).toBe(true); // Otherwise a large screenshot would squeeze the left side.
+    expect(grid.every(Number.isInteger)).toBe(true); // Word can't read a fraction here.
+    for (const row of rows) expect(row).toEqual(grid);
+    expect(width).toBe(grid.reduce((sum, column) => sum + column, 0));
+    expect(width).toBeLessThanOrEqual(room);
+  }
+  expect(tables[0]!.grid[1]).toBeGreaterThan(8 * INCH);
 });

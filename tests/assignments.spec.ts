@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { checkSettings, createSubDoc, type CreateSubDocInput } from "../src/create-sub-doc";
 import { LeadError } from "../src/lead-error";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
-import { readBack } from "./support/read-back";
+import { NOBODY, readBack, whoDoes } from "./support/read-back";
 
 /** A made-up draft with footnotes 1 to `count`. */
 const draftWith = (count: number, settings?: string) => {
@@ -27,11 +27,11 @@ test("each entry shows its CC and QC people, or Unassigned", () => {
     ],
     qc: [{ person: "Cy Fenn", footnotes: "1, 3-4" }],
   });
-  expect(entries.map(({ heading, fields }) => [heading, fields.CC, fields.QC])).toEqual([
-    ["FN 1", ["Ana Lark"], ["Cy Fenn"]],
-    ["FN 2", ["Ana Lark", "Ben Moss"], ["Unassigned"]],
-    ["FN 3", ["Unassigned"], ["Cy Fenn"]],
-    ["FN 4", ["Ben Moss"], ["Cy Fenn"]],
+  expect(entries.map((entry) => [entry.heading, whoDoes("CC", entry), whoDoes("QC", entry)])).toEqual([
+    ["FN 1", [["Ana Lark"]], [["Cy Fenn"]]],
+    ["FN 2", [["Ana Lark", "Ben Moss"]], [[NOBODY]]],
+    ["FN 3", [[NOBODY]], [["Cy Fenn"]]],
+    ["FN 4", [["Ben Moss"]], [["Cy Fenn"]]],
   ]);
 });
 
@@ -42,7 +42,7 @@ test("custom fields appear blank in every entry, in the order entered", () => {
       ["Pages & notes", [""]],
       ["Bluebook rule", [""]],
       ["Another check", [""]],
-      ["Sourcing", ["", "", ""]],
+      ["Notes", [""]],
     ]);
   }
 });
@@ -51,7 +51,7 @@ test("custom fields appear blank in every entry, in the order entered", () => {
 const read = (footnotes: string) => {
   try {
     const { entries } = create(12, { cc: [{ person: "Ana", footnotes }] });
-    return entries.flatMap(({ fields }, i) => (fields.CC![0] === "Ana" ? [i + 1] : []));
+    return entries.flatMap((entry, i) => (whoDoes("CC", entry)[0]![0] === "Ana" ? [i + 1] : []));
   } catch (error) {
     if (error instanceof LeadError) return error.message;
     throw error;
@@ -138,8 +138,8 @@ test("a half-filled line stops with a message instead of losing what was typed",
 test("blank lines are ignored", () => {
   const blank = { person: " ", footnotes: "" };
   const { entries } = create(1, { cc: [blank, { person: "Ana", footnotes: "1" }], qc: [blank], customFields: ["", "Topic", " "] });
-  expect(Object.keys(entries[0]!.fields)).toEqual(["ATL", "BTL", "CC", "QC", "Topic", "Sourcing"]);
-  expect([entries[0]!.fields.CC, entries[0]!.fields.QC]).toEqual([["Ana"], ["Unassigned"]]);
+  expect(Object.keys(entries[0]!.fields)).toEqual(["ATL", "BTL", "BTL part 1 of 1", "Topic", "Notes"]);
+  expect([whoDoes("CC", entries[0]!), whoDoes("QC", entries[0]!)]).toEqual([[["Ana"]], [[NOBODY]]]);
 });
 
 test("extra spaces and characters that Word files can't hold are taken out of names", () => {
@@ -154,7 +154,7 @@ test("extra spaces and characters that Word files can't hold are taken out of na
     ],
     customFields: [" Topic\u0001  area "],
   });
-  expect(entries[0]!.fields.CC).toEqual(["Ana Lark", "Zoë O'Dell <z&z>"]);
+  expect(whoDoes("CC", entries[0]!)).toEqual([["Ana Lark", "Zoë O'Dell <z&z>"]]);
   expect(entries[0]!.fields["Topic area"]).toEqual([""]);
 });
 
@@ -162,7 +162,7 @@ test("two fields in an entry can't share a name", () => {
   expect(messageFor({ customFields: ["Topic", "Theme", "topic "] })).toBe(
     "The custom field “topic” is listed more than once. Give each custom field a different name.",
   );
-  for (const name of ["ATL", "btl", "Full Sentence", "Citation", "CC", "QC", "Notes", "Sourcing"]) {
+  for (const name of ["ATL", "btl", "Full Sentence", "Citation", "CC", "QC", "Notes", "Sourcing", "BTL part 1 of 2", "FN 3 ATL", "Was"]) {
     expect(messageFor({ customFields: [name] })).toBe(
       `The tool reserves the name “${name}”. Give the custom field a different name.`,
     );
@@ -231,10 +231,10 @@ test.describe("footnotes with nobody or more than one person are listed, and the
     const draft = draftWith(3, '<w:footnotePr><w:numStart w:val="5"/></w:footnotePr>');
     const { assignmentWarnings, subDoc } = createSubDoc({ draft, cc: [ana("5-6")], qc: [ben("1-7")] });
     expect(assignmentWarnings).toEqual(["CC: nobody for 7.", "QC: Ben has 1-7, but this draft's footnotes are 5-7."]);
-    expect(readBack(subDoc).map(({ heading, fields }) => [heading, ...fields.CC!])).toEqual([
+    expect(readBack(subDoc).map((entry) => [entry.heading, ...whoDoes("CC", entry).flat()])).toEqual([
       ["FN 5", "Ana"],
       ["FN 6", "Ana"],
-      ["FN 7", "Unassigned"],
+      ["FN 7", NOBODY],
     ]);
   });
 });

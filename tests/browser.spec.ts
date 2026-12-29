@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { version } from "../package.json";
-import { readBack } from "./support/read-back";
+import { NOBODY, readBack, whoDoes } from "./support/read-back";
 
 const builtFile = resolve("dist/sub-doc-tool.html");
 const draftFile = resolve("tests/fixtures/saved-by-word.docx");
@@ -88,13 +88,13 @@ test("the lead enters several people for CC and QC and custom fields, sees gaps 
   await expect(messages(page)).toBeEmpty();
 
   const entries = await createAndRead(page);
-  expect(entries.map(({ heading, fields }) => [heading, fields.CC, fields.QC])).toEqual([
-    ["FN 1", ["Ana Lark"], ["Cy Fenn"]],
-    ["FN 2", ["Unassigned"], ["Di Reed"]],
-    ["FN 3", ["Ana Lark", "Ben Moss"], ["Di Reed"]],
+  expect(entries.map((entry) => [entry.heading, whoDoes("CC", entry), whoDoes("QC", entry)])).toEqual([
+    ["FN 1", [["Ana Lark"]], [["Cy Fenn"]]],
+    ["FN 2", [[NOBODY]], [["Di Reed"]]],
+    ["FN 3", [["Ana Lark", "Ben Moss"]], [["Di Reed"]]],
   ]);
   for (const { fields } of entries) {
-    expect(Object.keys(fields).slice(-3)).toEqual(["Topic", "Bluebook rule", "Sourcing"]);
+    expect(Object.keys(fields).slice(-3)).toEqual(["Topic", "Bluebook rule", "Notes"]);
   }
 
   // Taking a person out updates the list.
@@ -134,7 +134,7 @@ test("a range the tool can't read is shown right away, and no sub doc is made un
   await assign(page, "CC", "Ana", "1-3");
   await expect(messages(page)).toBeEmpty();
   const [first] = await createAndRead(page);
-  expect(first!.fields.CC).toEqual(["Ana"]);
+  expect(whoDoes("CC", first!)).toEqual([["Ana"]]);
 });
 
 test("pressing Enter in a name doesn't create the sub doc, and Create uses what was typed last", async ({ page }) => {
@@ -151,7 +151,7 @@ test("pressing Enter in a name doesn't create the sub doc, and Create uses what 
   await page.getByLabel("CC footnotes").press("Backspace");
   await page.getByLabel("CC footnotes").press("2");
   const entries = await createAndRead(page); // The footnotes box still has the focus.
-  expect(entries.map(({ fields }) => fields.CC)).toEqual([["Ana"], ["Ana"], ["Unassigned"]]);
+  expect(entries.flatMap((entry) => whoDoes("CC", entry))).toEqual([["Ana"], ["Ana"], [NOBODY]]);
   await expect(assignmentCheck(page).getByRole("listitem")).toHaveText(["CC: nobody for 3.", "QC: nobody for 1-3."]);
 });
 
