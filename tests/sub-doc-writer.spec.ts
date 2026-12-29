@@ -173,7 +173,7 @@ test.describe("the heading", () => {
 test("pages are 14 x 10 inches, and every table fits where it is, with a column grid that matches its cells", () => {
   const { page, tables } = readTables(writeSubDoc([three, entry(5)], { customFields: ["Topic"] }));
   expect(page).toEqual({ width: 14 * INCH, height: 10 * INCH });
-  expect(tables).toHaveLength(2 + 4); // One for each entry, and one for each source's sign-offs
+  expect(tables).toHaveLength(2 + 2 + 4); // Two in the index, one for each entry, and one for each source's sign-offs
   for (const { grid, rows, width, isFixed, room } of tables) {
     expect(isFixed).toBe(true); // Otherwise a large screenshot would squeeze the left side.
     expect(grid.every(Number.isInteger)).toBe(true); // Word can't read a fraction here.
@@ -181,5 +181,5 @@ test("pages are 14 x 10 inches, and every table fits where it is, with a column 
     expect(width).toBe(grid.reduce((sum, column) => sum + column, 0));
     expect(width).toBeLessThanOrEqual(room);
   }
-  expect(tables[0]!.grid[1]).toBeGreaterThan(8 * INCH);
+  expect(tables[2]!.grid[1]).toBeGreaterThan(8 * INCH);
 });
