@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { strFromU8, strToU8, unzipSync } from "fflate";
 import { version } from "../package.json";
 import { createSubDoc } from "../src/create-sub-doc";
+import { readDraft } from "../src/draft-reader";
 import { LeadError } from "../src/lead-error";
 import { readSubDoc } from "../src/sub-doc-reader";
 import type { Screenshot } from "../src/screenshots";
@@ -59,6 +61,18 @@ test("a new sub doc gives back everything a later round needs", () => {
       },
     ],
   });
+});
+
+test("every footnote and source of a draft is stored as it was read, with an ID of its own", () => {
+  const bytes = readFileSync("tests/fixtures/known-answer/round-1.docx");
+  const { record, rows } = readSubDoc(createSubDoc({ draft: bytes }).subDoc);
+  const withoutIds = record.footnotes.map(({ id, sources, ...rest }) => ({ ...rest, sources: sources.map(({ text, formats }) => ({ text, formats })) }));
+  expect(withoutIds).toEqual(readDraft(bytes).footnotes);
+  const sourceIds = record.footnotes.flatMap(({ id, sources }) => sources.map((source) => ({ footnoteId: id, sourceId: source.id, isCopy: false })));
+  expect(new Set(record.footnotes.map(({ id }) => id)).size).toBe(record.footnotes.length);
+  expect(new Set(sourceIds.map(({ sourceId }) => sourceId)).size).toBe(sourceIds.length);
+  expect(rows.map(({ markers }) => markers)).toEqual(sourceIds.map((ids) => [ids]));
+  expect(rows.flatMap(({ otherText, notes }) => [...otherText, notes]).filter(Boolean)).toEqual([]);
 });
 
 test("characters that Word or XML could change are stored exactly", () => {

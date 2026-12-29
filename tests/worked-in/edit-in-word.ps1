@@ -1,0 +1,53 @@
+# Makes tests/fixtures/worked-in.docx: desktop Word edits the invented sub doc the way people do, then saves it.
+# Needs Word on Windows. It opens its own Word and never uses the clipboard. Run it from the repository's folder:
+#   pwsh -File tests/worked-in/edit-in-word.ps1
+param($Out = "tests/fixtures/worked-in.docx")
+$ErrorActionPreference = "Stop"
+$folder = New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) "worked-in-$([guid]::NewGuid())")
+$js = Join-Path $folder "make.mjs"; $file = Join-Path $folder "worked-in.docx"; $png = Join-Path $folder "added.png"
+@'
+import { writeFileSync } from "node:fs";
+import { stripes, subDoc } from "./tests/worked-in/sub-doc";
+writeFileSync(process.argv[2], subDoc());
+writeFileSync(process.argv[3], stripes(13).bytes);
+'@ | npx esbuild --bundle --platform=node --format=esm "--outfile=$js" --log-level=error
+node $js $file $png
+
+$word = New-Object -ComObject Word.Application
+$word.DisplayAlerts = 0
+try {
+  # The last arguments turn off Word's automatic repair, so a file it finds damaged fails here.
+  $doc = $word.Documents.Open($file, $false, $false, $false, "", "", $false, "", "", 0, 0, $true, $false)
+  # Tables 1 to 4 are the entries of FN 1 to 4, and each holds a sign-off table for every source.
+  function Left($fn, $source) { $doc.Tables.Item($fn).Cell($source, 1) }
+  function Right($fn, $source) { $doc.Tables.Item($fn).Cell($source, 2) }
+  function Fill($fn, $source, $line, $column, $text) {
+    (Left $fn $source).Tables.Item(1).Cell($line + 1, $column).Range.ContentControls.Item(1).Range.Select()
+    $word.Selection.TypeText($text)
+  }
+  function AddTo($fn, $source, $field, $text) {
+    $line = (Left $fn $source).Range.Paragraphs | Where-Object { $_.Range.Text.StartsWith("$field  ") } | Select-Object -First 1
+    $line.Range.Select(); [void]$word.Selection.EndKey(5); $word.Selection.TypeText($text)
+  }
+  # FN 1: someone else does the CC, and the first source gets a topic and a note of two lines.
+  Fill 1 1 1 3 "Di Reed"; Fill 1 1 1 4 "Oct 6, 2026"; Fill 1 1 2 4 "10/9/2026"
+  AddTo 1 1 "Topic" "Taxes"; AddTo 1 1 "Notes" "See p. 4."; $word.Selection.TypeParagraph(); $word.Selection.TypeText("Second line.")
+  # FN 2: an unassigned source is claimed, and gets a screenshot over the line that asks for one.
+  Fill 2 1 1 3 "Eli Voss"; Fill 2 1 1 4 "Oct 9, 2026"
+  $proof = (Right 2 1).Range; $proof.Text = ""; [void]$doc.InlineShapes.AddPicture($png, $false, $true, $proof)
+  # FN 3: a name and a date are cleared, the ATL is edited by accident, and the last source is deleted.
+  (Left 3 1).Tables.Item(1).Cell(2, 3).Range.ContentControls.Item(1).Range.Text = ""
+  Fill 3 1 2 4 "Oct 9, 2026"; (Left 3 1).Tables.Item(1).Cell(3, 4).Range.ContentControls.Item(1).Range.Text = ""
+  AddTo 3 1 "FN 3 ATL" " (edited)"
+  $doc.Tables.Item(3).Rows.Item(3).Delete()
+  # A row is added below the first one, and the first row of FN 1 is copied to the end of FN 3.
+  (Right 3 1).Select(); $word.Selection.InsertRowsBelow(1)
+  (Left 3 2).Range.Text = "Second half of the first source"
+  $end = $doc.Tables.Item(3).Range; $end.Collapse(0); $end.FormattedText = $doc.Tables.Item(1).Rows.Item(1).Range.FormattedText
+  # FN 4: edited with Track Changes on, under a made-up name, and then its left side loses the marked line.
+  $doc.TrackRevisions = $true; Fill 4 1 1 3 "Flo Hart"; AddTo 4 1 "Notes" "Tracked note."; $doc.TrackRevisions = $false
+  $doc.RemovePersonalInformation = $true
+  $doc.Save(); $doc.Close(0)
+} finally { $word.Quit(0) }
+Copy-Item $file $Out; Remove-Item -Recurse $folder
+"Saved $Out"

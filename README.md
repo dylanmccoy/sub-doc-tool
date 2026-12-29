@@ -15,6 +15,11 @@ a name, and pick or type a date.
 The lead can turn the full sentence off, enter who does CC and QC, and add custom fields. The text keeps its italics, bold,
 underlining, small caps, all caps, strikethrough, superscript and subscript.
 
+Each sub doc also stores what a later round needs, where people don't see it: the text the tool read from the draft, an
+ID for every footnote and source that stays the same in every round, who was assigned, the settings, the round, the tool's
+version, and a fingerprint of each screenshot the tool put in. Sub docs made before version 0.7.0 don't have this, so they
+can't be used for later rounds.
+
 Tracked changes are read as if they were all accepted, including the footnote numbers. Article comments are left out.
 
 Status: early version. It creates a round 1 sub doc. The index, later rounds and article comments are still to come.
@@ -64,11 +69,24 @@ npm run test-drafts
 If a real article with 210 footnotes is in `private/test-articles/`, this also makes a full-length pair from it in
 `private/known-answer/`. Both folders are ignored by Git. Without the article, that pair and its tests are skipped.
 
+## A sub doc edited in Word
+
+`tests/fixtures/worked-in.docx` is an invented sub doc that desktop Word edited and saved. To make it again after changing
+what the tool writes, run this on Windows with Word installed:
+
+```
+pwsh -File tests/worked-in/edit-in-word.ps1
+```
+
 ## Where things are
 
 - `src/create-sub-doc.ts`: the one operation that makes a sub doc, and a check of the lead's settings that does its first
   half. Neither depends on the page.
 - `src/draft-reader.ts` and `src/sub-doc-writer.ts`: read the draft and write the sub doc.
+- `src/record.ts` and `src/markers.ts`: what a sub doc stores for later rounds, and the two hidden markers that tie each
+  row to its source. Later versions of the tool must still be able to read both.
+- `src/sub-doc-reader.ts`: reads a sub doc back, with what people added. The page doesn't use it yet.
+- `src/entry-fields.ts`: the words the tool writes in a row, so that the reader can tell them from what people add.
 - `src/labels.ts`: the labels that say what changed since the previous round, and their colors.
 - `src/paragraphs.ts` and `src/styles.ts`: read a paragraph with its tracked changes accepted, and work out the
   formatting Word shows. `tests/fixtures/tracked-shapes.ts` and `styled-shapes.ts` list what Word does in each case.
