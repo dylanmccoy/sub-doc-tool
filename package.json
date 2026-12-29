@@ -1,6 +1,6 @@
 {
   "name": "sub-doc-tool",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "description": "Creates and updates law review sub docs from article drafts",
   "scripts": {
@@ -9,6 +9,7 @@
     "test": "tsc && npm run build && playwright test"
   },
   "dependencies": {
+    "@noble/hashes": "1.8.0",
     "@xmldom/xmldom": "0.9.12",
     "fflate": "0.8.4"
   },

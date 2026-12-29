@@ -1,0 +1,75 @@
+import { version } from "../package.json";
+import type { Footnote } from "./draft-reader";
+import type { FormattedText } from "./formatted-text";
+import type { Change } from "./labels";
+import { LeadError } from "./lead-error";
+
+/** The namespace that tells the record apart from other data in a Word file. It must never change. */
+export const RECORD_NAMESPACE = "urn:sub-doc-tool:record";
+/** Raise this when an older version of the tool would misread the record. */
+const FORMAT = 1;
+
+/** What a sub doc remembers for later rounds. People don't see it, and nothing they do in Word changes it. */
+export interface SubDocRecord {
+  format: typeof FORMAT;
+  /** The version of the tool that made the sub doc. */
+  toolVersion: string;
+  round: number;
+  settings: { showFullSentence: boolean; customFields: string[] };
+  /** The skeleton, in the order of the entries. */
+  footnotes: RecordedFootnote[];
+}
+
+export interface RecordedFootnote extends Omit<Footnote, "sources"> {
+  /** Stays the same in every round, whatever the footnote's number is. */
+  id: string;
+  /** What this round's heading says about it. Round 1 has none. */
+  change?: Change;
+  sources: RecordedSource[];
+}
+
+export interface RecordedSource extends FormattedText {
+  /** Stays the same in every round, and no other source in the sub doc has it, even in another footnote. */
+  id: string;
+  /** The people assigned when the round was created. The visible sign-offs say who really did the work. */
+  cc: string[];
+  qc: string[];
+  /** The fingerprint of each screenshot the tool put in the source's row, in order. */
+  screenshots: string[];
+}
+
+export const newRecord = (content: Omit<SubDocRecord, "format" | "toolVersion">): SubDocRecord => ({
+  format: FORMAT,
+  toolVersion: version,
+  ...content,
+});
+
+/** Reads what recordToXml wrote. The lead sees the message if it can't be used. */
+export function readRecord(json: string): SubDocRecord {
+  let record: Partial<SubDocRecord> | null = null;
+  try {
+    record = JSON.parse(json);
+  } catch {
+    // Handled below, like a record that has the wrong contents.
+  }
+  if (typeof record?.format !== "number") throw damagedRecord();
+  if (record.format > FORMAT) {
+    throw new LeadError(
+      `This sub doc was made with a newer version of the tool (${record.toolVersion}). Use that version or a later one.`,
+    );
+  }
+  if (!Array.isArray(record.footnotes) || !record.settings) throw damagedRecord();
+  return record as SubDocRecord;
+}
+
+const damagedRecord = () =>
+  new LeadError(
+    "The information this tool stored in this sub doc is damaged, so the tool can't use it. Select an earlier copy of " +
+      "the sub doc.",
+  );
+
+/** Only plain characters are left as they are, so that nothing Word does to text or XML can change the rest. */
+export const recordToXml = (record: SubDocRecord) => {
+  const json = JSON.stringify(record).replace(/[^ -~]|[<>&]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  return `<record xmlns="${RECORD_NAMESPACE}">${json}</record>`;
+};

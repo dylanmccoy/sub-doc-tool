@@ -5,16 +5,17 @@ import { writeSubDoc } from "../src/sub-doc-writer";
 import { NOBODY, readBack, readTables, whoDoes } from "./support/read-back";
 
 const entry = (number: number, atl = "Lamps glow.", btl = "Id.", fullSentence = atl) => ({
+  id: `f${number}`,
   number,
   atl,
   fullSentence,
   btl,
   formats: { atl: [], fullSentence: [], btl: [] },
-  sources: [{ text: btl, formats: [] }],
+  sources: [{ id: `s${number}`, text: btl, formats: [] }],
   cc: [] as string[],
   qc: [] as string[],
 });
-const three = { ...entry(4, "Lamps glow", "Lamp 4; Wick 5; Oil 6.", "Lamps glow and dim."), sources: ["Lamp 4; ", "Wick 5; ", "Oil 6."].map((text) => ({ text, formats: [] })) };
+const three = { ...entry(4, "Lamps glow", "Lamp 4; Wick 5; Oil 6.", "Lamps glow and dim."), sources: ["Lamp 4; ", "Wick 5; ", "Oil 6."].map((text, i) => ({ id: `s4${i}`, text, formats: [] })) };
 
 const NOT_DONE = "[pick a date]";
 const NO_PROOF = "No proof yet. Paste the screenshot over this line.";
@@ -84,8 +85,8 @@ test("every source repeats the ATL and the full sentence, and only the first has
 
 test("a source keeps its formatting and its lines", () => {
   const sources = [
-    { text: "See Lamp 4;\n", formats: [{ start: 0, end: 3, format: { italic: true as const } }] },
-    { text: "Wick 5.\nSame.", formats: [] },
+    { id: "s1", text: "See Lamp 4;\n", formats: [{ start: 0, end: 3, format: { italic: true as const } }] },
+    { id: "s2", text: "Wick 5.\nSame.", formats: [] },
   ];
   const [seen] = readBack(writeSubDoc([{ ...entry(1), sources }]), { showFormatting: true });
   expect(seen!.sources.map(({ fields }, i) => fields[`BTL part ${i + 1} of 2`])).toEqual([["{i:See} Lamp 4;"], ["Wick 5.", "Same."]]);
@@ -106,12 +107,34 @@ test("every source has a CC and a QC sign-off for each person assigned, with no 
 test("names and dates are controls that can be edited, and dates show the year", () => {
   const xml = strFromU8(unzipSync(writeSubDoc([{ ...three, cc: ["Ana"] }, entry(5)]))["word/document.xml"]!);
   const controls = xml.match(/<w:sdt>.*?<\/w:sdt>/g)!;
-  expect(controls).toHaveLength(4 * 4);
+  expect(controls).toHaveLength(4 * 4 + 4); // Four sign-offs' names and dates, and a marker in each row
   expect(controls.filter((control) => control.includes('<w:dateFormat w:val="MMM d, yyyy"/>'))).toHaveLength(8);
-  expect(controls.filter((control) => control.includes("<w:text/>"))).toHaveLength(8);
+  expect(controls.filter((control) => control.includes("<w:text/>") && !control.includes("<w:tag"))).toHaveLength(8);
   expect(xml).not.toContain("<w:lock"); // With a lock, Word doesn't let people split a row.
   const ids = [...xml.matchAll(/<w:id w:val="(\d+)"\/>/g)].map(([, id]) => id);
   expect(new Set(ids).size).toBe(controls.length);
+});
+
+test("every row has two hidden markers with its footnote's and source's IDs, which people can delete and copy", () => {
+  const xml = strFromU8(unzipSync(writeSubDoc([three, entry(5)]))["word/document.xml"]!);
+  // The index comes first, and its rows have no markers.
+  const [index, ...entries] = xml.split('<w:pStyle w:val="Heading2"/>').slice(1);
+  expect(index).not.toMatch(/_sd_|<w:tag/);
+  const rows = entries.join("").split("<w:cantSplit/>").slice(1);
+  expect(rows).toHaveLength(4);
+  const markers = rows.map((row) => [...row.matchAll(/<w:tag w:val="([^"]*)"\/>|<w:bookmarkStart [^>]*w:name="(_sd_[^"]*_[^"]*)"\/>/g)].map(([, tag, bookmark]) => tag ?? bookmark));
+  expect(markers).toEqual([["f4", "s40"], ["f4", "s41"], ["f4", "s42"], ["f5", "s5"]].map(([footnote, source]) => [`_sd_${footnote}_${source}`, `sd:${footnote}.${source}`]));
+  // A heading has one too, around the words that name its footnote.
+  const headings = [...xml.matchAll(/<w:bookmarkStart w:id="(\d+)" w:name="(_sd_[^"]*)"\/><w:r><w:t [^>]*>([^<]*)<\/w:t><\/w:r><w:bookmarkEnd w:id="\1"\/>/g)];
+  expect(headings.map(([, , name, text]) => [name, text])).toEqual([["_sd_f4", "FN 4"], ["_sd_f5", "FN 5"]]);
+  const ids = [...xml.matchAll(/<w:bookmarkStart w:id="(\d+)"/g)].map(([, id]) => id);
+  expect(new Set(ids).size).toBe(ids.length);
+  for (const row of rows) {
+    const [, line] = /<w:p>(?:(?!<w:p>).)*?(<w:bookmarkStart.*?<\/w:p>)/.exec(row)!;
+    expect(line).toMatch(/^<w:bookmarkStart [^>]*\/><w:sdt>.*BTL part \d of \d<.*<\/w:sdt>.*<w:bookmarkEnd w:id="\d+"\/><\/w:p>$/);
+    expect(line).toContain('<w15:appearance w15:val="hidden"/>');
+  }
+  expect(xml).toMatch(/^[^\n]*\n<w:document [^>]*mc:Ignorable="w15"/); // Older versions of Word skip what they don't know.
 });
 
 test("no entry has the full sentence when the lead turns it off", () => {

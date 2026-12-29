@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { version } from "../package.json";
+import { readSubDoc } from "../src/sub-doc-reader";
 import { NOBODY, readBack, whoDoes } from "./support/read-back";
 
 const builtFile = resolve("dist/sub-doc-tool.html");
@@ -37,7 +38,9 @@ test("open from disk, select a draft, download the sub doc, with no network requ
 
   const name = "saved-by-word - sub doc, round 1.docx";
   expect(download.suggestedFilename()).toBe(name);
-  const entries = readBack(readFileSync(await download.path()));
+  const subDoc = readFileSync(await download.path());
+  expect(readSubDoc(subDoc).record).toMatchObject({ toolVersion: version, round: 1, footnotes: [{ id: "f1" }, { id: "f2" }, { id: "f3" }] });
+  const entries = readBack(subDoc);
   expect(entries.map((entry) => [entry.heading, entry.fields.BTL])).toEqual([
     ["FN 1", ["Lantern Act 4 (invented)."]],
     ["FN 2", ["Id. at 7."]],

@@ -1,6 +1,7 @@
 import type { Job } from "./assignments";
 import type { Bookmarks } from "./bookmarks";
 import { atlOrWhyNot, signOffsOf, type Entry } from "./entry";
+import { NAME_STYLE } from "./entry-fields";
 import { LABEL_COLORS } from "./labels";
 import { cell, formattedRuns, inches, labelRun, paragraph, run, styledRun, table } from "./markup";
 
@@ -26,7 +27,7 @@ const text = (words: string) => line(run(words, {}));
 /** A table whose column names are repeated at the top of every page it runs on to. */
 function indexTable(columns: { name: string; width: number }[], rows: { content: string; background?: string }[][]): string {
   const widths = columns.map(({ width }) => inches(width));
-  const header = columns.map(({ name }, i) => cell(widths[i]!, line(styledRun(name, "FieldLabel")), "F2F2F2"));
+  const header = columns.map(({ name }, i) => cell(widths[i]!, line(styledRun(name, NAME_STYLE)), "F2F2F2"));
   return table(widths, [
     `<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>${header.join("")}</w:tr>`,
     ...rows.map(

@@ -3,21 +3,29 @@ import type { Entry } from "./entry";
 import { lines, slice, type FormattedText } from "./formatted-text";
 import { bookmark, formattedRuns, link } from "./markup";
 
-const INDEX = "Index";
+/** The name of the bookmark on the index's heading. */
+export const INDEX = "Index";
 
-/** The places in a sub doc that links go to, which are the index and the heading of each entry, and the links to them. */
+/**
+ * Makes every bookmark in a sub doc, since each needs its own ID. Links go to the ones on the index and on the heading of
+ * each entry. The others are hidden markers.
+ */
 export class Bookmarks {
   /** The index has 0. */
   private readonly ids = new Map<Entry, number>();
+  private lastId: number;
 
   constructor(private readonly entries: Entry[]) {
     // By position, because a draft can give two footnotes the same number, and Word drops a second bookmark with the same name.
     entries.forEach((entry, i) => this.ids.set(entry, i + 1));
+    this.lastId = entries.length;
   }
 
   markIndex = (runs: string) => bookmark(0, INDEX, runs);
   linkToIndex = (runs: string) => link(INDEX, runs);
   markEntry = (entry: Entry, runs: string) => bookmark(this.ids.get(entry)!, this.nameOf(entry), runs);
+  /** Marks a place that no link goes to. */
+  mark = (name: string, runs: string) => bookmark(++this.lastId, name, runs);
   linkToEntry = (entry: Entry, runs: string) => link(this.nameOf(entry), runs);
   private nameOf = (entry: Entry) => `Entry_${this.ids.get(entry)}`;
 

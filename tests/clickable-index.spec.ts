@@ -9,12 +9,13 @@ import { readBack, readIndex, readIndexTable, readTables } from "./support/read-
 const entry = (number: number, more: Partial<Entry> = {}): Entry => {
   const { atl = `Lamp ${number} glows.`, btl = "Doe, Lamps 4 (1802)." } = more;
   return {
+    id: `f${number}`,
     number,
     atl,
     fullSentence: atl,
     btl,
     formats: { atl: [], fullSentence: [], btl: [] },
-    sources: [{ text: btl, formats: [] }],
+    sources: [{ id: `s${number}`, text: btl, formats: [] }],
     cc: [],
     qc: [],
     ...more,
@@ -187,11 +188,13 @@ test.describe("cross-references link to the entry they name", () => {
 });
 
 test("when a draft gives two footnotes the same number, each has its own link and a cross-reference to it has none", () => {
-  const subDoc = writeSubDoc([entry(5, { btl: "One, supra note 6." }), entry(6, { atl: "First six." }), entry(6, { atl: "Second six." })]);
+  const subDoc = writeSubDoc([entry(5, { btl: "One, supra note 6." }), entry(6, { atl: "First six." }), entry(6, { id: "f7", atl: "Second six." })]);
   const xml = strFromU8(unzipSync(subDoc)["word/document.xml"]!);
-  const names = [...xml.matchAll(/<w:bookmarkStart w:id="(\d+)" w:name="([^"]+)"/g)];
-  expect(new Set(names.map(([, id]) => id)).size).toBe(4);
-  expect(new Set(names.map(([, , name]) => name)).size).toBe(4);
+  const bookmarks = [...xml.matchAll(/<w:bookmarkStart w:id="(\d+)" w:name="([^"]+)"/g)];
+  expect(new Set(bookmarks.map(([, id]) => id)).size).toBe(bookmarks.length);
+  expect(new Set(bookmarks.map(([, , name]) => name)).size).toBe(bookmarks.length);
+  // The rest are hidden markers, and no link goes to them.
+  expect(bookmarks.filter(([, , name]) => !name!.startsWith("_"))).toHaveLength(4);
   expect(readIndexTable(subDoc, "All footnotes").map((row) => row[0])).toEqual([["[5 → FN 5]"], ["[6 → FN 6]"], ["[6 → FN 6]"]]);
   expect(readBack(subDoc, { showLinks: true })[0]!.fields.BTL).toEqual(["One, supra note 6."]);
 });
