@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import { strFromU8, unzipSync } from "fflate";
 import { readDraft } from "../src/draft-reader";
 import type { AnsweredFootnote, KnownAnswerPair } from "./known-answer/answer-key";
+import { findLocalArticle, makeFullLengthPair, splitWhenCertain } from "./known-answer/full-length";
 import { invented } from "./known-answer/invented";
 import { buildPair } from "./known-answer/markup";
 import { parsePart, readFootnotes, textOf } from "./known-answer/read-draft-text";
@@ -37,6 +38,19 @@ function describePair(getPair: () => KnownAnswerPair) {
     const { key } = getPair();
     const accountedFor = [...key.round2.footnotes.flatMap(({ previous }) => previous), ...key.deleted.map(({ number }) => number)];
     expect(accountedFor.sort((a, b) => a - b)).toEqual(key.round1.footnotes.map(({ number }) => number));
+  });
+
+  test("every comment's mark is in the text, with replies after the comment they answer, as Word needs", () => {
+    const { round1, round2, key } = getPair();
+    for (const [docx, { comments }] of [[round1, key.round1], [round2, key.round2]] as const) {
+      const ids = (part: string, name: string, attribute: string) =>
+        Array.from(parsePart(docx, part).getElementsByTagName(name)).map((el) => el.getAttribute(attribute));
+      const written = ids("word/comments.xml", "w:comment", "w:id");
+      const marks = ids("word/document.xml", "w:commentReference", "w:id");
+      expect([...marks].sort()).toEqual([...written].sort());
+      const place = (durableId: string) => marks.indexOf(written[comments.findIndex((comment) => comment.durableId === durableId)]!);
+      for (const { durableId, replyTo } of comments) if (replyTo) expect(place(durableId)).toBeGreaterThan(place(replyTo));
+    }
   });
 
   test("every source is matched within its own footnote, and never missed", () => {
@@ -164,4 +178,30 @@ test.describe("the invented pair", () => {
       expect(readAll(docx, footnotes.map(({ sentence }) => sentence!)).map(({ atl }) => atl)).toEqual(footnotes.map(({ atl }) => atl));
     }
   });
+});
+
+test.describe("the full-length pair lists sources one by one only when it is plain where each one ends", () => {
+  const cases: [btl: string, sources: string[] | undefined][] = [
+    ["Lantern Act 1802, s 4.", ["Lantern Act 1802, s 4."]],
+    ["See, eg Lamp (n 3) para 4; Wick (n 5).", ["See, eg Lamp (n 3) para 4;", "Wick (n 5)."]],
+    ["Lamp (n 3) 4; cf Wick (n 5) 6.", ["Lamp (n 3) 4;", "cf Wick (n 5) 6."]],
+    ["Lamp (oil; wax) 4; Wick 5.", ["Lamp (oil; wax) 4;", "Wick 5."]],
+    ["Doe, 'Why Tax Lamps?' (1802) 4; Lamp Order, Art. 17.", ["Doe, 'Why Tax Lamps?' (1802) 4;", "Lamp Order, Art. 17."]],
+    ["Doe, 'Others' Lamps' (1802) 4; Wick 5.", ["Doe, 'Others' Lamps' (1802) 4;", "Wick 5."]],
+    ["Doe, 'Lamps; Wicks' (1802) 4.", undefined],
+    ["Lamp (n 3) [16]. cf Wick (n 5) 6.", undefined],
+    ["Lamps glowed. See Wick (n 5) 6.", undefined],
+    ["Lamps glowed in two ways: (a) brightly (Wick (n 5)); (b) dimly (Oil (n 6)).", undefined],
+    ["Lamps glowed in Lamp (n 3); and dimmed in Wick (n 5).", undefined],
+    ["On lamps see Lamp (n 3); Wick (n 5).", undefined],
+    ["Lamp (n 3; Wick (n 5).", undefined],
+  ];
+  for (const [btl, sources] of cases) test(btl, () => expect(splitWhenCertain(btl)).toEqual(sources));
+});
+
+test.describe("the full-length pair, made from the local article", () => {
+  const article = findLocalArticle();
+  test.skip(!article, "The article isn't on this computer.");
+  let pair: KnownAnswerPair | undefined;
+  describePair(() => (pair ??= makeFullLengthPair(article!)));
 });

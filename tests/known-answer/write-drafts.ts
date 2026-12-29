@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import type { KnownAnswerPair } from "./answer-key";
+import { findLocalArticle, makeFullLengthPair, privateFolder } from "./full-length";
 import { invented } from "./invented";
 import { buildPair } from "./markup";
 
@@ -12,3 +13,7 @@ function write(folder: string, { round1, round2, key }: KnownAnswerPair) {
 }
 
 write("tests/fixtures/known-answer", buildPair(invented));
+
+const article = findLocalArticle();
+if (article) write(`${privateFolder()}/known-answer`, makeFullLengthPair(article));
+else console.log("Skipped the full-length pair: its article isn't on this computer");
