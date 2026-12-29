@@ -27,7 +27,10 @@ export interface SeenSource {
 }
 
 export interface SeenEntry {
+  /** Without its link back to the index. */
   heading: string;
+  /** The link in the heading, such as "[Back to index → Index]". */
+  headingLink: string;
   /** The background color of the heading, if it has one. */
   headingColor: string | null;
   /** Word shows it in the navigation pane. */
@@ -53,19 +56,45 @@ const styleOf = (el: Element, kind: "pStyle" | "rStyle") => val(all(el, kind)[0]
 const part = (subDoc: Uint8Array, name: string) =>
   new DOMParser().parseFromString(strFromU8(unzipSync(subDoc)[name]!), "text/xml");
 
-function seenText(runs: Element[], showFormatting: boolean): string {
+interface Show {
+  /** Formatted words look like "{i:See} {b smallCaps:Ledger}", in Word's own names. */
+  showFormatting?: boolean;
+  /** Links look like "[note 3 → FN 3]", with the paragraph they go to. */
+  showLinks?: boolean;
+}
+
+function seenText(runs: Element[], { showFormatting, showLinks }: Show): string {
+  const seen = (run: Element) => {
+    const format = showFormatting ? formatNames(run) : [];
+    return format.length > 0 ? `{${format.join(" ")}:${plainText(run)}}` : plainText(run);
+  };
+  const linkOf = (run?: Element) => (showLinks && isLink(run?.parentNode) ? (run!.parentNode as Element) : undefined);
   return runs
-    .map((run) => {
-      const format = showFormatting ? formatNames(run) : [];
-      return format.length > 0 ? `{${format.join(" ")}:${plainText(run)}}` : plainText(run);
+    .map((run, i) => {
+      const link = linkOf(run);
+      const opens = link && link !== linkOf(runs[i - 1]);
+      const closes = link && link !== linkOf(runs[i + 1]);
+      return `${opens ? "[" : ""}${seen(run)}${closes ? ` → ${destination(link)}]` : ""}`;
     })
     .join("");
+}
+
+const isLink = (node?: unknown) => (node as Element | null | undefined)?.localName === "hyperlink";
+const withoutLinks = (par: Element) => all(par, "r").filter((run) => !isLink(run.parentNode));
+
+/** The text of the paragraph a link goes to. */
+function destination(link: Element): string {
+  const anchor = link.getAttributeNS(W, "anchor");
+  // Word takes a name with other capitals as the same one, and goes to the first.
+  const bookmarks = all(link.ownerDocument!, "bookmarkStart").filter((el) => el.getAttributeNS(W, "name")!.toLowerCase() === anchor?.toLowerCase());
+  if (bookmarks.length !== 1) throw new Error(`${bookmarks.length} bookmarks are named ${anchor}`);
+  return withoutLinks(bookmarks[0]!.parentNode as Element).map(plainText).join("").trimEnd();
 }
 
 /** The text of a sign-off's cell, with the prompt of a blank control in brackets. */
 const seenCell = (cell: Element) => (all(cell, "showingPlcHdr").length > 0 ? `[${plainText(cell)}]` : plainText(cell));
 
-function readSource(row: Element, showFormatting: boolean): SeenSource {
+function readSource(row: Element, show: Show): SeenSource {
   const [left, right, ...more] = children(row, "tc");
   if (!left || !right || more.length > 0) throw new Error("A source's row doesn't have two sides");
   const fields: Record<string, string[]> = {};
@@ -78,8 +107,8 @@ function readSource(row: Element, showFormatting: boolean): SeenSource {
       footnote ||= number ?? "";
       if (name in fields) throw new Error(`Two fields named ${name}`);
       // A gap separates the name from the text.
-      field = fields[name] = [seenText(runs, showFormatting).replace(/^ {2}/, "")];
-    } else if (field) field.push(seenText(all(par, "r"), showFormatting));
+      field = fields[name] = [seenText(runs, show).replace(/^ {2}/, "")];
+    } else if (field) field.push(seenText(all(par, "r"), show));
     else throw new Error(`Text before the first field: ${plainText(par)}`);
   }
   const signOffs = children(left, "tbl").flatMap((table) => {
@@ -87,21 +116,26 @@ function readSource(row: Element, showFormatting: boolean): SeenSource {
     if (header?.join() !== "Round,Job,Who,Date done") throw new Error(`Not a sign-off table: ${header?.join()}`);
     return rows.map(([round, job, who, date]) => ({ round: round!, job: job!, who: who!, date: date! }));
   });
-  return { footnote, fields, signOffs, proof: children(right, "p").map((par) => seenText(all(par, "r"), showFormatting)) };
+  return { footnote, fields, signOffs, proof: children(right, "p").map((par) => seenText(all(par, "r"), show)) };
 }
 
-/** With showFormatting, formatted words look like "{i:See} {b smallCaps:Ledger}", in Word's own names. */
-export function readBack(subDoc: Uint8Array, { showFormatting = false } = {}): SeenEntry[] {
+const blocksOf = (subDoc: Uint8Array) =>
+  Array.from(all(part(subDoc, "word/document.xml"), "body")[0]!.childNodes as Iterable<Element>).filter((el) => el.localName !== "sectPr");
+const isEntryHeading = (block: Element) => block.localName === "p" && /^FN \d/.test(plainText(block));
+
+export function readBack(subDoc: Uint8Array, show: Show = {}): SeenEntry[] {
   const styles = new Map(all(part(subDoc, "word/styles.xml"), "style").map((s) => [s.getAttributeNS(W, "styleId"), s]));
   const entries: SeenEntry[] = [];
-  for (const block of Array.from(all(part(subDoc, "word/document.xml"), "body")[0]!.childNodes) as Element[]) {
+  const blocks = blocksOf(subDoc);
+  for (const block of blocks.slice(blocks.findIndex(isEntryHeading))) {
     const entry = entries.at(-1);
     if (block.localName === "p") {
       const style = styles.get(styleOf(block, "pStyle"));
       if (!style || !val(all(style, "name")[0])?.startsWith("heading")) throw new Error(`Text outside an entry: ${plainText(block)}`);
       const has = (name: string) => all(block, name).length > 0 || all(style, name).length > 0;
       entries.push({
-        heading: plainText(block),
+        heading: withoutLinks(block).map(plainText).join("").trimEnd(),
+        headingLink: seenText(all(block, "r").filter((run) => isLink(run.parentNode)), { showLinks: true }),
         headingColor: all(block, "shd")[0]?.getAttributeNS(W, "fill") ?? null,
         inNavigation: has("outlineLvl"),
         startsNewPage: has("pageBreakBefore"),
@@ -110,11 +144,28 @@ export function readBack(subDoc: Uint8Array, { showFormatting = false } = {}): S
       });
     } else if (block.localName === "tbl") {
       if (!entry || entry.sources.length > 0) throw new Error("A table that doesn't follow a heading");
-      entry.sources = children(block, "tr").map((row) => readSource(row, showFormatting));
+      entry.sources = children(block, "tr").map((row) => readSource(row, show));
       entry.fields = entry.sources[0]!.fields;
     }
   }
   return entries;
+}
+
+/** Everything before the first entry: its paragraphs as text, and its tables as rows of cells, each with one text per line. */
+export function readIndex(subDoc: Uint8Array): (string | string[][][])[] {
+  const blocks = blocksOf(subDoc);
+  const lines = (el: Element) => children(el, "p").map((par) => seenText(all(par, "r"), { showLinks: true }));
+  return blocks
+    .slice(0, blocks.findIndex(isEntryHeading))
+    .map((block) => (block.localName === "p" ? plainText(block) : children(block, "tr").map((row) => children(row, "tc").map(lines))));
+}
+
+/** The rows of the index's table under a heading, without the names of its columns. */
+export function readIndexTable(subDoc: Uint8Array, heading: "Needs attention this round" | "All footnotes"): string[][][] {
+  const index = readIndex(subDoc);
+  const table = index[index.indexOf(heading) + 1];
+  if (!index.includes(heading) || !Array.isArray(table)) throw new Error(`No table under ${heading}`);
+  return table.slice(1);
 }
 
 /** The names in the "Who" column for one job, for each source. */
