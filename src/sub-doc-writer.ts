@@ -105,8 +105,8 @@ class Controls {
 
 /** A sign-off is done once it has a date. */
 function signOffTable({ cc, qc }: Entry, controls: Controls): string {
-  const row = (cells: string[], background: string, properties = "") =>
-    `<w:tr>${properties}${cells.map((content, i) => cell(SIGN_OFF_COLUMNS[i]!, paragraph(content, "SignOff"), background)).join("")}</w:tr>`;
+  const row = (cells: string[], background: string) =>
+    `<w:tr>${cells.map((content, i) => cell(SIGN_OFF_COLUMNS[i]!, paragraph(content, "SignOff"), background)).join("")}</w:tr>`;
   const signOffs = (job: Job, people: string[]) =>
     // Someone who is assigned with others signs off alone, so that it's clear who did the work.
     (people.length > 0 ? people : [""]).map((person) =>
