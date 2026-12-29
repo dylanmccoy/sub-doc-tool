@@ -86,3 +86,7 @@ export function pieces({ text, formats }: FormattedText): { text: string; format
   if (at < text.length) cut.push({ text: text.slice(at), format: {} });
   return cut;
 }
+
+/** Whether two texts with the same words also have the same formatting. */
+export const sameFormats = (a: FormatSpan[], b: FormatSpan[]) =>
+  a.length === b.length && a.every(({ start, end, format }, i) => start === b[i]!.start && end === b[i]!.end && same(format, b[i]!.format));

@@ -81,3 +81,29 @@ function endOfRange(first: number, digits: string): number {
   const shared = String(first).slice(0, -digits.length);
   return Number(digits) < first ? Number(shared + digits) : Number(digits);
 }
+
+/** "note 3", "notes 3, 5 and 7–9" or "footnote 3", wherever it is. Group 1 is there for more than one, and group 2 has the numbers. */
+const ANY_NOTE = /(?<![\p{L}\p{N}])(?:foot)?note(s)?\s*(\d+(?:\s*(?:,|&|and|or|to|through|[-\u2010-\u2015\u2212])\s*(?:(?:and|or|&)\s*)?\d+)*)/giu;
+const TO = /^\s*(?:to|through|[-\u2010-\u2015\u2212])\s*$/;
+
+/**
+ * The numbers of every footnote that a text may refer to, with the ones inside a range. It takes more than
+ * findCrossReferences, which leaves out what isn't certain, because here a missed one could hide a change.
+ */
+export function mentionedFootnotes(text: string): number[] {
+  const found = new Set<number>();
+  const addAll = (numbers: { footnote: number; isEndOfRange: boolean }[]) =>
+    numbers.forEach(({ footnote, isEndOfRange }, i) => {
+      const from = isEndOfRange ? numbers[i - 1]!.footnote : footnote;
+      const to = isEndOfRange && footnote < from ? endOfRange(from, String(footnote)) : footnote;
+      for (let number = Math.min(from, to); number <= to && to - from < 1000; number++) found.add(number);
+    });
+  const certain = findCrossReferences(text);
+  addAll(certain.map(({ start, footnote }, i) => ({ footnote, isEndOfRange: i > 0 && TO.test(text.slice(certain[i - 1]!.end, start)) })));
+  for (const [, isPlural, list] of text.matchAll(ANY_NOTE)) {
+    // After "note", a comma leads to a page, as in "note 3, 5".
+    const numbers = Array.from(list!.matchAll(/(\D*)(\d+)/g), ([, gap, digits]) => ({ footnote: Number(digits), isEndOfRange: TO.test(gap!) }));
+    addAll(isPlural ? numbers : numbers.slice(0, numbers[1]?.isEndOfRange ? 2 : 1));
+  }
+  return [...found].sort((a, b) => a - b);
+}
