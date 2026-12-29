@@ -4,6 +4,11 @@ A tool for law review source substantiation. The lead opens one HTML file in a b
 the article, and downloads a Word sub doc with one entry for each numbered footnote. Nothing is installed or
 uploaded, and the draft is never changed.
 
+The sub doc opens with an index. "Needs attention this round" lists the footnotes with unfinished sign-offs by person and
+job, and "All footnotes" lists every footnote with its ATL, its people and what changed. It shows the round as it was when
+it was created. Footnote numbers, and cross-references such as "supra note 1", are links to that footnote's entry, and
+every entry links back.
+
 Each entry starts on its own page, 14 x 10 inches, and has one row for each source the footnote cites. On the left are
 the ATL, the BTL (first row only), the full sentence when the ATL is only part of it, the part of the BTL that cites the source, its CC and QC sign-offs,
 any custom fields, and notes. The screenshot goes on the right. When the tool isn't sure where one source ends, it keeps
@@ -17,12 +22,12 @@ underlining, small caps, all caps, strikethrough, superscript and subscript.
 
 Each sub doc also stores what a later round needs, where people don't see it: the text the tool read from the draft, an
 ID for every footnote and source that stays the same in every round, who was assigned, the settings, the round, the tool's
-version, and a fingerprint of each screenshot the tool put in. Sub docs made before version 0.7.0 don't have this, so they
+version, and a fingerprint of each screenshot the tool put in. Sub docs made before version 0.8.0 don't have this, so they
 can't be used for later rounds.
 
 Tracked changes are read as if they were all accepted, including the footnote numbers. Article comments are left out.
 
-Status: early version. It creates a round 1 sub doc. The index, later rounds and article comments are still to come.
+Status: early version. It creates a round 1 sub doc. Later rounds and article comments are still to come.
 
 ## Use it
 
@@ -83,6 +88,9 @@ pwsh -File tests/worked-in/edit-in-word.ps1
 - `src/create-sub-doc.ts`: the one operation that makes a sub doc, and a check of the lead's settings that does its first
   half. Neither depends on the page.
 - `src/draft-reader.ts` and `src/sub-doc-writer.ts`: read the draft and write the sub doc.
+- `src/index-page.ts`: writes the index. `src/bookmarks.ts` makes every bookmark and the links, and `src/cross-references.ts` finds where a text
+  names another footnote. `tests/clickable-index.spec.ts` lists the shapes it must read.
+- `src/entry.ts` and `src/markup.ts`: what an entry holds, and the Word markup that the index and the entries share.
 - `src/record.ts` and `src/markers.ts`: what a sub doc stores for later rounds, and the hidden markers that tie each
   row to its source, and each heading to its footnote. Later versions of the tool must still be able to read both.
 - `src/sub-doc-reader.ts`: reads a sub doc back, with what people added. The page doesn't use it yet.

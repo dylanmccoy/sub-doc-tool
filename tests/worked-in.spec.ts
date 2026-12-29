@@ -66,8 +66,9 @@ test("notes and custom fields are read, and other words only where a person wrot
     ["", "", []],
     ["", "", []],
   ]);
-  const onHeadings = saved.outsideRows.map(({ heading, otherText, screenshots }) => [heading, otherText, screenshots.map((shot) => shot.fingerprint)]);
-  expect(onHeadings).toEqual([
+  const outside = saved.outsideRows.map(({ heading, otherText, screenshots }) => [heading, otherText, screenshots.map((shot) => shot.fingerprint)]);
+  expect(outside).toEqual([
+    ["", ["\u2013 Ask Cy."], []], // In the index
     ["FN 3", ["Unlike FN 1,"], []],
     ["FN 4", ["see FN 1"], []],
     ["FN 5", [], [fingerprint(stripes(13).bytes)]],

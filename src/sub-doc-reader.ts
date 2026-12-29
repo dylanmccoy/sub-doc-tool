@@ -1,20 +1,23 @@
-import type { Element } from "@xmldom/xmldom";
+import { DOMParser, type Element } from "@xmldom/xmldom";
 import type { Job } from "./assignments";
-import { HEADING_GAP, headingParts, NAME_STYLE, NO_PROOF, NOTES, plainLines, PROMPTS, SIGN_OFF_HEADER, toolFields } from "./entry-fields";
+import { Bookmarks } from "./bookmarks";
+import type { Entry } from "./entry";
+import { BACK_TO_INDEX, HEADING_GAP, headingParts, NAME_STYLE, NO_PROOF, NOTES, plainLines, PROMPTS, SIGN_OFF_HEADER, toolFields } from "./entry-fields";
+import { writeIndex } from "./index-page";
 import { LeadError } from "./lead-error";
 import { readHeadingBookmark, readMarkerName, type SourceIds } from "./markers";
 import { isGone, readParagraphs, type Paragraph } from "./paragraphs";
 import { readRecord, RECORD_NAMESPACE, type SubDocRecord } from "./record";
 import { fingerprint } from "./screenshots";
 import { Styles } from "./styles";
-import { attr, childElements, damaged, elements, findW, isW, valOf, WordFile } from "./word-file";
+import { attr, childElements, damaged, elements, findW, isW, valOf, W, WordFile } from "./word-file";
 
 export interface SubDoc {
   /** What the tool stored when it made the sub doc. */
   record: SubDocRecord;
   /** Every row of the entries, in order, with what people put in it. */
   rows: SubDocRow[];
-  /** What people put between the entries, in order. */
+  /** What people put between the entries or in the index, in order. */
   outsideRows: Content[];
 }
 
@@ -67,7 +70,7 @@ export function readSubDoc(bytes: Uint8Array): SubDoc {
   if (!stored) {
     throw new LeadError(
       "This Word document doesn't have the information this tool stores in a sub doc. Select a sub doc made with " +
-        "version 0.7.0 of the tool or later.",
+        "version 0.8.0 of the tool or later.",
     );
   }
   const record = readRecord(stored.documentElement!.textContent ?? "");
@@ -90,7 +93,7 @@ const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 const withWords = (lines: string[]) => lines.map((line) => line.trim()).filter(Boolean);
 const linesOf = (paragraphs: Paragraph[]) => withWords(paragraphs.flatMap(({ text }) => text.split("\n")));
 
-/** A heading and what follows it, up to the next one. */
+/** A heading and what follows it, up to the next one. The first section has no heading, and holds the index. */
 interface Section {
   heading?: Paragraph;
   rows: Element[];
@@ -142,15 +145,18 @@ class BodyReader {
     const rowOf = new Map(outermost(body, "tr").flatMap((row) => elements(row, "p").map((p) => [p, row])));
     const paragraphsOf = new Map<Element, Paragraph[]>();
     const sections: Section[] = [{ rows: [], outsideRows: [] }];
+    // The index has rows of its own, so above the first heading only a marker shows that a row is a source's.
+    const isSource = new Map([...new Set(rowOf.values())].map((row) => [row, readMarkers(row).length > 0]));
     for (const paragraph of this.paragraphs(body)) {
       const row = rowOf.get(paragraph.storedIn[0]!);
-      if (row) {
+      if (row && (sections.length > 1 || isSource.get(row))) {
         if (!paragraphsOf.has(row)) sections.at(-1)!.rows.push(row);
         paragraphsOf.set(row, [...(paragraphsOf.get(row) ?? []), paragraph]);
       } else if (this.headingIds(paragraph).length > 0 || looksLikeHeading(paragraph)) sections.push({ heading: paragraph, rows: [], outsideRows: [] });
       else sections.at(-1)!.outsideRows.push(paragraph);
     }
 
+    const index = this.indexLines();
     const rows: ReadRow[] = [];
     const outsideRows: Content[] = [];
     for (const section of sections) {
@@ -166,9 +172,22 @@ class BodyReader {
         if (content.otherText.length + content.screenshots.length + content.linkedPictures.length > 0) outsideRows.push(content);
       };
       if (section.heading) outside(section.heading, otherText);
-      for (const paragraph of section.outsideRows) outside(paragraph, paragraph.text.split("\n"));
+      for (const paragraph of section.outsideRows) {
+        const isTools = !section.heading && index.has(oneLine(paragraph.text));
+        outside(paragraph, isTools ? [] : paragraph.text.split("\n"));
+      }
     }
     return { rows: markCopies(rows), outsideRows };
+  }
+
+  /** The lines of the index as the tool wrote them. Where someone changed one, the whole line is reported. */
+  private indexLines(): Set<string> {
+    const entries = this.record.footnotes.map((footnote): Entry => {
+      const [{ cc, qc } = { cc: [], qc: [] }] = footnote.sources;
+      return { ...footnote, cc, qc, sources: [] };
+    });
+    const xml = `<w:body xmlns:w="${W}">${writeIndex(entries, new Bookmarks(entries))}</w:body>`;
+    return new Set(this.paragraphs(new DOMParser().parseFromString(xml, "text/xml").documentElement!).map(({ text }) => oneLine(text)));
   }
 
   /** Each cell is read on its own, so that what people put in one is never taken for part of another, or of a heading. */
@@ -180,7 +199,7 @@ class BodyReader {
    */
   private readHeading(paragraph: Paragraph | undefined): { heading: string; otherText: string[] } {
     if (!paragraph) return { heading: "", otherText: [] };
-    const words = oneLine(paragraph.text);
+    const words = oneLine(paragraph.text.replaceAll(BACK_TO_INDEX, " "));
     // A heading can follow what is left of a deleted one on its line, so the last marker counts first.
     for (const heading of this.headingIds(paragraph).reverse().flatMap((id) => this.headings.get(id) ?? [])) {
       const { start, end } = findWhole(words, oneLine(heading));

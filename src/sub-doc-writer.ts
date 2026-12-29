@@ -1,12 +1,13 @@
 import { strToU8, zipSync } from "fflate";
 import { version } from "../package.json";
-import type { Job } from "./assignments";
-import type { Footnote } from "./draft-reader";
-import { GAP, HEADING_GAP, headingParts, NAME_STYLE, NO_PROOF, NOTES, PROMPTS, SIGN_OFF_HEADER, toolFields } from "./entry-fields";
-import { lines, pieces, type Format, type FormattedText } from "./formatted-text";
+import { Bookmarks } from "./bookmarks";
+import { signOffsOf, type Entry } from "./entry";
+import { BACK_TO_INDEX, GAP, HEADING_GAP, headingParts, NAME_STYLE, NO_PROOF, NOTES, PROMPTS, SIGN_OFF_HEADER, toolFields } from "./entry-fields";
+import { writeIndex } from "./index-page";
 import { LABEL_COLORS } from "./labels";
 import { headingBookmark, markerNames, type SourceIds } from "./markers";
-import { newRecord, RECORD_NAMESPACE, recordToXml, type RecordedFootnote, type RecordedSource } from "./record";
+import { cell, inches, labelRun, paragraph, run, styledRun, table } from "./markup";
+import { newRecord, RECORD_NAMESPACE, recordToXml, type RecordedFootnote } from "./record";
 import { fingerprint, type Screenshot } from "./screenshots";
 import { W } from "./word-file";
 
@@ -17,45 +18,9 @@ const MC = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 const PACKAGE = "http://schemas.openxmlformats.org/package/2006";
 const WORD_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml";
 
-const escape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-
-/** Word needs these in this order. */
-const formatting = ({ bold, italic, allCaps, smallCaps, strikethrough, doubleStrikethrough, underline, position }: Format) =>
-  (bold ? "<w:b/>" : "") +
-  (italic ? "<w:i/>" : "") +
-  (allCaps ? "<w:caps/>" : "") +
-  (smallCaps ? "<w:smallCaps/>" : "") +
-  (strikethrough ? "<w:strike/>" : "") +
-  (doubleStrikethrough ? "<w:dstrike/>" : "") +
-  (underline ? `<w:u w:val="${escape(underline)}"/>` : "") +
-  (position ? `<w:vertAlign w:val="${position}"/>` : "");
-const run = (text: string, format: Format) => {
-  const properties = formatting(format);
-  return `<w:r>${properties && `<w:rPr>${properties}</w:rPr>`}<w:t xml:space="preserve">${escape(text)}</w:t></w:r>`;
-};
-const formattedRuns = (content: FormattedText) => pieces(content).map(({ text, format }) => run(text, format)).join("");
-const styledRun = (text: string, style: string, properties = "") =>
-  `<w:r><w:rPr><w:rStyle w:val="${style}"/>${properties}</w:rPr><w:t xml:space="preserve">${escape(text)}</w:t></w:r>`;
-const paragraph = (runs: string, style?: string) => `<w:p>${style ? `<w:pPr><w:pStyle w:val="${style}"/></w:pPr>` : ""}${runs}</w:p>`;
-
 /** A name, then its text on the same line. The gap between them is plain, so that what people type there is plain too. */
-const field = (name: string, { text, formats }: FormattedText = { text: "", formats: [] }, style?: string, mark = (label: string, rest: string) => label + rest) =>
-  lines({ text, formats })
-    .map((line, i) => paragraph(i === 0 ? mark(styledRun(name, NAME_STYLE), run(GAP, {}) + formattedRuns(line)) : formattedRuns(line), style))
-    .join("");
-
-export interface Entry extends Omit<Footnote, "sources">, Pick<RecordedFootnote, "id" | "change"> {
-  sources: EntrySource[];
-  /** The people assigned to the cite check. */
-  cc: string[];
-  /** The people assigned to the quote check. */
-  qc: string[];
-}
-
-export interface EntrySource extends FormattedText, Pick<RecordedSource, "id"> {
-  /** Goes on the right side of its row, in this order. */
-  screenshots?: Screenshot[];
-}
+const field = (name: string, lines = [""], style?: string, mark = (label: string, rest: string) => label + rest) =>
+  lines.map((runs, i) => paragraph(i === 0 ? mark(styledRun(name, NAME_STYLE), run(GAP, {}) + runs) : runs, style)).join("");
 
 export interface SubDocSettings {
   /** Show the full sentence in entries whose ATL is only part of it. On unless it is set to false. */
@@ -64,8 +29,6 @@ export interface SubDocSettings {
   customFields?: string[];
 }
 
-/** Word stores sizes as whole twentieths of a point. */
-const inches = (count: number) => Math.round(count * 1440);
 const PAGE = { width: inches(14), height: inches(10), margin: inches(0.5) };
 const CELL_PADDING = 108;
 /** The left and right side of a source's row. */
@@ -74,21 +37,11 @@ const SIDE_WIDTHS = [inches(4.7), inches(8.3)];
 const SIGN_OFF_COLUMNS = [0.7, 0.6, 1.95, 1.2].map(inches);
 const CURRENT_ROUND = "FFF8E5";
 
-const cell = (width: number, content: string, background?: string) =>
-  `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/>${background ? `<w:shd w:val="clear" w:color="auto" w:fill="${background}"/>` : ""}</w:tcPr>${content}</w:tc>`;
-/**
- * The widths are fixed, so that a large screenshot can't squeeze the other column. Word on the desktop goes by the cells
- * and Word in a browser by the grid, so both come from the same numbers.
- */
-const table = (widths: number[], rows: string[]) =>
-  `<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="${sum(widths)}" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>` +
-  `<w:tblGrid>${widths.map((width) => `<w:gridCol w:w="${width}"/>`).join("")}</w:tblGrid>${rows.join("")}</w:tbl>`;
-const sum = (numbers: number[]) => numbers.reduce((total, number) => total + number, 0);
-
-/** Makes blanks that people fill in or replace, and the markers of rows and headings. Each needs its own ID in the file. */
+/** Makes blanks that people fill in or replace, and the markers of rows. Each needs its own ID in the file. */
 class Controls {
   private count = 0;
-  private bookmarkCount = 0;
+
+  constructor(private readonly bookmarks: Bookmarks) {}
 
   /** When there is no text, it shows the prompt, which goes away once someone types. */
   private control(kind: string, text: string, prompt: string): string {
@@ -114,18 +67,12 @@ class Controls {
   marker = (ids: SourceIds) => (label: string, rest: string) => {
     this.count += 1;
     const { tag, bookmark } = markerNames(ids);
-    return this.bookmark(
+    return this.bookmarks.mark(
       bookmark,
       `<w:sdt><w:sdtPr><w:tag w:val="${tag}"/><w:id w:val="${this.count}"/><w15:appearance w15:val="hidden"/><w:text/></w:sdtPr>` +
       `<w:sdtContent>${label}</w:sdtContent></w:sdt>${rest}`,
     );
   };
-
-  /** Around a line or part of one. Nobody sees it. */
-  bookmark(name: string, content: string): string {
-    this.bookmarkCount += 1;
-    return `<w:bookmarkStart w:id="${this.bookmarkCount}" w:name="${name}"/>${content}<w:bookmarkEnd w:id="${this.bookmarkCount}"/>`;
-  }
 }
 
 /** Collects the files of the screenshots, and makes the XML that shows them. */
@@ -150,38 +97,46 @@ class Pictures {
 }
 
 /** A sign-off is done once it has a date. */
-function signOffTable({ cc, qc }: Entry, controls: Controls): string {
+function signOffTable(entry: Entry, controls: Controls): string {
   const row = (cells: string[], background: string) =>
     `<w:tr>${cells.map((content, i) => cell(SIGN_OFF_COLUMNS[i]!, paragraph(content, "SignOff"), background)).join("")}</w:tr>`;
-  const signOffs = (job: Job, people: string[]) =>
-    // Someone who is assigned with others signs off alone, so that it's clear who did the work.
-    (people.length > 0 ? people : [""]).map((person) =>
-      row([run("1", {}), run(job, { bold: true }), controls.name(person), controls.date()], CURRENT_ROUND),
-    );
   const header = row(SIGN_OFF_HEADER.map((name) => styledRun(name, NAME_STYLE)), "F2F2F2");
-  return table(SIGN_OFF_COLUMNS, [header, ...signOffs("CC", cc), ...signOffs("QC", qc)]);
+  const signOffs = signOffsOf(entry).map(({ job, person }) =>
+    row([run("1", {}), run(job, { bold: true }), controls.name(person), controls.date()], CURRENT_ROUND),
+  );
+  return table(SIGN_OFF_COLUMNS, [header, ...signOffs]);
 }
 
-function heading(one: Entry, controls: Controls): string {
-  const { change } = one;
-  const [number, label, reason] = headingParts(one);
-  // Shows whose heading it is, whatever people type beside it.
-  const title = controls.bookmark(headingBookmark(one.id), run(number, {}));
-  if (!change) return paragraph(title, "Heading2");
-  const { text, background } = LABEL_COLORS[change.label];
+function heading(entry: Entry, bookmarks: Bookmarks): string {
+  const { change } = entry;
+  const [number, , reason] = headingParts(entry);
+  // The hidden bookmark shows the reader whose heading it is, whatever people type beside it.
+  const title = bookmarks.markEntry(entry, bookmarks.mark(headingBookmark(entry.id), run(number, {})));
+  const back = run("      ", {}) + bookmarks.linkToIndex(styledRun(BACK_TO_INDEX, "Hyperlink", '<w:b w:val="0"/><w:sz w:val="20"/><w:szCs w:val="20"/>'));
+  if (!change) return paragraph(title + back, "Heading2");
+  const { background } = LABEL_COLORS[change.label];
   return (
     `<w:p><w:pPr><w:pStyle w:val="Heading2"/><w:shd w:val="clear" w:color="auto" w:fill="${background}"/></w:pPr>${title}` +
-    `<w:r><w:rPr><w:color w:val="${text}"/></w:rPr><w:t xml:space="preserve">${HEADING_GAP}${label}</w:t></w:r>` +
-    `${reason ? styledRun(HEADING_GAP + reason, "WhatChanged", '<w:b w:val="0"/>') : ""}</w:p>`
+    run(HEADING_GAP, {}) +
+    labelRun(change.label) +
+    `${reason ? styledRun(HEADING_GAP + reason, "WhatChanged", '<w:b w:val="0"/>') : ""}${back}</w:p>`
   );
 }
 
-function entry(one: Entry, { showFullSentence = true, customFields = [] }: SubDocSettings, controls: Controls, pictures: Pictures): string {
+interface Makers {
+  controls: Controls;
+  pictures: Pictures;
+  bookmarks: Bookmarks;
+}
+
+function entry(one: Entry, { showFullSentence = true, customFields = [] }: SubDocSettings, { controls, pictures, bookmarks }: Makers): string {
   const rows = one.sources.map((source, i) => {
     const fields = toolFields(one, one.sources, i, showFullSentence);
     const marker = controls.marker({ footnoteId: one.id, sourceId: source.id });
     const left =
-      fields.map(({ name, content, style }, at) => field(name, content, style, at === fields.length - 1 ? marker : undefined)).join("") +
+      fields
+        .map(({ name, content, style }, at) => field(name, bookmarks.linkedLines(content), style, at === fields.length - 1 ? marker : undefined))
+        .join("") +
       signOffTable(one, controls) +
       [...customFields, NOTES].map((name) => field(name, undefined, "ToFillIn")).join("");
     const right =
@@ -189,7 +144,7 @@ function entry(one: Entry, { showFullSentence = true, customFields = [] }: SubDo
       paragraph(run(NO_PROOF, {}), "NoProof");
     return `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cell(SIDE_WIDTHS[0]!, left)}${cell(SIDE_WIDTHS[1]!, right)}</w:tr>`;
   });
-  return heading(one, controls) + table(SIDE_WIDTHS, rows);
+  return heading(one, bookmarks) + table(SIDE_WIDTHS, rows);
 }
 
 const styles = `<w:styles xmlns:w="${W}">
@@ -199,6 +154,8 @@ const styles = `<w:styles xmlns:w="${W}">
 </w:docDefaults>
 <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>
 <w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:pageBreakBefore/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="240"/><w:outlineLvl w:val="2"/></w:pPr><w:rPr><w:b/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:customStyle="1" w:styleId="IndexLine"><w:name w:val="Index Line"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="40" w:after="40"/></w:pPr></w:style>
 <w:style w:type="paragraph" w:customStyle="1" w:styleId="ATL"><w:name w:val="ATL"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="60" w:after="60"/></w:pPr><w:rPr><w:sz w:val="26"/><w:szCs w:val="26"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:customStyle="1" w:styleId="BTLPart"><w:name w:val="BTL Part"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="200"/></w:pPr><w:rPr><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:customStyle="1" w:styleId="SignOff"><w:name w:val="Sign-off"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="40" w:after="40"/></w:pPr></w:style>
@@ -206,6 +163,8 @@ const styles = `<w:styles xmlns:w="${W}">
 <w:style w:type="paragraph" w:customStyle="1" w:styleId="NoProof"><w:name w:val="No Proof"/><w:basedOn w:val="Normal"/><w:qFormat/><w:rPr><w:color w:val="A61C1C"/></w:rPr></w:style>
 <w:style w:type="character" w:customStyle="1" w:styleId="${NAME_STYLE}"><w:name w:val="Field Label"/><w:qFormat/><w:rPr><w:b/><w:color w:val="595959"/><w:sz w:val="18"/><w:szCs w:val="18"/></w:rPr></w:style>
 <w:style w:type="character" w:customStyle="1" w:styleId="WhatChanged"><w:name w:val="What Changed"/><w:qFormat/><w:rPr><w:color w:val="444444"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:style>
+<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr></w:style>
+<w:style w:type="character" w:customStyle="1" w:styleId="CrossReference"><w:name w:val="Cross-Reference"/><w:qFormat/><w:rPr><w:color w:val="0563C1"/></w:rPr></w:style>
 <w:style w:type="character" w:styleId="PlaceholderText"><w:name w:val="Placeholder Text"/><w:rPr><w:color w:val="666666"/></w:rPr></w:style>
 <w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:tblPr><w:tblInd w:w="0" w:type="dxa"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="${CELL_PADDING}" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="${CELL_PADDING}" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>
 <w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:basedOn w:val="TableNormal"/><w:tblPr><w:tblBorders>${["top", "left", "bottom", "right", "insideH", "insideV"].map((side) => `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="A6A6A6"/>`).join("")}</w:tblBorders></w:tblPr></w:style>
@@ -226,9 +185,10 @@ const footnoteRecord = ({ id, number, atl, fullSentence, btl, formats, change, s
 export function writeSubDoc(entries: Entry[], settings: SubDocSettings = {}): Uint8Array {
   const { showFullSentence = true, customFields = [] } = settings;
   const record = newRecord({ round: 1, settings: { showFullSentence, customFields }, footnotes: entries.map(footnoteRecord) });
-  const controls = new Controls();
+  const bookmarks = new Bookmarks(entries);
+  const controls = new Controls(bookmarks);
   const pictures = new Pictures();
-  const body = entries.map((one) => entry(one, settings, controls, pictures)).join("");
+  const body = writeIndex(entries, bookmarks) + entries.map((one) => entry(one, settings, { controls, pictures, bookmarks })).join("");
   const parts: Record<string, string> = {
     "[Content_Types].xml": `<Types xmlns="${PACKAGE}/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>

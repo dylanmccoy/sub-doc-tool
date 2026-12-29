@@ -117,18 +117,21 @@ test("names and dates are controls that can be edited, and dates show the year",
 
 test("every row has two hidden markers with its footnote's and source's IDs, which people can delete and copy", () => {
   const xml = strFromU8(unzipSync(writeSubDoc([three, entry(5)]))["word/document.xml"]!);
-  const rows = xml.split("<w:cantSplit/>").slice(1);
+  // The index comes first, and its rows have no markers.
+  const [index, ...entries] = xml.split('<w:pStyle w:val="Heading2"/>').slice(1);
+  expect(index).not.toMatch(/_sd_|<w:tag/);
+  const rows = entries.join("").split("<w:cantSplit/>").slice(1);
   expect(rows).toHaveLength(4);
   const markers = rows.map((row) => [...row.matchAll(/<w:tag w:val="([^"]*)"\/>|<w:bookmarkStart [^>]*w:name="(_sd_[^"]*_[^"]*)"\/>/g)].map(([, tag, bookmark]) => tag ?? bookmark));
   expect(markers).toEqual([["f4", "s40"], ["f4", "s41"], ["f4", "s42"], ["f5", "s5"]].map(([footnote, source]) => [`_sd_${footnote}_${source}`, `sd:${footnote}.${source}`]));
   // A heading has one too, around the words that name its footnote.
-  const headings = [...xml.matchAll(/"Heading2"\/>.*?<w:bookmarkStart w:id="(\d+)" w:name="([^"]*)"\/><w:r><w:t [^>]*>([^<]*)<\/w:t><\/w:r><w:bookmarkEnd w:id="\1"\/>/g)];
+  const headings = [...xml.matchAll(/<w:bookmarkStart w:id="(\d+)" w:name="(_sd_[^"]*)"\/><w:r><w:t [^>]*>([^<]*)<\/w:t><\/w:r><w:bookmarkEnd w:id="\1"\/>/g)];
   expect(headings.map(([, , name, text]) => [name, text])).toEqual([["_sd_f4", "FN 4"], ["_sd_f5", "FN 5"]]);
   const ids = [...xml.matchAll(/<w:bookmarkStart w:id="(\d+)"/g)].map(([, id]) => id);
-  expect(new Set(ids).size).toBe(6);
+  expect(new Set(ids).size).toBe(ids.length);
   for (const row of rows) {
     const [, line] = /<w:p>(?:(?!<w:p>).)*?(<w:bookmarkStart.*?<\/w:p>)/.exec(row)!;
-    expect(line).toMatch(/^<w:bookmarkStart [^>]*\/><w:sdt>.*BTL part \d of \d<.*<\/w:sdt>.*<w:bookmarkEnd w:id="\d"\/><\/w:p>$/);
+    expect(line).toMatch(/^<w:bookmarkStart [^>]*\/><w:sdt>.*BTL part \d of \d<.*<\/w:sdt>.*<w:bookmarkEnd w:id="\d+"\/><\/w:p>$/);
     expect(line).toContain('<w15:appearance w15:val="hidden"/>');
   }
   expect(xml).toMatch(/^[^\n]*\n<w:document [^>]*mc:Ignorable="w15"/); // Older versions of Word skip what they don't know.
@@ -193,7 +196,7 @@ test.describe("the heading", () => {
 test("pages are 14 x 10 inches, and every table fits where it is, with a column grid that matches its cells", () => {
   const { page, tables } = readTables(writeSubDoc([three, entry(5)], { customFields: ["Topic"] }));
   expect(page).toEqual({ width: 14 * INCH, height: 10 * INCH });
-  expect(tables).toHaveLength(2 + 4); // One for each entry, and one for each source's sign-offs
+  expect(tables).toHaveLength(2 + 2 + 4); // Two in the index, one for each entry, and one for each source's sign-offs
   for (const { grid, rows, width, isFixed, room } of tables) {
     expect(isFixed).toBe(true); // Otherwise a large screenshot would squeeze the left side.
     expect(grid.every(Number.isInteger)).toBe(true); // Word can't read a fraction here.
@@ -201,5 +204,5 @@ test("pages are 14 x 10 inches, and every table fits where it is, with a column 
     expect(width).toBe(grid.reduce((sum, column) => sum + column, 0));
     expect(width).toBeLessThanOrEqual(room);
   }
-  expect(tables[0]!.grid[1]).toBeGreaterThan(8 * INCH);
+  expect(tables[2]!.grid[1]).toBeGreaterThan(8 * INCH);
 });

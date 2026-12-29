@@ -1,7 +1,8 @@
 /** An invented sub doc for desktop Word to edit. See tests/worked-in/edit-in-word.ps1 for the edits. */
 import { strToU8, zlibSync } from "fflate";
 import type { Screenshot } from "../../src/screenshots";
-import { writeSubDoc, type Entry } from "../../src/sub-doc-writer";
+import type { Entry } from "../../src/entry";
+import { writeSubDoc } from "../../src/sub-doc-writer";
 
 /** A made-up picture of colored stripes, with far more dots than its size needs, which tempts Word to compress it. */
 export function stripes(seed: number, inches = 3): Screenshot {
@@ -48,7 +49,7 @@ export const entries: Entry[] = [
   entry(1, "Lamps glow", [source("s1", "See Doe, Oils 5 (1803); ", stripes(3)), source("s2", "Roe, Wicks 6 (1804).")], { cc: ["Ana Lark"], qc: ["Ben Moss"] }),
   entry(2, "Oils burn", [source("s3", "Id. at 7\u201312 \u201cwax\u201d & <tallow>.")], { cc: [], qc: [] }),
   entry(3, "Wicks smoke", [source("s4", "Lamp 4; ", stripes(5), stripes(7)), source("s5", "Wick 5; "), source("s6", "Oil 6.", stripes(11))], { cc: ["Ana Lark"], qc: ["Cy Fenn"] }),
-  entry(4, "Tallow drips", [source("s7", "Moss, Tallow 8 (1805).")], { cc: ["Ana Lark"], qc: ["Cy Fenn"] }),
+  entry(4, "Tallow drips", [source("s7", "Moss, supra note 1, at 8.")], { cc: ["Ana Lark"], qc: ["Cy Fenn"] }),
   entry(5, "Resin cracks", [source("s8", "Reed, Resin 9 (1806).", stripes(17))], { cc: ["Ana Lark"], qc: ["Cy Fenn"] }),
   entry(6, "Beeswax bends", [source("s9", "Hale, Wax 1 (1807); "), source("s10", "Hale, Wax 2 (1808).")], { cc: ["Ana Lark"], qc: ["Cy Fenn"] }),
 ];

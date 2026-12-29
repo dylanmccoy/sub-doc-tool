@@ -18,9 +18,10 @@ $word.DisplayAlerts = 0
 try {
   # The last arguments turn off Word's automatic repair, so a file it finds damaged fails here.
   $doc = $word.Documents.Open($file, $false, $false, $false, "", "", $false, "", "", 0, 0, $true, $false)
-  # Tables 1 to 6 are the entries of FN 1 to 6, and each holds a sign-off table for every source.
-  function Left($fn, $source) { $doc.Tables.Item($fn).Cell($source, 1) }
-  function Right($fn, $source) { $doc.Tables.Item($fn).Cell($source, 2) }
+  # The index has two tables. Then come the entries of FN 1 to 6, and each holds a sign-off table for every source.
+  function Entry($fn) { $doc.Tables.Item($fn + 2) }
+  function Left($fn, $source) { (Entry $fn).Cell($source, 1) }
+  function Right($fn, $source) { (Entry $fn).Cell($source, 2) }
   function Fill($fn, $source, $line, $column, $text) {
     (Left $fn $source).Tables.Item(1).Cell($line + 1, $column).Range.ContentControls.Item(1).Range.Select()
     $word.Selection.TypeText($text)
@@ -30,8 +31,10 @@ try {
     $line.Range.Select(); [void]$word.Selection.EndKey(5); $word.Selection.TypeText($text)
   }
   function EndOfHeading($fn) {
-    $doc.Tables.Item($fn).Range.Paragraphs.First.Previous(1).Range.Select(); [void]$word.Selection.EndKey(5)
+    (Entry $fn).Range.Paragraphs.First.Previous(1).Range.Select(); [void]$word.Selection.EndKey(5)
   }
+  # The index: someone writes in the row of FN 2.
+  $doc.Tables.Item(2).Cell(3, 5).Range.Select(); [void]$word.Selection.EndKey(5); $word.Selection.TypeText(" Ask Cy.")
   # FN 1: someone else does the CC, and the first source gets a topic and a note of two lines.
   Fill 1 1 1 3 "Di Reed"; Fill 1 1 1 4 "Oct 6, 2026"; Fill 1 1 2 4 "10/9/2026"
   AddTo 1 1 "Topic" "Taxes"; AddTo 1 1 "Notes" "See p. 4."; $word.Selection.TypeParagraph(); $word.Selection.TypeText("Second line.")
@@ -44,11 +47,11 @@ try {
   (Left 3 1).Tables.Item(1).Cell(2, 3).Range.ContentControls.Item(1).Range.Text = ""
   Fill 3 1 2 4 "Oct 9, 2026"; (Left 3 1).Tables.Item(1).Cell(3, 4).Range.ContentControls.Item(1).Range.Text = ""
   AddTo 3 1 "FN 3 ATL" " (edited)"
-  $doc.Tables.Item(3).Rows.Item(3).Delete()
+  (Entry 3).Rows.Item(3).Delete()
   # A row is added below the first one, and the first row of FN 1 is copied to the end of FN 3.
   (Right 3 1).Select(); $word.Selection.InsertRowsBelow(1)
   (Left 3 2).Range.Text = "Second half of the first source"
-  $end = $doc.Tables.Item(3).Range; $end.Collapse(0); $end.FormattedText = $doc.Tables.Item(1).Rows.Item(1).Range.FormattedText
+  $end = (Entry 3).Range; $end.Collapse(0); $end.FormattedText = (Entry 1).Rows.Item(1).Range.FormattedText
   # FN 5: its left side is cleared, which takes both markers with it, and a screenshot is put on its heading.
   (Left 5 1).Range.Text = "Cleared"
   EndOfHeading 5; [void]$doc.InlineShapes.AddPicture($png, $false, $true, $word.Selection.Range)
@@ -60,7 +63,7 @@ try {
   $doc.TrackRevisions = $false
   $end = (Right 6 2).Range; $end.Collapse(0); [void]$end.Move(1, -1); [void]$doc.InlineShapes.AddPicture($png, $false, $true, $end)
   # FN 3: words typed before its heading name another footnote too.
-  $doc.Tables.Item(3).Range.Paragraphs.First.Previous(1).Range.Select(); [void]$word.Selection.HomeKey(5); $word.Selection.TypeText("Unlike FN 1, ")
+  (Entry 3).Range.Paragraphs.First.Previous(1).Range.Select(); [void]$word.Selection.HomeKey(5); $word.Selection.TypeText("Unlike FN 1, ")
   $doc.RemovePersonalInformation = $true
   $doc.Save(); $doc.Close(0)
 } finally { $word.Quit(0) }

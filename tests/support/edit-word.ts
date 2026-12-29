@@ -10,3 +10,11 @@ export function editPart(file: Uint8Array, name: string, edit: (xml: string) => 
 }
 
 export const editBody = (file: Uint8Array, edit: (xml: string) => string) => editPart(file, "word/document.xml", edit);
+
+/** Changes a sub doc below its index. */
+export const editEntries = (file: Uint8Array, edit: (xml: string) => string) =>
+  editBody(file, (xml) => {
+    const heading = '<w:p><w:pPr><w:pStyle w:val="Heading2"/>';
+    const start = xml.indexOf(heading, xml.indexOf(heading) + 1);
+    return xml.slice(0, start) + edit(xml.slice(start));
+  });
