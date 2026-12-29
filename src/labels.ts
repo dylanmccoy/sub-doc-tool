@@ -1,6 +1,15 @@
 /** What happened to a footnote since the previous round. An entry gets the first of these that applies. */
 export type Label = "New" | "Unsure" | "Changed" | "Minor" | "Renumbered" | "Deleted" | "Unchanged";
 
+/** How a footnote differs from the previous round. */
+export interface Change {
+  label: Label;
+  /** Its number in the previous round. */
+  previousNumber?: number;
+  /** What changed, in a few words. */
+  reason?: string;
+}
+
 /** The colors of each label. They only help to find one: a label is always written out too. */
 export const LABEL_COLORS: Record<Label, { text: string; background: string }> = {
   New: { text: "1E6B34", background: "E2F2E6" },

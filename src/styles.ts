@@ -36,7 +36,8 @@ export class Styles {
   /** The style of a paragraph that names none, or one the file doesn't have. */
   private readonly defaultParagraph: string;
 
-  constructor(styles: Document | undefined) {
+  /** Hidden text can be read like any other. */
+  constructor(styles: Document | undefined, private readonly showHidden = false) {
     const root = styles?.documentElement ?? undefined;
     this.defaults = readSettings(findW(findW(root, "docDefaults"), "rPrDefault"));
 
@@ -72,7 +73,7 @@ export class Styles {
     };
     const { dstrike, u, vertAlign } = { ...this.defaults, ...byParagraph, ...byCharacter, ...own };
     return {
-      hidden: isSet("vanish"),
+      hidden: !this.showHidden && isSet("vanish"),
       format: {
         ...(isSet("b") && { bold: true }),
         ...(isSet("i") && { italic: true }),

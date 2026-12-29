@@ -1,6 +1,7 @@
 import { version } from "../package.json";
 import type { Footnote } from "./draft-reader";
 import type { FormattedText } from "./formatted-text";
+import type { Change } from "./labels";
 import { LeadError } from "./lead-error";
 
 /** The namespace that tells the record apart from other data in a Word file. It must never change. */
@@ -22,6 +23,8 @@ export interface SubDocRecord {
 export interface RecordedFootnote extends Omit<Footnote, "sources"> {
   /** Stays the same in every round, whatever the footnote's number is. */
   id: string;
+  /** What this round's heading says about it. Round 1 has none. */
+  change?: Change;
   sources: RecordedSource[];
 }
 

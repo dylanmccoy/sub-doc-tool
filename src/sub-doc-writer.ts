@@ -2,9 +2,9 @@ import { strToU8, zipSync } from "fflate";
 import { version } from "../package.json";
 import type { Job } from "./assignments";
 import type { Footnote } from "./draft-reader";
-import { GAP, NO_PROOF, NOTES, PROMPTS, SIGN_OFF_HEADER, toolFields } from "./entry-fields";
+import { GAP, HEADING_GAP, headingParts, NO_PROOF, NOTES, PROMPTS, SIGN_OFF_HEADER, toolFields } from "./entry-fields";
 import { lines, pieces, type Format, type FormattedText } from "./formatted-text";
-import { LABEL_COLORS, type Label } from "./labels";
+import { LABEL_COLORS } from "./labels";
 import { markerNames, type SourceIds } from "./markers";
 import { newRecord, RECORD, recordToXml, type RecordedFootnote, type RecordedSource } from "./record";
 import { fingerprint, type Screenshot } from "./screenshots";
@@ -44,27 +44,17 @@ const field = (name: string, { text, formats }: FormattedText = { text: "", form
     .map((line, i) => paragraph(i === 0 ? mark(styledRun(name, "FieldLabel"), run(GAP, {}) + formattedRuns(line)) : formattedRuns(line), style))
     .join("");
 
-export interface Entry extends Omit<Footnote, "sources">, Pick<RecordedFootnote, "id"> {
+export interface Entry extends Omit<Footnote, "sources">, Pick<RecordedFootnote, "id" | "change"> {
   sources: EntrySource[];
   /** The people assigned to the cite check. */
   cc: string[];
   /** The people assigned to the quote check. */
   qc: string[];
-  /** How it differs from the previous round. Round 1 has none. */
-  change?: Change;
 }
 
 export interface EntrySource extends FormattedText, Pick<RecordedSource, "id"> {
   /** Goes on the right side of its row, in this order. */
   screenshots?: Screenshot[];
-}
-
-export interface Change {
-  label: Label;
-  /** Its number in the previous round. */
-  previousNumber?: number;
-  /** What changed, in a few words. */
-  reason?: string;
 }
 
 export interface SubDocSettings {
@@ -167,15 +157,16 @@ function signOffTable({ cc, qc }: Entry, controls: Controls): string {
   return table(SIGN_OFF_COLUMNS, [header, ...signOffs("CC", cc), ...signOffs("QC", qc)]);
 }
 
-function heading({ number, change }: Entry): string {
-  const was = change?.previousNumber !== undefined && change.previousNumber !== number ? ` (was ${change.previousNumber})` : "";
-  const title = run(`FN ${number}${was}`, {});
+function heading(one: Entry): string {
+  const { change } = one;
+  const [number, label, reason] = headingParts(one);
+  const title = run(number, {});
   if (!change) return paragraph(title, "Heading2");
   const { text, background } = LABEL_COLORS[change.label];
   return (
     `<w:p><w:pPr><w:pStyle w:val="Heading2"/><w:shd w:val="clear" w:color="auto" w:fill="${background}"/></w:pPr>${title}` +
-    `<w:r><w:rPr><w:color w:val="${text}"/></w:rPr><w:t xml:space="preserve">   ${change.label}</w:t></w:r>` +
-    `${change.reason ? styledRun(`   ${change.reason}`, "WhatChanged", '<w:b w:val="0"/>') : ""}</w:p>`
+    `<w:r><w:rPr><w:color w:val="${text}"/></w:rPr><w:t xml:space="preserve">${HEADING_GAP}${label}</w:t></w:r>` +
+    `${reason ? styledRun(HEADING_GAP + reason, "WhatChanged", '<w:b w:val="0"/>') : ""}</w:p>`
   );
 }
 
@@ -214,14 +205,14 @@ const styles = `<w:styles xmlns:w="${W}">
 <w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:basedOn w:val="TableNormal"/><w:tblPr><w:tblBorders>${["top", "left", "bottom", "right", "insideH", "insideV"].map((side) => `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="A6A6A6"/>`).join("")}</w:tblBorders></w:tblPr></w:style>
 </w:styles>`;
 
-/** Leaves out what later rounds don't need, such as what changed in this one. */
-const footnoteRecord = ({ id, number, atl, fullSentence, btl, formats, sources, cc, qc }: Entry): RecordedFootnote => ({
+const footnoteRecord = ({ id, number, atl, fullSentence, btl, formats, change, sources, cc, qc }: Entry): RecordedFootnote => ({
   id,
   number,
   atl,
   fullSentence,
   btl,
   formats,
+  ...(change && { change }),
   sources: sources.map(({ id, text, formats, screenshots = [] }) => ({ id, text, formats, cc, qc, screenshots: screenshots.map(({ bytes }) => fingerprint(bytes)) })),
 });
 

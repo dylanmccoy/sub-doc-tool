@@ -11,6 +11,16 @@ export const SIGN_OFF_HEADER = ["Round", "Job", "Who", "Date done"];
 /** What a blank name or date shows until someone types. */
 export const PROMPTS = { name: "Unassigned: type a name", date: "pick a date" };
 
+/** The gap between the parts of a heading. */
+export const HEADING_GAP = "   ";
+
+/** An entry's heading: its number, then what happened to it and why, if this isn't round 1. */
+export function headingParts({ number, change }: Pick<RecordedFootnote, "number" | "change">): [title: string, label?: string, reason?: string] {
+  if (!change) return [`FN ${number}`];
+  const { previousNumber = number, label, reason } = change;
+  return [`FN ${number}${previousNumber === number ? "" : ` (was ${previousNumber})`}`, label, reason];
+}
+
 export interface ToolField {
   name: string;
   content: FormattedText;

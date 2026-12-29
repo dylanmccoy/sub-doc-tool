@@ -1,6 +1,6 @@
 import type { Element } from "@xmldom/xmldom";
 import type { Job } from "./assignments";
-import { NO_PROOF, NOTES, plainLines, PROMPTS, SIGN_OFF_HEADER, toolFields } from "./entry-fields";
+import { HEADING_GAP, headingParts, NO_PROOF, NOTES, plainLines, PROMPTS, SIGN_OFF_HEADER, toolFields } from "./entry-fields";
 import { LeadError } from "./lead-error";
 import { readMarkerName, type SourceIds } from "./markers";
 import { isGone, readParagraphs, type Paragraph } from "./paragraphs";
@@ -91,9 +91,21 @@ const hasWords = (line: string) => line.replaceAll("[image]", "").trim() !== "";
 
 class BodyReader {
   private readonly styles: Styles;
+  /** The headings as the tool wrote them, longest first, so that "FN 1" isn't found in "FN 1 (was 2)". */
+  private readonly headings: string[];
+  private readonly footnotes: Map<string, Element>;
 
   constructor(private readonly file: WordFile, private readonly record: SubDocRecord) {
-    this.styles = new Styles(file.related("styles"));
+    this.styles = new Styles(file.related("styles"), true);
+    this.headings = record.footnotes
+      .map((footnote) => headingParts(footnote).filter(Boolean).join(HEADING_GAP))
+      .sort((a, b) => b.length - a.length);
+    this.footnotes = new Map(
+      ["footnote", "endnote"].flatMap((kind) => {
+        const part = file.related(`${kind}s`);
+        return part ? elements(part, kind).map((el): [string, Element] => [`${kind}Reference ${attr(el, "id")}`, el]) : [];
+      }),
+    );
   }
 
   read(body: Element): Omit<SubDoc, "record"> {
@@ -108,16 +120,27 @@ class BodyReader {
       if (row) {
         paragraphsOf.get(row)!.push(paragraph);
         headingOf.set(row, heading);
-      } else if (isHeading(paragraph)) {
-        heading = paragraph.text.trim();
-      } else {
-        const lines = [...paragraph.text.split("\n"), ...paragraph.elements.flatMap((p) => this.textBoxLines(p))];
-        const content = { heading, otherText: lines.map((line) => line.trim()).filter(hasWords), ...this.readPictures(paragraph.elements) };
-        if (content.otherText.length + content.screenshots.length + content.linkedPictures.length > 0) outsideRows.push(content);
+        continue;
       }
+      let lines = paragraph.text.split("\n");
+      if (isHeading(paragraph)) ({ heading, lines } = this.readHeading(paragraph.text));
+      lines.push(...paragraph.elements.flatMap((p) => this.detachedLines(p)));
+      const content = { heading, otherText: lines.map((line) => line.trim()).filter(hasWords), ...this.readPictures(paragraph.elements) };
+      if (content.otherText.length + content.screenshots.length + content.linkedPictures.length > 0) outsideRows.push(content);
     }
     const rows = rowElements.map((row) => this.readRow(row, paragraphsOf.get(row)!, headingOf.get(row) ?? heading));
     return { rows: findCopies(rows), outsideRows };
+  }
+
+  /** Tells the tool's heading from what people put on the same line. A heading that someone changed is reported too. */
+  private readHeading(text: string): { heading: string; lines: string[] } {
+    const words = oneLine(text.replaceAll("[image]", " "));
+    for (const heading of this.headings) {
+      const start = words.indexOf(oneLine(heading));
+      const [before, after] = [words.slice(0, start), words.slice(start + oneLine(heading).length)];
+      if (start >= 0 && !/^\d/.test(after)) return { heading, lines: [before, after] };
+    }
+    return { heading: words, lines: [words] };
   }
 
   private readRow(row: Element, paragraphs: Paragraph[], heading: string) {
@@ -152,7 +175,7 @@ class BodyReader {
       cell = cellOf.get(p);
       text.replace(NO_PROOF, "").split("\n").forEach(readLine);
     }
-    otherText.push(...this.textBoxLines(row));
+    otherText.push(...this.detachedLines(row));
 
     const textOf = (name: string) => fields.get(name)!.join("\n").trim();
     return {
@@ -204,12 +227,18 @@ class BodyReader {
     return oneLine(ALL_PROMPTS.reduce((left, prompt) => left.replace(prompt, ""), oneLine(text)));
   }
 
-  /** Text boxes float beside the text, so paragraphs don't include their words. */
-  private textBoxLines(root: Element): string[] {
-    return visible(root)
-      .filter((el) => el.localName === "txbxContent")
-      .flatMap((box) => readParagraphs(box, this.styles).flatMap(({ text }) => text.split("\n")))
-      .filter(hasWords);
+  /** What paragraphs leave out: words in text boxes and footnotes, and that something is drawn, such as an arrow. */
+  private detachedLines(root: Element): string[] {
+    const linesIn = (el: Element | undefined) =>
+      el ? readParagraphs(el, this.styles).flatMap(({ text }) => text.split("\n")).map((line) => line.trim()).filter(hasWords) : [];
+    return visible(root).flatMap((el) => {
+      if (el.localName === "txbxContent") return linesIn(el);
+      if (isW(el, "footnoteReference") || isW(el, "endnoteReference")) {
+        return linesIn(this.footnotes.get(`${el.localName} ${attr(el, "id")}`));
+      }
+      const isDrawing = isW(el, "drawing") || isW(el, "pict");
+      return isDrawing && !visible(el).some((part) => ["blip", "imagedata", "txbxContent"].includes(part.localName!)) ? ["[drawing]"] : [];
+    });
   }
 
   private readPictures(roots: Element[]): Pick<Content, "screenshots" | "linkedPictures"> {
@@ -226,7 +255,7 @@ class BodyReader {
 }
 
 const isHeading = ({ text, elements }: Paragraph) =>
-  /^\s*FN \d/.test(text) && valOf(findW(elements.at(-1), "pPr"), "pStyle") === "Heading2";
+  /FN \d/.test(text) && valOf(findW(elements.at(-1), "pPr"), "pStyle") === "Heading2";
 
 /** Everything under an element that a reader would see, in order. */
 function visible(root: Element): Element[] {

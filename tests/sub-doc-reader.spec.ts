@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import { strFromU8, strToU8, unzipSync } from "fflate";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { version } from "../package.json";
 import { createSubDoc } from "../src/create-sub-doc";
 import { readDraft } from "../src/draft-reader";
@@ -177,6 +177,9 @@ test.describe("what people add to a row", () => {
     ["a text box over the screenshot", (xml) => xml.replace(PROOF, p(textBox("Look here."))), { otherText: ["Look here."] }],
     ["a line added to the sign-offs that isn't one", (xml) => xml.replace(">QC</w:t>", ">CC and QC</w:t>"), { signOffs: [signOff("CC", "Ana Lark")], otherText: ["1", "CC and QC"] }],
     ["a picture that Word shows from a website", (xml) => xml.replace(PROOF, p('<w:r><w:drawing><wp:inline><a:blip r:link="rIdWeb"/></wp:inline></w:drawing></w:r>')), { linkedPictures: ["https://example.com/a.png"] }],
+    ["an arrow or ink drawn over the screenshot", (xml) => xml.replace(PROOF, p("<w:r><w:drawing><wp:anchor><a:graphic/></wp:anchor></w:drawing></w:r>")), { otherText: ["[drawing]"] }],
+    ["a footnote in a note", typeIn("Notes", t("See this."), fn(4)), { notes: "See this.", otherText: ["Made-up pin cite."] }],
+    ["a note in hidden text", typeIn("Notes", t("Quiet.").replace("<w:r>", "<w:r><w:rPr><w:vanish/></w:rPr>")), { notes: "Quiet." }],
     ["the name of the notes field deleted, with the note kept", (xml) => typeIn("Notes", t("Kept."))(xml).replace(">Notes<", "><"), { customFields: [{ name: "Topic", text: "Kept." }] }],
   ];
 
@@ -186,9 +189,11 @@ test.describe("what people add to a row", () => {
   for (const [name, edit, expected] of cases) {
     test(name, () => {
       const linked = editPart(written(), "word/_rels/document.xml.rels", (xml) =>
-        xml.replace("</Relationships>", '<Relationship Id="rIdWeb" Type="x/image" Target="https://example.com/a.png" TargetMode="External"/></Relationships>'),
+        xml.replace("</Relationships>", '<Relationship Id="rIdWeb" Type="x/image" Target="https://example.com/a.png" TargetMode="External"/><Relationship Id="rIdNotes" Type="x/footnotes" Target="footnotes.xml"/></Relationships>'),
       );
-      expect(readSubDoc(editBody(linked, edit)).rows).toEqual([{ ...UNTOUCHED, ...expected }]);
+      const footnotes = `<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnote w:id="4">${p("<w:r><w:footnoteRef/></w:r>", t(" Made-up pin cite."))}</w:footnote></w:footnotes>`;
+      const withFootnotes = zipSync({ ...unzipSync(linked), "word/footnotes.xml": strToU8(footnotes) });
+      expect(readSubDoc(editBody(withFootnotes, edit)).rows).toEqual([{ ...UNTOUCHED, ...expected }]);
     });
   }
 });
@@ -244,6 +249,44 @@ test("words and screenshots that people put between entries are found too", () =
     { heading: "FN 1", otherText: ["Loose note."], screenshots: [], linkedPictures: [] },
     { heading: "FN 1", otherText: [], screenshots: [shot], linkedPictures: [] },
   ]);
+});
+
+test.describe("what people put on the line of a heading is found, and the entry keeps its heading", () => {
+  const a = picture("a");
+  const shot = { fingerprint: sha256(a.bytes), bytes: a.bytes };
+  const NOTHING = { heading: "FN 2", otherText: [] as string[], screenshots: [] as unknown[], linkedPictures: [] };
+  const HEADING = '<w:r><w:t xml:space="preserve">FN 2</w:t></w:r>';
+  const inline = (xml: string) => /<w:r><w:drawing>.*?<\/w:drawing><\/w:r>/.exec(xml)![0];
+  const floating = (xml: string) => inline(xml).replaceAll("wp:inline", "wp:anchor");
+  const cases: [name: string, edit: (xml: string) => string, expected: Partial<typeof NOTHING>][] = [
+    ["a screenshot after it", (xml) => xml.replace(HEADING, HEADING + inline(xml)), { screenshots: [shot] }],
+    ["a floating screenshot", (xml) => xml.replace(HEADING, HEADING + floating(xml)), { screenshots: [shot] }],
+    ["a screenshot before it", (xml) => xml.replace(HEADING, inline(xml) + HEADING), { screenshots: [shot] }],
+    ["words after it", (xml) => xml.replace(HEADING, HEADING + t(" - Roe is on p. 9")), { otherText: ["- Roe is on p. 9"] }],
+    ["words before it", (xml) => xml.replace(HEADING, t("Ask Ana: ") + HEADING), { otherText: ["Ask Ana:"] }],
+  ];
+  for (const [name, edit, expected] of cases) {
+    test(name, () => {
+      const one = entry(1, "Id.");
+      one.sources[0]!.screenshots = [a];
+      const { rows, outsideRows } = readSubDoc(editBody(writeSubDoc([one, entry(2, "Id."), entry(20, "Id.")]), edit));
+      expect(rows.map(({ heading }) => heading)).toEqual(["FN 1", "FN 2", "FN 20"]);
+      expect(outsideRows).toEqual([{ ...NOTHING, ...expected }]);
+    });
+  }
+
+  test("a heading whose number someone changed is still a heading, and its words are reported", () => {
+    const { rows, outsideRows } = readSubDoc(editBody(writeSubDoc([entry(1, "Id."), entry(2, "Id.")]), (xml) => xml.replace(HEADING, t("FN 7"))));
+    expect(rows.map(({ heading }) => heading)).toEqual(["FN 1", "FN 7"]);
+    expect(outsideRows).toEqual([{ ...NOTHING, heading: "FN 7", otherText: ["FN 7"] }]);
+  });
+
+  test("the words the tool puts in a heading in a later round aren't a person's", () => {
+    const changed = { ...entry(2, "Id."), change: { label: "Changed" as const, previousNumber: 1, reason: "BTL" } };
+    const { rows, outsideRows } = readSubDoc(writeSubDoc([changed, { ...entry(3, "Id."), change: { label: "New" as const } }]));
+    expect(rows.map(({ heading }) => heading)).toEqual(["FN 2 (was 1)   Changed   BTL", "FN 3   New"]);
+    expect(outsideRows).toEqual([]);
+  });
 });
 
 test.describe("a file that isn't a usable sub doc gets a clear message", () => {
