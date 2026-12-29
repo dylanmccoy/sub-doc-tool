@@ -20,6 +20,8 @@ export const fn = (id: number) =>
 /** A footnote mark typed by the author, such as the * of an author note. */
 export const customFn = (id: number, mark = "*") =>
   `<w:r><w:footnoteReference w:customMarkFollows="1" w:id="${id}"/><w:t>${mark}</w:t></w:r>`;
+/** The settings of a paragraph that uses a style. */
+export const parStyle = (id: string) => `<w:pPr><w:pStyle w:val="${id}"/></w:pPr>`;
 export const p = (...content: string[]) => `<w:p>${content.join("")}</w:p>`;
 
 export interface DraftParts {

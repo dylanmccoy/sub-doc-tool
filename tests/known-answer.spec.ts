@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { strFromU8, unzipSync } from "fflate";
 import { readDraft } from "../src/draft-reader";
+import type { FormatSpan } from "../src/formatted-text";
 import type { AnsweredFootnote, KnownAnswerPair } from "./known-answer/answer-key";
 import { findLocalArticle, makeFullLengthPair, privateFolder, splitWhenCertain } from "./known-answer/full-length";
 import { invented } from "./known-answer/invented";
@@ -231,6 +232,32 @@ test.describe("the invented pair", () => {
     expect(parts(saved("round-1.docx"))).toEqual(parts(pair.round1));
     expect(parts(saved("round-2.docx"))).toEqual(parts(pair.round2));
     expect(JSON.parse(saved("answer-key.json").toString())).toEqual(pair.key);
+  });
+
+  test("the tool reads the same formatting in the ATL, the BTL and the full sentence", () => {
+    // The tool's formatting for each character, written the way read-draft-text.ts writes it.
+    const formatOf = (text: string, spans: FormatSpan[]) =>
+      Array.from(text, (_, at) => {
+        const { bold, italic, underline, smallCaps, position } = spans.find(({ start, end }) => start <= at && at < end)?.format ?? {};
+        const names = [italic && "i=on", bold && "b=on", underline && `u=${underline}`, smallCaps && "smallCaps=on", position && `vertAlign=${position}`];
+        return names.filter(Boolean).join(" ");
+      });
+    let formatted = 0;
+    for (const docx of [pair.round1, pair.round2]) {
+      const seen = readFootnotes(docx);
+      readDraft(docx).footnotes.forEach(({ atl, fullSentence, btl, formats }, i) => {
+        const { paragraph, offset, btl: note } = seen[i]!;
+        const inParagraph = (words: string) => {
+          const start = textOf(paragraph).lastIndexOf(words, offset);
+          return paragraph.slice(start, start + words.length).map(({ format }) => format);
+        };
+        expect(formatOf(btl, formats.btl)).toEqual(note.map(({ format }) => format));
+        expect(formatOf(atl, formats.atl)).toEqual(inParagraph(atl));
+        expect(formatOf(fullSentence, formats.fullSentence)).toEqual(inParagraph(fullSentence));
+        formatted += formats.btl.length + formats.atl.length;
+      });
+    }
+    expect(formatted).toBeGreaterThan(20);
   });
 
   test("the key gives the sentence and ATL of every footnote", () => {
