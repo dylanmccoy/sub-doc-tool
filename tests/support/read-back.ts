@@ -183,6 +183,10 @@ export interface SeenTable {
   rows: number[][];
   width: number;
   isFixed: boolean;
+  /** The rows that appear again at the top of every page the table runs on to. */
+  repeatedRows: number[];
+  /** A row can start on one page and end on the next. */
+  canSplitRows: boolean;
   /** The room there is for it: the page between its margins, or the cell it is in without its padding. */
   room: number;
 }
@@ -198,10 +202,14 @@ export function readTables(subDoc: Uint8Array): { page: { width: number; height:
   const tables = all(part(subDoc, "word/document.xml"), "tbl").map((table) => {
     const properties = children(table, "tblPr")[0]!;
     const outer = table.parentNode as Element;
+    const rows = children(table, "tr");
+    const has = (row: Element, setting: string) => children(row, "trPr").some((el) => children(el, setting).length > 0);
     return {
       grid: children(children(table, "tblGrid")[0]!, "gridCol").map((column) => number(column, "w")),
-      rows: children(table, "tr").map((row) => children(row, "tc").map(cellWidth)),
+      rows: rows.map((row) => children(row, "tc").map(cellWidth)),
       width: number(children(properties, "tblW")[0], "w"),
+      repeatedRows: rows.flatMap((row, i) => (has(row, "tblHeader") ? [i] : [])),
+      canSplitRows: !rows.every((row) => has(row, "cantSplit")),
       isFixed: children(properties, "tblLayout")[0]?.getAttributeNS(W, "type") === "fixed",
       room: outer.localName === "tc" ? cellWidth(outer) - sides : number(size, "w") - number(margins, "left") - number(margins, "right"),
     };

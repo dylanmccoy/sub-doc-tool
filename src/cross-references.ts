@@ -11,22 +11,21 @@ export interface CrossReference {
  * mean a note in the source itself, as in "Lamp, supra, note 3". Group 1 is the word for "note".
  */
 const NOTE =
-  /(?:(?<![\p{L}\p{N}])(?:[Ss]upra|SUPRA|[Ii]nfra|INFRA)\s+(?:text\s+(?:(?:and|&)\s+)?(?:accompanying|surrounding|following|preceding|at)\s+)?((?:foot)?notes?|f?nn?\.?)\s*|\((nn?)\s+)(?=\d)/gu;
-const IS_PLURAL = /^(?:(?:foot)?notes|f?nn\.?)$/;
-/** Not "3a" or "4.5". */
-const NUMBER = /(\d+)(?![\p{L}\p{N}]|\.\d)/uy;
+  /(?:(?<![\p{L}\p{N}])(?:[Ss]upra|SUPRA|[Ii]nfra|INFRA)\s+(?:text\s+(?:(?:and|&)\s+)?(?:accompanying|surrounding|following|preceding|at)\s+)?((?:[Ff]oot)?[Nn]otes?|f?nn?\.?)\s*|\((nn?)\s+)(?=\d)/gu;
+const IS_PLURAL = /^(?:(?:foot)?notes|f?nn\.?)$/i;
+/** The end of a number: not "3a", "4.5" or "1,200". */
+const END = String.raw`(?![\p{L}\p{N}]|\.\d|,\d{3}(?!\d))`;
+const NUMBER = new RegExp(String.raw`(\d+)${END}`, "uy");
+/** The rest of a range. A longer dash isn't one: "notes 12–14—3 of which were reversed". Group 1 is there for a dash. */
+const RANGE_END = new RegExp(String.raw`(?:([-\u2010-\u2013\u2212])|\s+(?:to|through)\s+)(\d+)${END}`, "uy");
+/** The last of a list, but not a volume, as in "notes 3 and 5 Lamp Code § 7". */
+const LAST = new RegExp(String.raw`\s+(?:and|or|&)\s+(\d+)${END}(?!\s+[\p{Lu}§])`, "uy");
 /**
- * One more number in a list or a range. Group 1 is there for a range, and group 2 is the number. A longer dash isn't a range: "notes
- * 12–14—3 of which were reversed".
+ * One more number where the list could be finished and the sentence go on, as in "notes 3–4, 12 lamps" or "notes 3–4 and 12 lamps". So what
+ * follows has to show that it's a note. Group 1 is there when the list says that this is the last one.
  */
-const NEXT_NUMBER = new RegExp(
-  "(?:" +
-    "([-\u2010-\u2013\u2212]|\\s+(?:to|through)\\s+)(?=\\d)|" +
-    // Not a volume, as in "notes 3 and 5 Lamp Code § 7".
-    "\\s+(?:and|or|&)\\s+(?=\\d+(?!\\s+[\\p{Lu}§]))|" +
-    // After a comma, the sentence can go on with any number, as in "notes 3–4, 12 lamps", so what follows has to show that it's a note.
-    ",\\s*(?:(?:and|or|&)\\s*)?(?=\\d+(?:$|(?!,\\d{3}(?!\\d))[.,;:?!)\\]”\"’'\\u2010-\\u2015-]|\\s+(?:[(\\[&]|(?:and|or|to|through|at|for|with)\\s)))" +
-    ")(\\d+)(?![\\p{L}\\p{N}]|\\.\\d)",
+const ONE_MORE = new RegExp(
+  String.raw`(?:,\s*|(?=\s+(?:and|or|&)\s))(\s*(?:and|or|&)\s+)?(\d+)${END}(?=$|[.,;:?!)\]”"’'\u2010-\u2015-]|\s+(?:[(\[&]|(?:and|or|to|through|at|for|with)\s))`,
   "uy",
 );
 /** A quotation refers to the footnotes of what it quotes. */
@@ -44,23 +43,40 @@ export function findCrossReferences(text: string): CrossReference[] {
     });
 }
 
+interface FoundNumber {
+  digits: string;
+  end: number;
+  /** What it means is said where each form is defined. */
+  group1?: string;
+}
+
 /** Reads the numbers from a place in a text. The first one's words start before it. After "note", only one number is meant. */
 function readNumbers(text: string, start: number, at: number, isPlural: boolean): CrossReference[] {
-  NUMBER.lastIndex = at;
-  const first = NUMBER.exec(text);
+  const read = (form: RegExp, from: number): FoundNumber | null => {
+    form.lastIndex = from;
+    const match = form.exec(text);
+    return match && { digits: match.at(-1)!, end: form.lastIndex, group1: match[1] };
+  };
+  const first = read(NUMBER, at);
   if (!first) return [];
-  const found = [{ start, end: NUMBER.lastIndex, footnote: Number(first[1]) }];
-  NEXT_NUMBER.lastIndex = NUMBER.lastIndex;
-  for (let next; isPlural && (next = NEXT_NUMBER.exec(text)); ) {
-    const [, isRange, digits] = next as unknown as [string, string | undefined, string];
-    const end = NEXT_NUMBER.lastIndex;
-    const footnote = isRange ? endOfRange(found.at(-1)!.footnote, digits) : Number(digits);
-    found.push({ start: end - digits.length, end, footnote });
+  const found = [{ start, end: first.end, footnote: Number(first.digits) }];
+  // A list needs an "and" before its last number, so until then a number after "and" is a note.
+  let isFinished = false;
+  while (isPlural) {
+    const { end: from, footnote: previous } = found.at(-1)!;
+    const range = read(RANGE_END, from);
+    const last: FoundNumber | null = range || isFinished ? null : read(LAST, from);
+    const next = range ?? last ?? read(ONE_MORE, from);
+    if (!next) break;
+    const footnote = range?.group1 ? endOfRange(previous, next.digits) : Number(next.digits);
+    if (range && footnote <= previous) break;
+    found.push({ start: next.end - next.digits.length, end: next.end, footnote });
+    isFinished ||= range !== null || last !== null || next.group1 !== undefined;
   }
   return found;
 }
 
-/** The end of a range can leave out the digits that both numbers share: "112–15" is 112 to 115. */
+/** After a dash, the end of a range can leave out the digits that both numbers share: "112–15" is 112 to 115. */
 function endOfRange(first: number, digits: string): number {
   const shared = String(first).slice(0, -digits.length);
   return Number(digits) < first ? Number(shared + digits) : Number(digits);

@@ -5,19 +5,21 @@ import { bookmark, formattedRuns, link } from "./markup";
 
 const INDEX = "Index";
 
-/** The places in a sub doc that links go to: the index and the heading of each entry. */
+/** The places in a sub doc that links go to, which are the index and the heading of each entry, and the links to them. */
 export class Bookmarks {
-  private readonly names = new Map<Entry, string>();
+  /** The index has 0. */
+  private readonly ids = new Map<Entry, number>();
 
   constructor(private readonly entries: Entry[]) {
-    // Named by position, because a draft can give two footnotes the same number, and Word drops a second bookmark with the same name.
-    entries.forEach((entry, i) => this.names.set(entry, `Entry_${i + 1}`));
+    // By position, because a draft can give two footnotes the same number, and Word drops a second bookmark with the same name.
+    entries.forEach((entry, i) => this.ids.set(entry, i + 1));
   }
 
   markIndex = (runs: string) => bookmark(0, INDEX, runs);
   linkToIndex = (runs: string) => link(INDEX, runs);
-  markEntry = (entry: Entry, runs: string) => bookmark(this.entries.indexOf(entry) + 1, this.names.get(entry)!, runs);
-  linkToEntry = (entry: Entry, runs: string) => link(this.names.get(entry)!, runs);
+  markEntry = (entry: Entry, runs: string) => bookmark(this.ids.get(entry)!, this.nameOf(entry), runs);
+  linkToEntry = (entry: Entry, runs: string) => link(this.nameOf(entry), runs);
+  private nameOf = (entry: Entry) => `Entry_${this.ids.get(entry)}`;
 
   /** The runs of each line of a text, with links where it refers to a footnote that has an entry. */
   linkedLines(content: FormattedText): string[] {

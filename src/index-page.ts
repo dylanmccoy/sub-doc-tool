@@ -2,7 +2,7 @@ import type { Job } from "./assignments";
 import type { Bookmarks } from "./bookmarks";
 import { atlOrWhyNot, signOffsOf, type Entry } from "./entry";
 import { LABEL_COLORS } from "./labels";
-import { cell, formattedRuns, inches, paragraph, run, styledRun, table } from "./markup";
+import { cell, formattedRuns, inches, labelRun, paragraph, run, styledRun, table } from "./markup";
 
 const ABOUT =
   "Click a footnote number to go to its entry. If a click doesn't work, hold Ctrl, or Command on a Mac, while you click. " +
@@ -78,13 +78,12 @@ function allFootnotes(entries: Entry[], bookmarks: Bookmarks): string {
     ],
     entries.map((entry) => {
       const { cc, qc, change } = entry;
-      const color = change && LABEL_COLORS[change.label];
       return [
         { content: line(linkedNumber(entry, bookmarks)) },
         { content: text(String(change?.previousNumber ?? NONE)) },
         {
-          content: line(change ? `<w:r><w:rPr><w:b/><w:color w:val="${color!.text}"/></w:rPr><w:t>${change.label}</w:t></w:r>` : run(NONE, {})),
-          background: color?.background,
+          content: line(change ? labelRun(change.label) : run(NONE, {})),
+          background: change && LABEL_COLORS[change.label].background,
         },
         { content: line(formattedRuns(atlOrWhyNot(entry))) },
         { content: text(change?.reason ?? NONE) },

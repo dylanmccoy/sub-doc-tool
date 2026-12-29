@@ -76,6 +76,7 @@ If a real article with 210 footnotes is in `private/test-articles/`, this also m
 - `src/draft-reader.ts` and `src/sub-doc-writer.ts`: read the draft and write the sub doc.
 - `src/index-page.ts`: writes the index. `src/bookmarks.ts` makes the links, and `src/cross-references.ts` finds where a text
   names another footnote. `tests/clickable-index.spec.ts` lists the shapes it must read.
+- `src/entry.ts` and `src/markup.ts`: what an entry holds, and the Word markup that the index and the entries share.
 - `src/labels.ts`: the labels that say what changed since the previous round, and their colors.
 - `src/paragraphs.ts` and `src/styles.ts`: read a paragraph with its tracked changes accepted, and work out the
   formatting Word shows. `tests/fixtures/tracked-shapes.ts` and `styled-shapes.ts` list what Word does in each case.

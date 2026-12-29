@@ -4,7 +4,7 @@ import { createSubDoc } from "../src/create-sub-doc";
 import type { Entry } from "../src/entry";
 import { writeSubDoc } from "../src/sub-doc-writer";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
-import { readBack, readIndex, readIndexTable } from "./support/read-back";
+import { readBack, readIndex, readIndexTable, readTables } from "./support/read-back";
 
 const entry = (number: number, more: Partial<Entry> = {}): Entry => {
   const { atl = `Lamp ${number} glows.`, btl = "Doe, Lamps 4 (1802)." } = more;
@@ -96,7 +96,7 @@ test.describe("cross-references link to the entry they name", () => {
       [
         "Lamp, supra [note 1 → FN 1], at 7.",
         "See infra [note 12 → FN 12].",
-        "Supra [note 3 → FN 3]; Infra [note 4 → FN 4].",
+        "Supra [note 3 → FN 3]; Infra [Note 4 → FN 4].",
         "SUPRA [note 3 → FN 3].",
         "See supra [note 3 → FN 3] and infra [note 5 → FN 5].",
         "Lamp, supra\u00a0[note\u00a03 → FN 3].",
@@ -115,6 +115,8 @@ test.describe("cross-references link to the entry they name", () => {
         "The rules in supra [notes 3 → FN 3] and [5 → FN 5] differ; those in supra [notes 3 → FN 3]–[5 → FN 5] agree.",
         "See supra [notes 3 → FN 3], [5 → FN 5], and [7 → FN 7] for more; supra [notes 3 → FN 3], [5 → FN 5] (listing lamps).",
         "See supra [nn. 3 → FN 3] and [4 → FN 4].",
+        "Those in supra [notes 3 → FN 3], [5 → FN 5] and [7 → FN 7] glow.",
+        "See supra [notes 3 → FN 3]–[5 → FN 5] and [7 → FN 7], [9 → FN 9]–[11 → FN 11] & [13 → FN 13].",
         "See supra [notes 3 → FN 3] to [5 → FN 5].",
         // The end of a range can leave out the digits that both numbers share.
         "See supra [notes 112 → FN 112]–[15 → FN 115].",
@@ -136,6 +138,12 @@ test.describe("cross-references link to the entry they name", () => {
         "As discussed supra [notes 3 → FN 3]–[4 → FN 4], 12 lamps agree.",
         "See supra [notes 3 → FN 3] and [4 → FN 4], and 12 other lamps.",
         "Under supra [notes 3 → FN 3]–[4 → FN 4], 12% of lamps and 1,200 oils agree; supra [notes 3 → FN 3]–[4 → FN 4], 1,200 did.",
+        // Once a list is finished, a number after "and" can count something else.
+        "Lamp, infra [notes 2 → FN 2]–[3 → FN 3] and 3 others.",
+        "Those in supra [notes 3 → FN 3] and [4 → FN 4] and 12 other lamps glow.",
+        "Those in supra [notes 3 → FN 3], [5 → FN 5], and [7 → FN 7], or 12 lamps, glow. See supra [notes 3 → FN 3] to [5 → FN 5] or 12 lamps.",
+        "See supra [notes 3 → FN 3] and 1,200 lamps.",
+        "See supra [notes 118 → FN 118]–02; supra [notes 12 → FN 12] to 5.",
         "See supra Part 3; infra Section 4; supra § 5.",
         "Lamp Act note 5. Footnote 7 glows. The text accompanying note 5.",
         "See supra note 3a; supra note 4.5.",
@@ -198,13 +206,9 @@ test("with more than 200 footnotes, each is listed once for each job, and the co
     [["Ana Lark"], ["CC"], [listed(numbers.slice(0, 120))]],
     [["Ben Moss"], ["CC"], [listed(numbers.slice(120))]],
   ]);
-  const xml = strFromU8(unzipSync(subDoc)["word/document.xml"]!);
-  const tables = xml.split("FN 1<")[0]!.split("<w:tbl>").slice(1);
-  expect(tables).toHaveLength(2);
-  for (const table of tables) {
-    const rows = table.split("<w:tr>").slice(1);
-    expect(rows.map((row) => row.includes("<w:tblHeader/>"))).toEqual(rows.map((_, i) => i === 0));
-    expect(rows.every((row) => row.includes("<w:cantSplit/>"))).toBe(true); // No row is divided between two pages.
+  for (const table of readTables(subDoc).tables.slice(0, 2)) {
+    expect(table.repeatedRows).toEqual([0]);
+    expect(table.canSplitRows).toBe(false); // No row is divided between two pages.
   }
 });
 

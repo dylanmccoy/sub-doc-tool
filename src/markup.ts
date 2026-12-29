@@ -1,5 +1,6 @@
 /** The WordprocessingML that both the index and the entries are made of. */
 import { pieces, type Format, type FormattedText } from "./formatted-text";
+import { LABEL_COLORS, type Label } from "./labels";
 
 export const escape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -20,6 +21,8 @@ export const run = (text: string, format: Format, style?: string) => {
 export const formattedRuns = (content: FormattedText, style?: string) => pieces(content).map(({ text, format }) => run(text, format, style)).join("");
 export const styledRun = (text: string, style: string, properties = "") =>
   `<w:r><w:rPr><w:rStyle w:val="${style}"/>${properties}</w:rPr><w:t xml:space="preserve">${escape(text)}</w:t></w:r>`;
+/** A label, always written out in its own color. */
+export const labelRun = (label: Label) => `<w:r><w:rPr><w:b/><w:color w:val="${LABEL_COLORS[label].text}"/></w:rPr><w:t>${label}</w:t></w:r>`;
 export const paragraph = (runs: string, style?: string) => `<w:p>${style ? `<w:pPr><w:pStyle w:val="${style}"/></w:pPr>` : ""}${runs}</w:p>`;
 
 /** Word stores sizes as whole twentieths of a point. */

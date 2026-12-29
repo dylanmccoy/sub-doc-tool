@@ -5,7 +5,7 @@ import { atlOrWhyNot, signOffsOf, type Entry } from "./entry";
 import { trim, type FormattedText } from "./formatted-text";
 import { writeIndex } from "./index-page";
 import { LABEL_COLORS } from "./labels";
-import { cell, inches, paragraph, run, styledRun, table } from "./markup";
+import { cell, inches, labelRun, paragraph, run, styledRun, table } from "./markup";
 import { W } from "./word-file";
 
 const OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006";
@@ -69,10 +69,11 @@ function heading(entry: Entry, bookmarks: Bookmarks): string {
   const title = bookmarks.markEntry(entry, run(`FN ${number}${was}`, {}));
   const back = run("      ", {}) + bookmarks.linkToIndex(styledRun("Back to index", "Hyperlink", '<w:b w:val="0"/><w:sz w:val="20"/><w:szCs w:val="20"/>'));
   if (!change) return paragraph(title + back, "Heading2");
-  const { text, background } = LABEL_COLORS[change.label];
+  const { background } = LABEL_COLORS[change.label];
   return (
     `<w:p><w:pPr><w:pStyle w:val="Heading2"/><w:shd w:val="clear" w:color="auto" w:fill="${background}"/></w:pPr>${title}` +
-    `<w:r><w:rPr><w:color w:val="${text}"/></w:rPr><w:t xml:space="preserve">   ${change.label}</w:t></w:r>` +
+    run("   ", {}) +
+    labelRun(change.label) +
     `${change.reason ? styledRun(`   ${change.reason}`, "WhatChanged", '<w:b w:val="0"/>') : ""}${back}</w:p>`
   );
 }
