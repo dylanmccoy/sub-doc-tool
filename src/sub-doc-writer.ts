@@ -16,7 +16,7 @@ import { headingBookmark, markerNames, type SourceIds } from "./markers";
 import { cell, escape, inches, labelRun, paragraph, run, styledRun, table } from "./markup";
 import { currentSources, newRecord, RECORD_NAMESPACE, recordToXml, type RecordedFootnote, type RecordedSource } from "./record";
 import { fingerprint, type Screenshot } from "./screenshots";
-import type { NewComment } from "./sub-doc-comments";
+import { placeInLine, type NewComment } from "./sub-doc-comments";
 import { DONE, isDone, NOT_DONE, namesIn, type SignOff } from "./sign-offs";
 import { W } from "./word-file";
 
@@ -324,7 +324,7 @@ export function writeSubDoc(entries: Entry[], settings: SubDocSettings = {}, rou
     writeIndex(entries, bookmarks, round, listed) +
     write(entries.filter((one) => !isDeleted(one))) +
     (deleted.length > 0 ? section(DELETED) + write(deleted) : "") +
-    (otherComments.length > 0 ? section(OTHER_COMMENTS) + otherComments.map((one) => commentedLine(one.line, comments.anchors(one, one.on, one.line.length))).join("") : "");
+    (otherComments.length > 0 ? section(OTHER_COMMENTS) + otherComments.map((one) => commentedLine(one.line, comments.anchors(one, placeInLine(one), one.on, one.line.length))).join("") : "");
   const copied = previous?.unplaced.length ? carried!.blocks(previous.unplaced) : "";
   // Only now is it certain which comments have no other place.
   const inEntries = comments.fillSlots(written);

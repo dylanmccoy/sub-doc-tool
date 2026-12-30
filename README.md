@@ -84,19 +84,22 @@ The comments are kept up to date too:
 
 - Article comments always come from the new draft, so ones that are gone from it are gone here, and none is there twice. The index
   lists each new or edited comment and reply under "New article comments", also for Unchanged footnotes. A comment never changes a
-  label. It is recognized by its lasting ID or, if Word gave a pasted copy a new one, by its author, UTC time and words.
+  label. It is recognized by its lasting ID or, if it has none or Word gave a pasted copy a new one, by its author, UTC time and
+  words. If several are alike, what they are on tells them apart. When that doesn't settle it, the index says that a comment "may
+  be new" or "may be edited".
 - A comment that someone started in the sub doc stays with what it is on, with its author, time and replies. If that isn't in the
-  entry any more, it goes on the entry's first ATL, with a reply from "sub-doc-tool" that says what it was on. A comment outside the entries goes to
-  the entry on its line of the index, or under "Unplaced".
+  entry any more, it goes on the entry's first ATL, with a reply from "sub-doc-tool" that says what it was on. A comment outside
+  the entries goes to the entry on its line of the index, or under "Unplaced".
 - A reply that someone wrote in the sub doc to an article comment stays below that comment in the same entry. If the comment was
-  edited, or isn't on that footnote in the new draft, a comment from "sub-doc-tool" says what it was.
+  edited, or the tool doesn't find it on that footnote in the new draft, a comment from "sub-doc-tool" says what it was.
 - An article comment that someone edited in the sub doc says what the article says again, with the edited words in a reply.
 - Only the article decides whether an article comment is resolved.
 
 The formatting of a name or date in a sign-off isn't kept, but a date that someone struck out doesn't count as done.
 
-Status: early version. Round 1 works. **Later rounds aren't ready for real use:** when the tool isn't certain that a footnote was edited, it lists the old version as Deleted, with its sourcing, and the new one
-as New. When a BTL changed or may mean another source now, someone has to move its earlier sourcing to the right source.
+Status: early version. Round 1 works. **Later rounds aren't ready for real use:** when the tool isn't certain that a footnote
+was edited, it lists the old version as Deleted, with its sourcing, and the new one as New. When a BTL changed or may mean another
+source now, someone has to move its earlier sourcing to the right source.
 
 ## Use it
 

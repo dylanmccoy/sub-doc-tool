@@ -104,7 +104,7 @@ test("the next round is made from the current sub doc and a new draft, after a r
   const count = (label: string) => `${record.footnotes.filter(({ change }) => change!.label === label).length} ${label}`;
   const counts = ["New", "Changed", "Minor", "Renumbered", "Deleted", "Unchanged"].map(count).join(", ");
   await expect(messages(page)).toContainText(`Round 2 sub doc created with ${record.footnotes.length} entries: ${counts}.`);
-  await expect(messages(page)).toContainText(/Its index lists \d+ new or edited article comments, counting replies\./);
+  await expect(messages(page)).toContainText(/Its index lists \d+ article comments and replies that are or may be new or edited\./);
   await expect(messages(page)).toContainText("It isn't ready for real use. Keep the current sub doc");
   await expect(assignmentCheck(page)).toBeEmpty();
   expect(requests.filter((url) => !/^(file|blob):/.test(url))).toEqual([]);

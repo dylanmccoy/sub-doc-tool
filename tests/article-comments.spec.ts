@@ -715,9 +715,10 @@ test("the tool's note is a comment of its own, without a date, and is resolved w
   expect(shown[0]).toMatchObject({ author: "Editor A", text: ["Why?"], date: "2026-01-05T10:00:00Z", resolved: true, durableId: "10000001" });
   expect(shown[1]).toMatchObject({ author: "sub-doc-tool", date: null, resolved: true });
   expect(shown[1]!.replyTo).toBeUndefined();
+  const place = { footnoteId: "f1", field: "ATL", start: 0, words: "lamps" };
   expect(readSubDoc(subDoc).record.comments).toEqual([
-    { id: "10000001", from: "article", articleIds: ["10000001"], number: 1, author: "Editor A", date: "2026-01-05T10:00:00Z", text: "Why?" },
-    { id: shown[1]!.durableId, from: "tool", about: "10000001", author: "sub-doc-tool", text: shown[1]!.text.join("\n").replaceAll("~~", "") },
+    { id: "10000001", from: "article", articleIds: ["10000001"], number: 1, author: "Editor A", date: "2026-01-05T10:00:00Z", text: "Why?", place },
+    { id: shown[1]!.durableId, from: "tool", about: "10000001", author: "sub-doc-tool", text: shown[1]!.text.join("\n").replaceAll("~~", ""), place },
   ]);
 });
 

@@ -46,7 +46,7 @@ export interface CreateSubDocResult {
   deletedEarlier: number;
   /** How many of the other footnotes have each label. It is empty in round 1. */
   labels: Partial<Record<Label, number>>;
-  /** How many article comments and replies the index lists as new or edited. */
+  /** How many article comments and replies the index lists, which are or may be new or edited. */
   newComments: number;
   /** Plain-language messages for the lead. */
   warnings: string[];

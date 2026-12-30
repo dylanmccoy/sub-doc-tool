@@ -47,8 +47,19 @@ export interface RecordedComment {
   text?: string;
   /** It has symbols, which can become other characters in the sub doc. */
   hasSymbols?: true;
-  /** For a note of the tool's: the ID here of the article comment it is beside. */
+  /** The ID here of the article comment that it is below, for a reply, or beside, for a note of the tool's. Versions before 0.18.0 left this out. */
   about?: string;
+  /** Tells it from others that look the same when the draft has no IDs. Versions before 0.18.0 left it out. */
+  place?: CommentedPlace;
+}
+
+/** What a comment of the tool's is on. */
+export interface CommentedPlace {
+  /** The footnote whose entry it is in. One under "Other article comments" has none. */
+  footnoteId?: string;
+  field?: string;
+  start?: number;
+  words: string;
 }
 
 export interface RecordedFootnote extends Omit<Footnote, "sources" | "comments"> {

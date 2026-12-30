@@ -139,7 +139,7 @@ function summarize({ round, entryCount, deletedEarlier, labels, newComments }: C
   const entries = entryCount === 1 ? "1 entry" : `${entryCount} entries`;
   if (round === 1) return `Sub doc created with ${entries}, one per numbered footnote.`;
   const counts = (Object.keys(LABEL_COLORS) as Label[]).flatMap((label) => (labels[label] ? [`${labels[label]} ${label}`] : []));
-  const comments = newComments === 1 ? "1 new or edited article comment" : `${newComments} new or edited article comments, counting replies`;
+  const comments = newComments === 1 ? "1 article comment or reply that is or may be new or edited" : `${newComments} article comments and replies that are or may be new or edited`;
   const listed = newComments > 0 ? ` Its index lists ${comments}.` : "";
   if (deletedEarlier > 0) counts.push(`${deletedEarlier} deleted in an earlier round`);
   return `Round ${round} sub doc created with ${entries}: ${counts.join(", ")}.${listed}`;

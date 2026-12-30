@@ -9,7 +9,7 @@ import { isDeleted, type Change } from "./labels";
 import { footnoteId, sourceId } from "./markers";
 import { currentSources, type RecordedFootnote, type RecordedSource, type SubDocRecord } from "./record";
 import { isWorkedOn, JOBS, toSignOff, type SignOff } from "./sign-offs";
-import { findNewComments, placeAnswers, type NewComment } from "./sub-doc-comments";
+import { findNewComments, matchComments, placeAnswers, type NewComment } from "./sub-doc-comments";
 import type { SubDoc } from "./sub-doc-reader";
 
 export interface NextRound {
@@ -136,9 +136,11 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
     ...deleted.map(({ previous, change }) => carryDeleted(before[previous]!, change)),
     ...deletedEarlier,
   ];
-  placeAnswers(carryOver.previous.comments, entries, otherComments, record);
+  const { comments } = carryOver.previous;
+  const found = matchComments(comments, entries, otherComments);
+  placeAnswers(comments, found, record);
   const toPlace = current.filter(({ sources }) => sources.some((source) => source.oldPart && hasSourcing(source))).map((one) => headingParts(one)[0]);
-  const newComments = findNewComments(entries, otherComments, record.comments && carryOver.previous.comments.recorded);
+  const newComments = record.comments ? findNewComments(found) : found.placed.length === 0 ? [] : undefined;
   const warnings = [
     ...wrongFileWarnings(compared.map(({ change }) => change), deleted.length, record.round),
     ...(toPlace.length > 0 ? [`The BTL of these footnotes changed or may mean another source now, so someone has to move their earlier sourcing to the right source: ${toPlace.join(", ")}.`] : []),

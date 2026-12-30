@@ -115,12 +115,14 @@ export function readSubDoc(bytes: Uint8Array): SubDoc {
 function acceptWithComments(body: Element): Commented {
   const before = readCommentedWords(body, true);
   const onDeleted = new Set<string>();
+  const moved = new Set<string>();
   const entryOf = new Map<string, string>();
   for (const { el, id } of commentMarks(body)) {
     let isInParagraph = true;
     let deletion: Element | undefined;
     for (let above = el.parentNode as Element; above !== body; above = above.parentNode as Element) {
       if (isW(above, "p")) isInParagraph = false;
+      if (isMoved(above)) moved.add(id);
       if (!isGone(above)) continue;
       onDeleted.add(id);
       if (isInParagraph) deletion = above;
@@ -136,8 +138,13 @@ function acceptWithComments(body: Element): Commented {
   }
   acceptChanges(body);
   const after = readCommentedWords(body);
-  return { wordsOf: (id) => after.get(id) || before.get(id) || "", onDeleted, entryOf };
+  return { wordsOf: (id) => after.get(id) || before.get(id) || "", onDeleted, moved, entryOf };
 }
+
+const MOVES = ["ins", "moveFrom", "moveTo"];
+/** Whether a tracked change moved or pasted something. Word notes that for a row or the end of a paragraph in its settings. */
+const isMoved = (el: Element) =>
+  MOVES.some((name) => isW(el, name) || [findW(el, "trPr"), findW(findW(el, "pPr"), "rPr")].some((settings) => findW(settings, name)));
 
 /** The footnote whose entry something is in, by the marker of its row, or by the last heading above it. */
 function entryAround(el: Element, body: Element): string | undefined {

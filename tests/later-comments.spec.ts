@@ -263,7 +263,7 @@ test.describe("a comment that someone starts in the sub doc", () => {
       "FN 1 ATL: glow | Editor A: Why?",
       "FN 1 Notes: page 5 | Ana Lark: Page 6?",
       "FN 2 ATL: -> Ana Lark: Because",
-      "FN 2 ATL: Oil burns. | sub-doc-tool: Someone answered an article comment that isn't on this footnote in the round 2 draft. In round 1, it said: / Editor A: Why?",
+      "FN 2 ATL: Oil burns. | sub-doc-tool: Someone answered an article comment that the tool didn't find on this footnote in the round 2 draft. In round 1, it said: / Editor A: Why?",
       "FN 2 Notes: page 5 | Ana Lark: Page 6?",
     ]);
     stays(subDoc);
@@ -331,7 +331,7 @@ test.describe("comments that look the same", () => {
     expect(shown).toHaveLength(3);
     // Without the second one in the draft, the answer isn't about the first.
     const { subDoc: without } = next(moved, draftWith(p(on(1, t("Lamps")), t(" glow now."), fn(1)) + OILS + WAX, NOTES, cite(1)));
-    expect(brief(without).join("\n")).toContain("Someone answered an article comment that isn't on this footnote");
+    expect(brief(without).join("\n")).toContain("Someone answered an article comment that the tool didn't find on this footnote");
   });
 
   test("are each new or not, also without times", () => {
@@ -357,7 +357,7 @@ test.describe("comments that look the same", () => {
 });
 
 /** Version 0.15.0 recorded only the IDs of a comment. */
-const asOlder = (subDoc: Uint8Array) => editPart(subDoc, "customXml/item1.xml", (xml) => xml.replace(/,"number":\d+,"author":"Editor A","date":"[^"]*","text":"Why\?"/, ""));
+const asOlder = (subDoc: Uint8Array) => editPart(subDoc, "customXml/item1.xml", (xml) => xml.replace(/,"number":\d+,"author":"Editor A","date":"[^"]*","text":"Why\?"/, "").replace(/"place":\{[^}]*\},/, ""));
 
 test("a sub doc that says only which IDs its comments had still tells the copy of an article comment from someone's own", () => {
   const { subDoc: made } = createSubDoc({ draft: DRAFT });
@@ -406,7 +406,7 @@ test.describe("an answer in the sub doc to an article comment", () => {
 
   test("keeps what it was about when the comment is gone, in the entry or the deleted entry", () => {
     const { subDoc } = next(said, PLAIN);
-    const about = (words: string) => `${words} | sub-doc-tool: Someone answered an article comment that isn't on this footnote in the round 2 draft. In round 1, it said: / Editor A: Why?`;
+    const about = (words: string) => `${words} | sub-doc-tool: Someone answered an article comment that the tool didn't find on this footnote in the round 2 draft. In round 1, it said: / Editor A: Why?`;
     expect(brief(subDoc)).toEqual([`FN 1 ATL: ${about("Lamps glow now.")}`, "FN 1 ATL: -> Ana Lark: Because"]);
     stays(subDoc, PLAIN);
     const deleted = draftWith(OILS + WAX, NOTES);
@@ -437,7 +437,7 @@ test.describe("an answer in the sub doc to an article comment", () => {
     expect(brief(next(answered, cited).subDoc)).toEqual(["FN 2 ATL: Nobody cites this. | Editor A: Why?", "FN 2 ATL: -> Ana Lark: Because"]);
     const without = next(answered, draftWith(OILS, NOTES));
     expect(brief(without.subDoc)).toEqual([
-      "Unplaced: Answers that people wrote in an earlier sub doc | sub-doc-tool: Someone answered an article comment that isn't in the round 2 draft. In round 1, it said: / Editor A: Why?",
+      "Unplaced: Answers that people wrote in an earlier sub doc | sub-doc-tool: Someone answered an article comment that the tool didn't find in the round 2 draft. In round 1, it said: / Editor A: Why?",
       "Unplaced: -> Ana Lark: Because",
     ]);
     expect(without.warnings.join()).toContain("under “Unplaced”");
@@ -474,7 +474,7 @@ test("a sub doc that says only which IDs its comments had still tells which are 
   const older = asOlder(createSubDoc({ draft: DRAFT }).subDoc);
   const at = (id: number, text: string) => draftWith(p(t("Lamps "), on(id, t("glow")), t(" now."), fn(1)) + OILS + WAX, NOTES, comment(id, text));
   expect(readSubDoc(older).record.comments).toEqual([{ id: "10000001", from: "article", articleIds: ["10000001"] }]);
-  expect(listed(next(older, at(1, "Cut this?")).subDoc)).toEqual(["1 | Edited comment | Editor A | Cut this?"]);
+  expect(listed(next(older, at(1, "Cut this?")).subDoc)).toEqual(["1 | Comment that may be edited | Editor A | Cut this?"]);
   expect(listed(next(older, at(9, "Why?")).subDoc)).toEqual(NONE_NEW(1));
 });
 

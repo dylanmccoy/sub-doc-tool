@@ -5,9 +5,9 @@ import type { CommentPlace, Entry } from "./entry";
 import { TOOL_AUTHOR, type ToolField } from "./entry-fields";
 import { slice } from "./formatted-text";
 import { escape, formattedRuns, run } from "./markup";
-import type { RecordedComment } from "./record";
+import type { CommentedPlace, RecordedComment } from "./record";
 import type { Span } from "./sentences";
-import { explanation, normalId, shorten, type StartedThread, type SubDocComments, textOf } from "./sub-doc-comments";
+import { explanation, normalId, placeIn, shorten, type StartedThread, type SubDocComments, textOf } from "./sub-doc-comments";
 import { RELATIONSHIPS, W } from "./word-file";
 import { cutsWord } from "./words";
 
@@ -59,21 +59,22 @@ export class WrittenComments {
   anchorsIn(entry: Entry, field: ToolField["key"], length: number, showsSentence: boolean): Anchor[] {
     return (entry.comments ?? []).flatMap((place) => {
       const { on, start, end, withoutSentence } = place;
-      if (on === field) return this.anchors(place, { start, end }, length);
-      return withoutSentence && !showsSentence && field === "ATL" ? this.anchors({ ...place, note: withoutSentence.note }, withoutSentence, length) : [];
+      const at = placeIn(entry, place);
+      if (on === field) return this.anchors(place, at, { start, end }, length);
+      return withoutSentence && !showsSentence && field === "ATL" ? this.anchors({ ...place, note: withoutSentence.note }, at, withoutSentence, length) : [];
     });
   }
 
   /** The start and end of a comment's range, with its replies and the tool's note. What people answered in the sub doc comes last. */
-  anchors({ thread: [first, ...replies], note, answers = [], noteAnswers = [] }: Pick<OtherThread, "thread" | "note" | "answers" | "noteAnswers">, { start, end }: Span, length: number): Anchor[] {
-    const top = this.add(first, "article");
+  anchors({ thread: [first, ...replies], note, answers = [], noteAnswers = [] }: Pick<OtherThread, "thread" | "note" | "answers" | "noteAnswers">, place: CommentedPlace, { start, end }: Span, length: number): Anchor[] {
+    const top = this.add(first, { from: "article", place });
     // Word shows a discussion as resolved or not as a whole.
     const answer = (to: Written) => (one: ArticleComment) => this.add({ ...one, isResolved: first.isResolved }, undefined, to.paraId);
-    const all = [top, ...replies.map((reply) => this.add(reply, "article", top.paraId)), ...answers.map(answer(top))];
+    const all = [top, ...replies.map((reply) => this.add(reply, { from: "article", place, about: top.durableId }, top.paraId)), ...answers.map(answer(top))];
     if (note) {
       const paragraphs = note.map((line) => ({ ...line, links: [], symbols: [] }));
       // It is only about the comment, so it is resolved with it.
-      const beside = this.add({ author: TOOL_AUTHOR, initials: "SDT", durableIds: [], paragraphs, isResolved: first.isResolved }, "tool", undefined, top.durableId);
+      const beside = this.add({ author: TOOL_AUTHOR, initials: "SDT", durableIds: [], paragraphs, isResolved: first.isResolved }, { from: "tool", place, about: top.durableId });
       all.push(beside, ...noteAnswers.map(answer(beside)));
     }
     return toAnchors(rangeOf(all), { start: Math.min(start, length), end: Math.min(end, length) });
@@ -138,7 +139,7 @@ export class WrittenComments {
   }
 
   /** Without a source, it is something that people wrote. Later rounds know that because it isn't recorded. */
-  private add(comment: Omit<ArticleComment, "id">, from?: RecordedComment["from"], parent?: string, about?: string): Written {
+  private add(comment: Omit<ArticleComment, "id">, source?: Pick<RecordedComment, "from" | "about" | "place">, parent?: string): Written {
     const id = this.written.length;
     // The same comment can be in two entries, and Word needs a different ID for each.
     const own = comment.durableIds.map(normalId).find((one) => isValidId(one) && !this.keptIds.has(one)) ?? this.newId();
@@ -147,17 +148,16 @@ export class WrittenComments {
     this.written.push(one);
     const { author, date, dateUtc, paragraphs } = comment;
     const hasSymbols = paragraphs.some(({ symbols }) => symbols.length > 0);
-    if (from) {
+    if (source) {
       this.record.push({
         id: own,
-        from,
-        ...(from === "article" && { articleIds: comment.durableIds, number: this.numberOf(comment) }),
+        ...source,
+        ...(source.from === "article" && { articleIds: comment.durableIds, number: this.numberOf(comment) }),
         author,
         ...(date && { date }),
         ...(dateUtc && { dateUtc }),
         text: textOf(paragraphs),
         ...(hasSymbols && { hasSymbols }),
-        ...(about && { about }),
       });
     }
     return one;
