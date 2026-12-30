@@ -72,7 +72,9 @@ const COURT_FILE = /^(?:civ|cv|crim|cr|misc|mc|adv|bankr|bk|ch|civil|criminal)\.
 const REPORTER_NAME =
   /(?<!\p{L})(?:Revs?|J|L\.?\s?J|Q|Journal|Review|Probs|Persp|Mag)(?!\p{L})|(?<!\p{L})(?:Rep|Reports|Rptr|Reg|Register|F|P|A|So|Supp|App|S\.\s?Ct|[NS]\.\s?[EW]|N\.\s?Y\.\s?S|U\.\s?S|L\.\s?Ed|WL|LEXIS|[LU]\.\s?N\.\s?T\.\s?S|I\.\s?L\.\s?M)\.?$|\s?\d(?:d|th|st|nd|rd)\.?$|^Stat\.$/u;
 /** Finds "5 Lamp Rules 12, 14": a name between a number and others, where nothing shows that those are pages. */
-const unknownSeries = (text: string) => Array.from(text.matchAll(/(?<![\p{L}\p{N}.])\d+\s((?:(?:[\p{Lu}&]|\d+\p{Ll})[^\s,;()§]*\s)+)\d+(?:[–-]\d+)?,\s\d/gu)).filter((one) => !isReporter(one[1]!, text.slice(0, one.index)));
+const unknownSeries = (text: string) => Array.from(text.matchAll(/(?<![\p{L}\p{N}.])\d+\s((?:(?:[\p{Lu}&]|\d+\p{Ll})[^\s,;()§]*\s)+)\d+(?:[–-]\d+)?,\s\d/gu)).filter((one) => !isReporter(one[1]!, text.slice(0, one.index)) && !OTHER_JOURNALS.test(one[1]!.trim()));
+/** Names that don't look like one of a journal. */
+const OTHER_JOURNALS = /^(?:Foreign Aff\.|Bus\. Law\.|Const\. Comment\.|Judicature|Lab\. Law\.|Antitrust Bull\.|Cong\. Rec\.)$/;
 /** Behind the name of a case, any name between two numbers is one of a reporter. */
 const isReporter = (name: string, before: string) => REPORTER_NAME.test(name.trim()) || (!COURT_FILE.test(name) && /(?:(?<!\p{L})vs?\.|(?<!\p{L})in\s+re)\s[^\d;()§¶]*,\s+$/iu.test(before));
 
@@ -114,13 +116,23 @@ function readWork(citation: string): Work["published"] {
 }
 
 /** In a code, the numbers are sections. In "The Lamp Code in Oil, 5 Inv. L. Rev. 4", a comma shows that the number isn't one of the code. */
-const CODE = /(?<!\p{L})(?:U\.?\s?S\.?\s?C|C\.?\s?F\.?\s?R|Code|Stat\.\s+Ann|Gen\.\s+(?:Stat|Laws)|Rev\.\s+Stat)(?!\p{L})[^,;]*?[\d§¶]/u;
+const CODE = /(?<!\p{L})(?:U\.?\s?S\.?\s?C|C\.?\s?F\.?\s?R|Code|Stat\.\s+Ann|Gen\.\s+(?:Stat|Laws)|Rev\.\s+Stat|(?:\p{Lu}\.\s?)+S\.\s?A\.?|(?:\p{Lu}\.\s?)+R\.\s?S|A\.\s?R\.\s?S|O\.\s?C\.\s?G\.\s?A|P\.\s?S|Gen\.\s+L|R\.\s+(?:Civ|Crim|App|Evid|Bankr)|Treas\.\s+Reg)(?!\p{L})[^,;]*?[\d§¶]/u;
 /** "Doe, Lamps, p. 88" says that it is a page. */
 const NAMED_PAGE = /(?<=(?<!\p{L})pp?\.\s)\d+(?:[–-]\d+)?/gu;
+/** Other places where only a page can be, if nothing else in the citation makes that uncertain. The rest of the tool doesn't know them. */
+const OTHER_PAGES = [
+  // "Jane Doe, Lamps, N.Y. Times, May 2, 1999, at A1". Without the author and title, another page can have another article.
+  /(?<=^[^,]+,\s[^,]+,\s[^,]+,\s(?:Jan|Feb|Mar|Apr|May|June?|July?|Aug|Sept?|Oct|Nov|Dec)\.?\s\d{1,2},\s(?:1[5-9]|20)\d\d,\sat\s)\p{Lu}\d+(?=$|\s\()/gu,
+  // "Jane Doe, Lamps, in Oils 40, 47 (Ruth Roe ed., 1999)".
+  /(?<=^[^,]+,\s[^,]+,\sin\s(?!.*(?<!\p{L})(?:Rules?|Reg\p{L}*|Acts?|Laws?|Nos?)(?!\p{L}))[^,;()\d§¶]+\s\d+,\s)\d+(?:[–-]\d+)?(?=\s\([^()]*(?<!\p{L})eds?\.,[^()]*\d{4}\)$)/gu,
+  // "5 Inv. L. Rev. 40, 47 & n.3".
+  /(?<=(?<![\p{L}\p{N}.])\d+\s(?:(?:[\p{Lu}&]|\d+\p{Ll})[^\s,;()§]*\s)+\d+,\s)\d+(?:[–-]\d+)?(?=\s&\snn?\.\s?\d)/gu,
+];
 
 const toWork = (citation: string): Work => {
   const own = withoutExplanation(citation);
-  const same = (text: string) => text.replace(NAMED_PAGE, "#").toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, " ");
+  const pages = mayNotBePage(citation) ? [NAMED_PAGE] : [NAMED_PAGE, ...OTHER_PAGES];
+  const same = (text: string) => pages.reduce((left, page) => left.replace(page, "#"), text).toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, " ");
   return { words: same(citation), unexplained: same(own), name: nameOf(own), published: readWork(own) };
 };
 
@@ -153,13 +165,15 @@ const isSameWork = (a: Work | undefined, b: Work | undefined) =>
 
 const cleaned = (text: string) => text.trim().replace(FIRST_SIGNAL, "").replace(/[.;\s]+$/, "");
 
-/** Whether a case is cited as "Smith, 12 F.3d at 47". */
+/** Whether a case is cited as "Smith, 12 F.3d at 47", whatever comes after that. */
 const isShortCase = (citation: string) => {
   const published = readPublished(citation);
   return published !== undefined && !published.page && /\sat\s+[\d#][\d,]*$/.test(citation.slice(published.at, published.end));
 };
+/** Whether it cites nothing else, such as in "Compare Smith, 12 F.3d at 47, with Doe, Lamps 5 (1801)". */
+const isOnlyShortCase = (citation: string) => /^(?:[\s\d#,&*–-]|nn?\.|\s\(\d{4}\))*$/u.test(withoutExplanation(citation).slice(readPublished(citation)!.end));
 
-/** Finds the full citation of such a case, if only one in the round fits. */
+/** Finds the full citation of such a case, if only one in the round fits. In the brackets of another case it isn't cited in full. */
 function findCase(citation: string, footnotes: Footnote[]): Work | undefined {
   const { volume } = readPublished(citation)!;
   const names = tellingNames(nameOf(citation));
@@ -168,7 +182,7 @@ function findCase(citation: string, footnotes: Footnote[]): Work | undefined {
     return pages.length > 0 && isWithin(names, lettersOf(text)) ? [{ pages, work: toWork(cleaned(text)) }] : [];
   });
   const isOne = new Set(found.flatMap(({ pages }) => pages.map(({ page }) => page))).size === 1;
-  return isOne ? found.find(({ work }) => work.published && isWithin(names, tellingNames(work.name)))?.work : undefined;
+  return isOne ? found.find(({ pages, work }) => work.published?.at === `${volume} ${pages[0]!.page}` && isWithin(names, tellingNames(work.name)))?.work : undefined;
 }
 
 /** What comes before "at 5" when that is a page: a comma, a number, a reporter, "id.", or a paper such as "Brief for Petitioner". */
@@ -185,7 +199,11 @@ function workOf(meaning: Meaning, footnotes: Footnote[]): Work | undefined {
   const found = fullCitation(meaning);
   const citation = found && mayNotBePage(found.written) ? found.written : found?.words;
   if (citation === undefined || POINTS_BACK.test(citation) || hasPlaceholder(citation)) return undefined;
-  return isShortCase(citation) ? findCase(citation, footnotes) : toWork(citation);
+  if (!isShortCase(citation)) return toWork(citation);
+  const cited = findCase(citation, footnotes);
+  if (!cited || isOnlyShortCase(citation)) return cited;
+  const whole = toWork(citation);
+  return { ...whole, words: `${whole.words} | ${cited.words}`, unexplained: `${whole.unexplained} | ${cited.words}`, published: undefined };
 }
 
 /** The words that say what a source is about. The name of a reporter doesn't. */
@@ -213,14 +231,43 @@ function areOthers(a: Work, b: Work): boolean {
   return [a, b].some(({ name }) => VERSUS.test(name)) && years!.length === 1 && others!.length === 1 && years![0] !== others![0];
 }
 
+/** What ends the citation of a source itself: its date, brackets with something else, or words that lead to another one. */
+const OWN_DATE = /\s\((?!\p{Ll}{3})[^()]*\d{4}\)/u;
+const LEADS_ON = /\s\((?=\p{Ll}{3}|\p{Lu}[^()]*,\s(?:C\.\s?)?J+\.)|,\s+(?:with|and|quot\p{Ll}+|cit\p{Ll}+|over\p{Ll}+|rev\p{Ll}*['’.]|aff\p{Ll}*['’.]|vacat\p{Ll}+|cert\.|in)(?!\p{L})/u;
+/** What comes after a source's own citation, such as "(quoting Moss, Wax 7)". It can cite others. */
+function behindCitation(text: string): string {
+  const ends = [OWN_DATE, LEADS_ON].flatMap((end, i) => {
+    const found = end.exec(text);
+    return found ? [found.index + (i === 0 ? found[0].length : 0)] : [];
+  });
+  return ends.length > 0 ? text.slice(Math.min(...ends)) : "";
+}
+
+/** Whether a source can be cited inside the text of another one. It can be there by its short name or its initials. */
+function mayBeInside(work: Work, text: string): boolean {
+  const behind = behindCitation(text);
+  if (tellingWords(work.words).some((word) => lettersOf(behind).includes(word))) return true;
+  return behind.split(/\((?=\p{Ll}{3})|\)\s*(?=\()|;\s|,\s+(?:with|and)\s/u).some((piece) => {
+    const isCiting = /^\W*(?:quot|cit)\p{Ll}+\s/u.test(piece);
+    const cited = piece.replace(/^[\s,(]*(?:\p{Ll}[\p{Ll}'’]*\.?\s+)+/u, "").replace(/[\s).;]+$/, (end) => (end.startsWith(")") && /\(\D*\d{4}$/.test(piece.slice(0, piece.length - end.length)) ? ")" : ""));
+    const cites = isCiting ? /\p{Lu}|\d/u.test(cited) : allPublished(cited).length > 0 || VERSUS.test(cited) || yearsOf(cited).length > 0;
+    return cites && (allPublished(cited).length > 1 || yearsOf(cited).length > 1 || !areOthers(work, toWork(cited)));
+  }) || /(?<!\p{L})(?:id\.|ibid|supra)/iu.test(behind);
+}
+
+/** Whether a text that can't be followed, such as "Smith, 12 F.3d at 47" when two cases fit, can be a short form of a source. */
+const mayBeShortFor = (work: Work, text: string) =>
+  tellingWords(work.words).some((word) => lettersOf(text).includes(word)) || allPublished(work.words.toUpperCase()).some(({ volume }) => allPublished(text).some((one) => one.volume === volume));
+
 /** The same for two texts alone, when nothing shows what an "Id." in them means. */
 export function mayCiteSame(before: string, now: string): boolean {
   const [some, others] = [before, now].map((text) => splitAtSemicolons(text).map(cleaned));
-  return some!.some((one) => others!.some((other) => ![one, other].every((text) => citesItself(text) && !/(?<!\p{L})(?:id|ibid|supra|infra|notes?|nn?)(?!\p{L})/iu.test(text)) || !areOthers(toWork(one), toWork(other))));
+  return some!.some((one) => others!.some((other) => mayBeInside(toWork(one), other) || ![one, other].every((text) => citesItself(text) && !/(?<!\p{L})(?:id|ibid|supra|infra|notes?|nn?)(?!\p{L})/iu.test(text)) || !areOthers(toWork(one), toWork(other))));
 }
 
 /** Whether a source can be in what was added to another one, such as "(quoting Moss, Wax 7)". */
 export function mayHaveAdded(source: string, before: string, now: string): boolean {
+  if (splitAtSemicolons(now).some((text) => mayBeInside(toWork(cleaned(source)), cleaned(text)))) return true;
   const earlier = lettersOf(before);
   const added = lettersOf(now).filter((word) => !earlier.includes(word));
   // Initials or an abbreviation can be of anything.
@@ -364,6 +411,7 @@ function isRemoved(units: Unit[], before: Unit[], now: Unit[], pairs: Map<number
     now.every((other, n) => {
       if (!work || SAME.some((isPair) => isPair({ ...unit, work, text }, other)) || (other.work && isSameButNumbers(work, other.work))) return false;
       const pair = pairs.get(n);
+      if (mayBeInside(work, cleaned(other.text)) || (!other.work && mayBeShortFor(work, cleaned(other.text)))) return false;
       // An "Id." that can't be followed can be this source, wherever it was before.
       if (isReference(other) && !other.work) return false;
       if (pair && !pair.isEdited) return true;

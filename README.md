@@ -72,6 +72,7 @@ sourcing. Tracked changes in the sub doc are accepted.
   form changed, such as a full citation that is now "supra note 1". If its words changed, a line asks someone to check that the
   proof still fits.
 - What people did for a source that is no longer cited stays in the entry below the others, with its old part of the BTL, and says so.
+  If another source may still quote it, as in "(quoting Moss, Wax 7)", someone has to place it.
 - When the tool isn't certain which source some sourcing is for, it also stays there, marked for someone to place, and the lead is
   told. Two sources by one author, or an "Id." that may mean another source now, are never matched by how alike they look. A number
   counts as a page only where nothing else can be, such as after a first page or "at". In "Jane Doe, Lamps 88 (1850)" it can also be the

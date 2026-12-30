@@ -179,7 +179,7 @@ function entry(one: Entry, round: number, { showFullSentence = true, customField
     const cells = [left, right].map((side, i) => cell(widths[i]!, endWithParagraph(side), carried?.background(content.backgrounds[i])));
     return `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cells.join("")}</w:tr>`;
   };
-  const addedRow = ({ content, signOffs, shown }: AddedRow) => {
+  const addedRow = ({ content, signOffs, shown }: AddedRow, oldPrompt = "") => {
     const toolPart = shown.map(({ sourceId, fields }) => {
       for (const from of entries) {
         const i = from.sources.findIndex(({ id }) => id === sourceId);
@@ -187,7 +187,7 @@ function entry(one: Entry, round: number, { showFullSentence = true, customField
       }
       return "";
     });
-    return row(toolPart.join(""), signOffs, content, { isAdded: true });
+    return row(toolPart.join(""), signOffs, content, { isAdded: true, oldPrompt });
   };
   const rows = one.sources.flatMap((source, i) => {
     const marker = controls.marker({ footnoteId: one.id, sourceId: source.id });
@@ -195,13 +195,13 @@ function entry(one: Entry, round: number, { showFullSentence = true, customField
     const nothing = { ...NO_CONTENT, prompt: screenshots ? undefined : one.change?.label === "New" ? NEW_PROOF : NO_PROOF };
     const oldPrompt = source.oldPart === undefined || isDeleted(one) ? "" : !hasSourcing(source) ? NOTHING_TO_PLACE : source.isRemoved ? NOT_CITED : TO_PLACE;
     const own = row(toolFieldsOf(one, i, source.content ?? NO_CONTENT, marker), signOffsOf(one, source, round), source.content ?? nothing, { screenshots, oldPrompt });
-    return [own, ...(source.added ?? []).map(addedRow)];
+    return [own, ...(source.added ?? []).map((other) => addedRow(other, other.shown.some(({ sourceId }) => sourceId === source.id) ? oldPrompt : ""))];
   });
   const below = copy(one.below);
   // Without a line between them, Word would join two tables.
   const gap = below.startsWith("<w:tbl") ? paragraph("") : "";
   const above = copy(one.above);
-  return heading(one, bookmarks) + above + table(widths, [...(one.added ?? []).map(addedRow), ...rows]) + gap + below;
+  return heading(one, bookmarks) + above + table(widths, [...(one.added ?? []).map((other) => addedRow(other)), ...rows]) + gap + below;
 }
 
 /** A part of the BTL with only the words that people left in the row, and the marks they typed around those. */

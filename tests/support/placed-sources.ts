@@ -39,6 +39,9 @@ export function fromKey(before: Footnote[], now: Footnote[], { round1, round2 }:
   };
 }
 
+/** The works that a footnote cites in any way, also inside the brackets of another source. */
+export const everyWorkIn = (cited: CitedAt[]) => new Set(cited.flatMap(({ source, quoted }) => (quoted === undefined ? [source] : [source, quoted])));
+
 /** The works that each row of a footnote cites. */
 export function worksIn(rows: Pick<FormattedText, "text">[], cited: CitedAt[]): Set<number>[] {
   let at = 0;
@@ -73,7 +76,8 @@ export function countPlaced(pairs: Iterable<[name: string, pair: AnsweredPair]>)
           if (!isIn(works[row]!)) placed.wrong.push(at(i));
         } else if (removed.has(i)) {
           count.removed++;
-          if (works.some((some) => [...old].some((work) => some.has(work)))) placed.wrong.push(`${at(i)} (called removed)`);
+          const still = everyWorkIn(cited.now[n]!);
+          if ([...old].some((work) => still.has(work))) placed.wrong.push(`${at(i)} (called removed)`);
         } else {
           count.toPlace++;
           if (works.some(isIn)) count.couldBePlaced++;

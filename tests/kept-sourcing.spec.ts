@@ -139,6 +139,54 @@ test("sign-offs that someone moved from an old row to the row of the right sourc
   }
 });
 
+for (const isOnlyOne of [false, true]) {
+  test(`sign-offs that someone cut from an old row stay away from it, also when the empty row is left there${isOnlyOne ? ", and only one was moved" : ""}`, () => {
+    const TITLE = MOSS.replace("7", "9");
+    const first = editRows(round1(lamps(`See ${SMITH}; ${MOSS}.`)), (row, i) => sign("Ana", "Oct 6, 2026")(prove(["SMITH", "MOSS"][i]!)(row)));
+    const second = next(first, lamps(`See ${SMITH}; ${TITLE}.`)).subDoc;
+    const LINE = /<w:tr>(?:(?!<w:tr>).)*?Ana(?:(?!<w:tr>).)*?<\/w:tr>/gs;
+    let lines: string[] = [];
+    const cut = editRow(second, 2, (row) => {
+      lines = row.match(LINE)!.slice(0, isOnlyOne ? 1 : 2);
+      return lines.reduce((left, line) => left.replace(line, ""), row).replace(p(t("MOSS")), p());
+    });
+    let subDoc = editRow(cut, 1, (row) => prove("MOSS")(row).replace(/(?=<\/w:tbl>)/, () => lines.join("").replace(/<w:bookmark(?:Start|End)[^>]*>/g, "")));
+    const doneIn = (source: SeenSource) => source.signOffs.filter(({ who }) => who === "Ana").map(({ job }) => job).join();
+    for (const btl of [`See ${SMITH}; ${TITLE}.`, `See ${TITLE}; ${SMITH}.`, `See ${SMITH}; ${TITLE}; ${ROE}.`]) {
+      subDoc = next(subDoc, lamps(btl)).subDoc;
+      const byProof = Object.fromEntries(sourcesOf(subDoc).map((source) => [seen(source).split(" | ").at(-1), doneIn(source)]));
+      expect([byProof.SMITH, byProof.MOSS]).toEqual(["CC,QC", isOnlyOne ? "CC" : "CC,QC"]);
+      // The other line stays where it is.
+      const old = sourcesOf(subDoc).filter((source) => seen(source).startsWith("Old"));
+      expect(old.map(doneIn)).toEqual(isOnlyOne ? ["QC"] : []);
+      expect(findDamage(subDoc)).toEqual([]);
+    }
+  });
+}
+
+test("a sign-off that is gone from an old row, and that is in no other one, comes back", () => {
+  const first = editRows(round1(lamps(`See ${SMITH}; ${MOSS}.`)), (row, i) => sign("Ana", "Oct 6, 2026")(prove(["SMITH", "MOSS"][i]!)(row)));
+  const second = next(first, lamps(`See ${SMITH}; ${MOSS.replace("7", "9")}.`)).subDoc;
+  // SMITH has the same two lines, but they were always there.
+  const cut = editRow(second, 2, (row) => row.replace(/<w:tr>(?:(?!<w:tr>).)*?Ana(?:(?!<w:tr>).)*?<\/w:tr>/gs, ""));
+  const third = next(cut, lamps(`See ${SMITH}; ${MOSS.replace("7", "9")}.`)).subDoc;
+  expect(sourcesOf(third).map(({ signOffs }) => signOffs.filter(({ who }) => who === "Ana").length)).toEqual([2, 0, 2]);
+});
+
+test("a source that is still quoted isn't called “no longer cited”, also when that comes later", () => {
+  const BARGE = "Amber Barge v. Dock Fund, 500 U.S. 45, 47 (1991)";
+  const QUOTING = `Doe v. Roe, 520 U.S. 99, 101 (1997) (quoting ${BARGE})`;
+  const first = editRows(round1(lamps(`See ${BARGE}; ${DOE}.`)), (row, i) => prove(["BARGE", "DOE"][i]!)(row));
+  const inFull = next(first, lamps(`See ${QUOTING}; ${DOE}.`));
+  expect(rowsOf(inFull.subDoc)).toEqual([`See ${QUOTING};`, `${DOE}. | DOE`, `Old: See ${BARGE}; | TO PLACE | BARGE`]);
+  expect(inFull.warnings.join()).toContain("someone has to move their earlier sourcing to the right source: FN 1.");
+  const gone = next(first, lamps(`See ${DOE}.`));
+  expect([gone.warnings, rowsOf(gone.subDoc)[1]]).toEqual([[], `Old: See ${BARGE}; | NOT CITED | BARGE`]);
+  const back = next(gone.subDoc, lamps(`See ${DOE}; ${QUOTING}.`));
+  expect(rowsOf(back.subDoc)[2]).toBe(`Old: See ${BARGE}; | TO PLACE | BARGE`);
+  expect(back.warnings.join()).toContain("someone has to move their earlier sourcing to the right source: FN 1.");
+});
+
 test("sourcing for a source that is no longer cited is marked for someone to place when a new source may be that one", () => {
   const second = next(editRow(round1(lamps(`See ${DOE}; ${MOSS}.`)), 1, prove("MOSS")), lamps(`See ${DOE}.`));
   expect([second.warnings, rowsOf(second.subDoc)]).toEqual([[], [`See ${DOE}.`, `Old: ${MOSS}. | NOT CITED | MOSS`]]);
@@ -229,6 +277,13 @@ test.describe("rows that people split", () => {
     const other = next(subDoc, lamps(`Compare ${SMITH}, with ${MOSS}.`));
     expect(other.warnings.join()).toContain("someone has to move their earlier sourcing to the right source: FN 1.");
     expect(sourcesOf(other.subDoc)[0]!.proof.filter((line) => /SMITH|DOE/.test(line))).toEqual([]);
+    // Both halves of the old one say what to do, once each.
+    for (const file of [other.subDoc, next(other.subDoc, ICE, lamps(`Compare ${SMITH}, with ${MOSS}.`)).subDoc]) {
+      const old = rowsOf(file, file === other.subDoc ? "FN 1" : "FN 2").slice(1);
+      expect(old.map((row) => row.split(" | ").slice(1))).toEqual([["TO PLACE", "SMITH"], ["TO PLACE", "DOE"]]);
+      // The words that are left of a part count as typed until the next round reads them.
+      expect(typed(file).filter((line) => !String(line).startsWith("Old BTL part")).sort()).toEqual(["DOE", "SMITH"]);
+    }
   });
 
   test("a split citation stays split when only the source behind it is added, changed or removed", () => {

@@ -5,7 +5,7 @@ import { NO_CONTENT, type AddedRow, type Entry, type EntrySource, type PartOfBtl
 import { BACK_TO_INDEX, HEADING_GAP, headingParts, MISSING_PROOF, NOTES } from "./entry-fields";
 import { NONE } from "./index-page";
 import { currentSources, type RecordedFootnote, type RecordedSource } from "./record";
-import { JOBS, toSignOff } from "./sign-offs";
+import { isDone, JOBS, toSignOff, type SignOff } from "./sign-offs";
 import { splitAtSemicolons } from "./sources";
 import { takeContent, trimBlanks } from "./sourcing";
 import { DRAWING, type Content, type StoredRow, type SubDoc } from "./sub-doc-reader";
@@ -224,12 +224,25 @@ export class CarryOver {
   private addUnclear = ({ heading }: Content) => this.unclear.add(nameIn(heading));
   private hasEveryJob = (id: string) => JOBS.every((job) => this.own.get(id)?.[1].row.signOffs.some((one) => one.job === job));
 
-  /** Where a sign-off is missing, it has the one the tool wrote, so that nobody's assignment is lost. */
-  contentOf({ id, cc, qc, signOffs: written }: RecordedSource): Required<Pick<EntrySource, "signOffs" | "content" | "added">> {
-    const { signOffs, content } = this.ownContent.get(id) ?? { signOffs: [], content: { ...NO_CONTENT, prompt: MISSING_PROOF } };
-    const { round } = this.subDoc.record;
-    const original = written ?? [...toSignOff(round, "CC", cc), ...toSignOff(round, "QC", qc)];
-    return { signOffs: [...signOffs, ...original.filter(({ job }) => !signOffs.some((one) => one.job === job))], content, added: this.addedBelow.get(id) ?? [] };
+  /** Where a sign-off is missing, it has the one the tool wrote, so that nobody's assignment is lost. One that was moved isn't missing. */
+  contentOf(source: RecordedSource): Required<Pick<EntrySource, "signOffs" | "content" | "added">> {
+    const { signOffs, content } = this.ownContent.get(source.id) ?? { signOffs: [], content: { ...NO_CONTENT, prompt: MISSING_PROOF } };
+    const missing = this.writtenIn(source).filter((one) => !signOffs.some(({ job }) => job === one.job) && !this.isMoved(source, one));
+    return { signOffs: [...signOffs, ...missing], content, added: this.addedBelow.get(source.id) ?? [] };
+  }
+
+  private writtenIn = ({ cc, qc, signOffs }: RecordedSource): SignOff[] => signOffs ?? [...toSignOff(this.subDoc.record.round, "CC", cc), ...toSignOff(this.subDoc.record.round, "QC", qc)];
+
+  /** Whether a finished sign-off of an old part is in another row of its entry now. People can have the same one in several rows, so it counts them. */
+  private isMoved({ id, oldPart }: RecordedSource, signOff: SignOff): boolean {
+    if (!oldPart || !isDone(signOff)) return false;
+    const { round, job, name, date } = signOff;
+    const countIn = (signOffs: SignOff[]) => signOffs.filter((one) => one.round === round && one.job === job && one.name === name && one.date === date).length;
+    const { id: footnoteId, sources, added } = this.subDoc.record.footnotes.find((one) => one.sources.some((source) => source.id === id))!;
+    const rows = [...(this.around.get(footnoteId)?.added ?? []), ...sources.flatMap((source) => [this.ownContent.get(source.id) ?? [], this.addedBelow.get(source.id) ?? []].flat())];
+    const now = rows.reduce((sum, row) => sum + countIn(row.signOffs), 0);
+    // As many as the tool wrote in all the rows: then this one is only somewhere else.
+    return now >= sources.reduce((sum, source) => sum + countIn(this.writtenIn(source)), countIn(added?.signOffs ?? []));
   }
 
   /**

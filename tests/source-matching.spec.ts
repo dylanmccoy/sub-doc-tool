@@ -13,6 +13,7 @@ const DOE = "Jane Doe, Lamps, 5 Inv. L. Rev. 4, 9 (1801)";
 const SMITH = "Smith v. Jones, 12 F.3d 45, 47 (2d Cir. 1999)";
 const ROE = "Ruth Roe, Glass and Oil 88 (1850)";
 const MOSS = "Carl Moss, Wax 7 (1805)";
+const BARGE = "Amber Barge v. Dock Fund, 500 U.S. 45, 47 (1991)";
 
 /**
  * Each case: the BTL before and now, then each row of the new one as "old part > new part", and what became of the old parts without a
@@ -25,6 +26,7 @@ const SAME: Case[] = [
   ["a page of a brief", "See Brief for Petitioner at 5, Smith v. Jones, 500 U.S. 1 (1991).", "See Brief for Petitioner at 9, Smith v. Jones, 500 U.S. 1 (1991).", ["1* > 1"]],
   ["a page after a page with a comma", "See Final Rule, 81 Lamp Reg. 12,345, 12,350 (Mar. 1, 2016).", "See Final Rule, 81 Lamp Reg. 12,345, 12,361 (Mar. 1, 2016).", ["1* > 1"]],
   ["a page of a short case", `See ${ROE}; Smith, 12 F.3d at 47.`, `See ${ROE}; Smith, 12 F.3d at 49.`, ["1 > 1", "2* > 2"], { before: [`${SMITH}.`], now: [`${SMITH}.`] }],
+  ["a comparison with a short case", `See ${ROE}. Compare Smith, 12 F.3d at 47, with ${DOE}.`, `See ${ROE}. Compare Smith, 12 F.3d at 47, with ${DOE}.`.replace("See Ruth", "See also Ruth"), ["1* > 1", "2 > 2"], { before: [`${SMITH}.`], now: [`${SMITH}.`] }],
   ["one page of a comparison", `Compare ${SMITH}, with ${DOE}.`, `Compare ${SMITH.replace("47", "49")}, with ${DOE}.`, ["1* > 1"]],
   ["a signal", `See ${DOE}; ${SMITH}.`, `But see ${DOE}; ${SMITH}.`, ["1* > 1", "2 > 2"]],
   ["the order", `See ${DOE}; ${SMITH}; ${MOSS}.`, `See ${MOSS}; ${DOE}; ${SMITH}.`, ["3* > 1", "1* > 2", "2 > 3"]],
@@ -63,6 +65,13 @@ const PAGES = [
   ["Jane Doe, The Lamp Code: A History, 5 Inv. L. Rev. 4, 9 (1801)", "9 (", "12 ("],
   ["Jane Doe, Cracking the Code?, 5 Inv. L. Rev. 4, 9 (1801)", "9 (", "12 ("],
   ["Smith v. Code Lamps, 12 F.3d 45, 47 (2d Cir. 1999)", "47 (", "49 ("],
+  ["Jane Doe, Lamps, N.Y. Times, May 2, 1999, at A1", "A1", "A7"],
+  ["Jane Doe, Lamps, in Oils 40, 47 (Ruth Roe ed., 1999)", "47 (", "49 ("],
+  ["Jane Doe, Lamps, in Oils and Wicks 40, 47–48 (Ruth Roe & Carl Moss eds., 2d ed. 1999)", "47–48", "49"],
+  ["Jane Doe, Lamps, 5 Inv. L. Rev. 40, 47 & n.3 (1999)", "47 &", "49 &"],
+  ["Smith v. Jones, 500 U.S. 1, 5–6 & n.3 (1991)", "5–6 &", "9 &"],
+  ["Jane Doe, Lamps, 5 Inv. L. Rev. 40, 47–49 (1999)", "47–49", "47–51"],
+  ...["Foreign Aff.", "Bus. Law.", "Const. Comment.", "Judicature", "Lab. Law.", "Antitrust Bull.", "Cong. Rec."].map((journal) => [`Jane Doe, Lamps, 5 ${journal} 40, 47 (1999)`, "47 (", "49 ("] as const),
   ["Jane Doe, Lamps, 12 Law & Contemp. Probs. 45, 47 (2010)", "47 (", "49 ("],
 ] as const;
 SAME.push(
@@ -125,6 +134,17 @@ const NOT_SAME: Case[] = [
       ["Clean Lamp Act, Pub. L. No. 94-5, § 3, 90 Stat. 45, 46 (1976).", "Clean Lamp Act, Pub. L. No. 94-5, § 7, 90 Stat. 45, 48 (1976)."],
       ...["15 U.S.C.", "15 U.S.C.A.", "Lamp Act, 15 U.S.C.A.", "50 U.S.C. App.", "12 C.F.R. App.", "12 Lamp Code App.", "12 Lamp Code Ann."].map((code) => [`${code} 78, 79 (1976).`, `${code} 78, 91 (1976).`]),
       ...["Lamp Code,", "Lamp Code Ann.", "Lamp Code App.", "735 ILCS", "5 V.I. Code Ann.", "15 USCA", "15 U.S.C.S.", "Lamp Act, 12 Lamp Code Ann. tit."].map((code) => [`${code} 78, 79 (1976).`, `${code} 78, 91 (1976).`]),
+      ...["10 V.S.A.", "22 M.R.S.A.", "5 N.J.S.A.", "17 A.R.S.", "35 P.S.", "2 O.C.G.A.", "40 R.I. Gen. L.", "2 Fed. R. Civ. P.", "Fed. R. Crim. P.", "26 Treas. Reg."].map((code) => [`${code} 78, 79 (1976).`, `${code} 78, 91 (1976).`]),
+      // These look like the pages that the tool knows, but can be numbers of something else.
+      ["Lamp Office, Primers 12–13 (1975).", "Lamp Office, Primers 12–14 (1975)."],
+      ["U.N. Doc. at A1 (1999).", "U.N. Doc. at A7 (1999)."],
+      ["Lamp Office Memorandum, May 2, 1999, at A1.", "Lamp Office Memorandum, May 2, 1999, at A7."],
+      ["N.Y. Times, May 2, 1999, at A1.", "N.Y. Times, May 2, 1999, at A7."],
+      ["Jane Doe, Lamps, in Lamp Rules 12, 14 (Ruth Roe ed., 1999).", "Jane Doe, Lamps, in Lamp Rules 12, 15 (Ruth Roe ed., 1999)."],
+      ["Jane Doe, Lamps, in Oils 40, 47 (Ruth Roe ed., 1999).", "Jane Doe, Lamps, in Oils 60, 67 (Ruth Roe ed., 1999)."],
+      ["Lamp Rules 12 & n.3 (1999).", "Lamp Rules 14 & n.3 (1999)."],
+      ["5 Lamp Rules 12, 14 & n.3 (1999).", "5 Lamp Rules 12, 15 & n.3 (1999)."],
+      ["5 Tax Notes 40 (1999).", "5 Tax Notes 49 (1999)."],
       ["Smith v. Jones, 12 Civ. 345, 346 (1999).", "Smith v. Jones, 12 Civ. 345, 399 (1999)."],
       // A number that can be one of a series.
       ...["Interview with Participant", "General Comment", "Policy Brief", "Lamp Office, Primer", "Oil Bank, Lamp Outlook", "Statement", "Ruling", "Harbor Fire", "Unlit, Lamps", "Cato Lamp Inst., Policy Analysis", "Lamp Comm'n, Primer", "Lamp Dep’t, Primer", "Solar Watch, Primer", "Jane Doe, Notebook", "Glow & Sachs, Lamp Outlook"].map((what) => [`${what} 12 (1975).`, `${what} 13 (1975).`]),
@@ -158,6 +178,8 @@ const NOT_SAME: Case[] = [
     ] as [string, string][]
   ).map(([before, now]): Case => [`${before} > ${now}`, before, now, ["- > 1", "1 to place"]]),
   ["a short case whose full citation is another one now", `See ${ROE}; Smith, 12 F.3d at 47.`, `But see ${ROE}; Smith, 12 F.3d at 47.`, ["1* > 1", "- > 2", "2 to place"], { before: ["Smith v. Jones, 12 F.3d 45 (2d Cir. 1999)."], now: ["Smith v. Brown, 12 F.3d 99 (2d Cir. 1999)."] }],
+  ["a comparison that is now only its first case", `Compare Smith, 12 F.3d at 47, with ${MOSS}.`, "See Smith, 12 F.3d at 47.", ["- > 1", "1 to place"], { before: [`${SMITH}.`], now: [`${SMITH}.`] }],
+  ["a short case that is only cited in the brackets of another one", `See ${ROE}; ${BARGE}.`, `See ${ROE}; Smith, 12 F.3d at 47.`, ["1 > 1", "- > 2", "2 to place"], { now: [`${BARGE} (citing ${SMITH}).`] }],
   ["an Id. that leads to a comparison of two sources", `See ${ROE}; ${DOE}.`, `See ${ROE}; id. at 9.`, ["1 > 1", "- > 2", "2 to place"], { now: [`Compare ${MOSS}, with ${DOE}.`] }],
   ["a supra that leads to a comparison of two works by that name", `See ${DOE}; ${ROE}.`, `See Doe, supra note 1, at 9; ${ROE}.`, ["- > 1", "2 > 2", "1 to place"], { now: [`Compare ${DOE}, with Jane Doe, Oils 6 (1802).`] }],
   ["a name and a page whose full citation is another one now", `See ${ROE}; Smith at 47.`, `But see ${ROE}; Smith at 47.`, ["- > 1", "1 to place"], { before: [`${SMITH}.`], now: ["Smith v. Brown, 14 F.3d 99 (2d Cir. 2001)."] }],
@@ -171,6 +193,22 @@ const REMOVED: Case[] = [
   ["the first one", `See ${DOE}; ${SMITH}.`, `See ${SMITH}.`, ["2* > 1", "1 removed"]],
   ["the middle one", `See ${DOE}; ${SMITH}; ${MOSS}.`, `See ${DOE}; ${MOSS}.`, ["1 > 1", "3 > 2", "2 removed"]],
   ["one while a different one was added", `See ${DOE}; ${SMITH}.`, `See ${DOE}; ${MOSS}.`, ["1 > 1", "- > 2", "2 removed"]],
+  // It is still cited in the brackets of another source.
+  ...[
+    `See Doe v. Roe, 520 U.S. 99, 101 (1997) (quoting ${BARGE}); ${DOE}.`,
+    `See Doe v. Roe, 520 U.S. 99, 101 (1997) (quoting Amber Barge, 500 U.S. at 47); ${DOE}.`,
+    `See Doe v. Roe, 520 U.S. 99, 101 (1997) (quoting ABC v. DEF, 111 S. Ct. 5, 7 (1991)); ${DOE}.`,
+    `See Doe v. Roe, 520 U.S. 99, 101 (1997) (Reed, J., dissenting) (citing Hill v. Vale, 510 U.S. 5 (1994) (quoting ABC, 500 U.S. at 47)); ${DOE}.`,
+    `See Doe v. Roe, 520 U.S. 99, 101 (1997), overruling ${BARGE}; ${DOE}.`,
+    `See ${DOE} (quoting ${BARGE}).`,
+  ].map((now): Case => [`one that is quoted now: ${now}`, `See ${BARGE}; ${DOE}.`, now, now.includes("overruling") ? ["- > 1", "1 to place", "2 to place"] : now.startsWith("See Doe v") ? ["- > 1", "2 > 2", "1 to place"] : ["2* > 1", "1 to place"]]),
+  ["the only one, quoted by another one now", `See ${BARGE}.`, `See Doe v. Roe, 520 U.S. 99, 101 (1997) (quoting ${BARGE}).`, ["- > 1", "1 to place"]],
+  ["one that a short case quotes now", `See ${BARGE}; ${DOE}.`, `See Doe, 520 U.S. at 101 (quoting ${BARGE}); ${DOE}.`, ["- > 1", "2 > 2", "1 to place"], { before: ["Doe v. Roe, 520 U.S. 99 (1997)."], now: ["Doe v. Roe, 520 U.S. 99 (1997)."] }],
+  ["one that the source beside it always quoted", `See ${BARGE}; Doe v. Roe, 520 U.S. 99, 101 (1997) (quoting ${BARGE}).`, `See Doe v. Roe, 520 U.S. 99, 101 (1997) (quoting ${BARGE}).`, ["2* > 1", "1 to place"]],
+  ["one that a short case beside it can mean", `See ${BARGE}; ${DOE}; Barge, 500 U.S. at 50.`, `See ${DOE}; Barge, 500 U.S. at 50.`, ["2* > 1", "3 > 2", "1 to place"], { before: ["Barge v. Hill, 500 U.S. 90 (1991)."], now: ["Barge v. Hill, 500 U.S. 90 (1991); Amber Barge v. Dock Fund, 500 U.S. 45 (1991)."] }],
+  ["one that an Id. beside it quotes", `See ${BARGE}; ${DOE}; id. at 12 (quoting Barge, 500 U.S. at 47).`, `See ${DOE}; id. at 12 (quoting Barge, 500 U.S. at 47).`, ["2* > 1", "3 > 2", "1 to place"]],
+  ["one while a source that quotes something else stays", `See ${BARGE}; ${DOE} (quoting Hill v. Vale, 510 U.S. 5, 6 (1994)); Nina Hale, Ice, 8 Inv. L. Rev. 70 (1809) (arguing that Congress erred).`, `See ${DOE} (quoting Hill v. Vale, 510 U.S. 5, 6 (1994)); Nina Hale, Ice, 8 Inv. L. Rev. 70 (1809) (arguing that Congress erred).`, ["2* > 1", "3 > 2", "1 removed"]],
+  ["one while a case in the same reporter that quotes another was added", `See ${BARGE}; ${DOE}.`, `See Doe v. Roe, 520 U.S. 99, 101 (1997) (quoting Hill v. Vale, 510 U.S. 5, 6 (1994)); ${DOE}.`, ["- > 1", "2 > 2", "1 removed"]],
   ["a book while another one was added", `See ${DOE}; ${MOSS}.`, `See ${DOE}; Nina Hale, Ice 9 (1807).`, ["1 > 1", "- > 2", "2 to place"]],
   ["one while a similar one was added", `See ${DOE}; ${SMITH}.`, `See ${DOE}; Smith v. Brown, 14 F.3d 9 (2d Cir. 2001).`, ["1 > 1", "- > 2", "2 to place"]],
   ["a law while another source was added, which could be another way to cite it", "See 42 U.S.C. § 1983; Oil Act § 6.", "See Civil Rights Act of 1871 § 1; Oil Act § 6.", ["- > 1", "2 > 2", "1 to place"]],
