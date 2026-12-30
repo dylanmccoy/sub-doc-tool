@@ -4,15 +4,15 @@ import type { Job } from "./assignments";
 import { Bookmarks, INDEX } from "./bookmarks";
 import { isBlank } from "./edit-paragraph";
 import { NO_CONTENT, type Entry } from "./entry";
-import { atlName, BACK_TO_INDEX, EARLIER_WORDS, HEADING_GAP, headingParts, NAME_STYLE, NOTES, plainLines, PROMPTS, PROOF_PROMPTS, SECTIONS, SIGN_OFF_HEADER, toolFields, type ToolField } from "./entry-fields";
+import { atlName, BACK_TO_INDEX, EARLIER_WORDS, HEADING_GAP, headingParts, NAME_STYLE, NOTES, plainLines, PROMPTS, PROOF_PROMPTS, SECTIONS, SIGN_OFF_HEADER, toolFields, UNPLACED, type ToolField } from "./entry-fields";
 import type { FormattedText } from "./formatted-text";
 import { writeIndex } from "./index-page";
 import { LeadError } from "./lead-error";
 import { readHeadingBookmark, readMarkerName, type SourceIds } from "./markers";
 import { isGone, readParagraphs, type Paragraph } from "./paragraphs";
-import { readRecord, RECORD_NAMESPACE, type SubDocRecord } from "./record";
+import { newRecord, readRecord, RECORD_NAMESPACE, type SubDocRecord } from "./record";
 import { fingerprint } from "./screenshots";
-import { DONE, NOT_DONE, type SignOff } from "./sign-offs";
+import { DONE, NOT_DONE, STRUCK_OUT, UPDATED, type SignOff } from "./sign-offs";
 import { Styles } from "./styles";
 import { attr, childElements, damaged, elements, findW, isW, valOf, W, WordFile } from "./word-file";
 import { findWords } from "./words";
@@ -20,6 +20,8 @@ import { findWords } from "./words";
 export interface SubDoc {
   /** What the tool stored when it made the sub doc. */
   record: SubDocRecord;
+  /** What the tool stored is gone or damaged. The record has no footnotes, and only what can be worked out from the pages. */
+  isRecordLost: boolean;
   /** Every row of the entries, in order, with what people put in it. */
   rows: SubDocRow[];
   /** What people put between the entries or in the index, in order. */
@@ -33,8 +35,8 @@ export interface Stored {
   body: Element;
   /** Every row in the order of the sub doc, by its element. */
   rows: Map<Element, StoredRow>;
-  /** Where each part of the sub doc starts, with the footnote whose entry it is. Other parts have none. */
-  starts: Map<Element, { heading?: string; footnoteId?: string }>;
+  /** Where each part of the sub doc starts, with the footnote whose entry it is. Other parts have a title. A heading can have lost its words. */
+  starts: Map<Element, { heading?: string; footnoteId?: string; title?: string; isEmptied?: boolean }>;
   /** The paragraphs outside the rows that people added or changed, with what they put there. */
   added: Map<Element, Content>;
   /** The headings that a sub doc comment is under, once each. It is empty for one outside the entries. */
@@ -93,18 +95,52 @@ export interface FoundScreenshot {
 /** Reads a sub doc that the tool made, after people have worked in it. Tracked changes are read as if accepted. */
 export function readSubDoc(bytes: Uint8Array): SubDoc {
   const file = WordFile.open(bytes, { wanted: "current sub doc", withPictures: true });
-  const stored = file.relatedWith("customXml", RECORD_NAMESPACE);
-  if (!stored) {
-    throw new LeadError(
-      "This Word document doesn't have the information this tool stores in a sub doc. Select a sub doc made with " +
-        "version 0.8.0 of the tool or later.",
-    );
-  }
-  const record = readRecord(stored.documentElement!.textContent ?? "");
+  const stored = readStored(file);
   const body = findW(file.document.documentElement!, "body");
   if (!body) throw damaged();
   acceptChanges(body);
-  return { record, ...new BodyReader(file, record).read(body) };
+  if (!stored && !looksLikeSubDoc(body)) {
+    throw new LeadError(
+      "This Word document doesn't have the information this tool stores in a sub doc, and it doesn't look like one. Select the current sub doc.",
+    );
+  }
+  const record = stored ?? guessRecord(body);
+  return { record, isRecordLost: !stored, ...new BodyReader(file, record).read(body) };
+}
+
+function readStored(file: WordFile): SubDocRecord | undefined {
+  let json: string;
+  try {
+    json = file.relatedWith("customXml", RECORD_NAMESPACE)?.documentElement?.textContent ?? "";
+  } catch {
+    return undefined; // Only this part is damaged, because the document could be read.
+  }
+  return readRecord(json);
+}
+
+/** A sub doc still has its markers or its fields when its record is gone, such as after someone copied it all to a new file. */
+function looksLikeSubDoc(body: Element): boolean {
+  const names = [...elements(body, "tag").map((el) => attr(el, "val")), ...elements(body, "bookmarkStart").map((el) => attr(el, "name"))];
+  if (names.some((name) => readMarkerName(name) || readHeadingBookmark(name))) return true;
+  const lines = elements(body, "p").map((p) => p.textContent ?? "");
+  return lines.some((line) => /^\s*(?:Old )?FN \d+ ATL/.test(line)) && lines.some((line) => /^\s*BTL part \d+ of \d+/.test(line));
+}
+
+/** The round and the custom fields, as far as the pages still show them. */
+function guessRecord(body: Element): SubDocRecord {
+  const paragraphs = elements(body, "p");
+  const shown = paragraphs.map((p) => /It shows round (\d+) as it was/.exec(p.textContent ?? "")?.[1]).find(Boolean);
+  const inSignOffs = elements(body, "tr").flatMap((line) => {
+    const [round, job] = childElements(line).filter((el) => isW(el, "tc")).map((cell) => cell.textContent?.trim() ?? "");
+    return /^(?:CC|QC)$/i.test(job ?? "") && /^\d+$/.test(round!) ? [Number(round)] : [];
+  });
+  const isTools = /^(?:(?:Old )?FN \d+ ATL|BTL(?: part \d+ of \d+)?|Full sentence)$/;
+  const names = paragraphs.flatMap((p) => {
+    const [style, first] = [valOf(findW(p, "pPr"), "pStyle"), elements(p, "r").find((run) => run.textContent)];
+    const name = first?.textContent?.trim() ?? "";
+    return style === "ToFillIn" && valOf(findW(first, "rPr"), "rStyle") === NAME_STYLE && !isTools.test(name) && name !== NOTES ? [name] : [];
+  });
+  return newRecord({ round: Number(shown ?? Math.max(1, ...inSignOffs)), settings: { showFullSentence: true, customFields: [...new Set(names)] }, footnotes: [] });
 }
 
 /** Stands for something drawn, such as an arrow on a screenshot. */
@@ -133,6 +169,8 @@ const linesOf = (paragraphs: Paragraph[]) => withWords(paragraphs.flatMap(({ tex
  */
 interface Section {
   heading?: Paragraph;
+  /** Of a part that isn't an entry. */
+  title?: string;
   rows: Element[];
   outsideRows: Paragraph[];
 }
@@ -179,7 +217,7 @@ class BodyReader {
   private headingIds = ({ storedIn }: Paragraph) =>
     storedIn.flatMap(visible).flatMap((el) => (isW(el, "bookmarkEnd") ? (this.headingBookmarks.get(attr(el, "id")) ?? []) : []));
 
-  read(body: Element): Omit<SubDoc, "record"> {
+  read(body: Element): Omit<SubDoc, "record" | "isRecordLost"> {
     const rowOf = new Map(outermost(body, "tr").flatMap((row) => elements(row, "p").map((p) => [p, row])));
     const paragraphsOf = new Map<Element, Paragraph[]>();
     const sections: Section[] = [{ rows: [], outsideRows: [] }];
@@ -191,10 +229,11 @@ class BodyReader {
         if (!paragraphsOf.has(row)) sections.at(-1)!.rows.push(row);
         paragraphsOf.set(row, [...(paragraphsOf.get(row) ?? []), paragraph]);
       } else if (this.headingIds(paragraph).length > 0 || looksLikeHeading(paragraph)) sections.push({ heading: paragraph, rows: [], outsideRows: [] });
-      else if (SECTIONS.some(({ title }) => title === oneLine(paragraph.text))) sections.push({ rows: [], outsideRows: [paragraph] });
+      else if (titleOf(paragraph, sections.at(-1)!)) sections.push({ title: titleOf(paragraph, sections.at(-1)!), rows: [], outsideRows: [paragraph] });
       else sections.at(-1)!.outsideRows.push(paragraph);
     }
 
+    const markers = this.settleMarkers(sections, markersOf);
     const toolLines = [...this.indexLines(), ...SECTIONS.flatMap(({ title, about }) => [title, about]), ...EARLIER_WORDS];
     const rows: [Element, StoredRow][] = [];
     const outsideRows: Content[] = [];
@@ -202,13 +241,13 @@ class BodyReader {
     const added: Stored["added"] = new Map();
     const commentedHeadings = new Set<string>();
     for (const section of sections) {
-      const { heading, otherText } = this.readHeading(section.heading);
+      const { heading, otherText, isEmptied } = this.readHeading(section.heading);
       const footnoteId = section.heading && this.headingIds(section.heading).filter((id) => this.headings.has(id)).at(-1);
       const start = (section.heading ?? section.outsideRows[0])?.storedIn[0];
-      if (start) starts.set(start, { heading: section.heading && heading, footnoteId });
+      if (start) starts.set(start, { heading: section.heading && heading, footnoteId, title: section.title, isEmptied });
       const all = [...section.rows, ...[...(section.heading ? [section.heading] : []), ...section.outsideRows].flatMap(({ storedIn }) => storedIn)];
       if (all.flatMap(visible).some((el) => isW(el, "commentReference"))) commentedHeadings.add(heading);
-      rows.push(...section.rows.map((row): [Element, StoredRow] => [row, this.readRow(row, paragraphsOf.get(row)!, markersOf.get(row)!, heading, footnoteId)]));
+      rows.push(...section.rows.map((row): [Element, StoredRow] => [row, this.readRow(row, paragraphsOf.get(row)!, markers.get(row)!, heading, footnoteId, section.title === UNPLACED.title)]));
       const outside = (paragraph: Paragraph, words: string[]) => {
         const content = {
           heading,
@@ -228,6 +267,25 @@ class BodyReader {
       }
     }
     return { rows: rows.map(([, { row }]) => row), outsideRows, stored: { file: this.file, body, rows: new Map(rows), starts, added, commentedHeadings: [...commentedHeadings], pageWords: this.pageWords() } };
+  }
+
+  /**
+   * Tells the original row of each source from copies, which lose the bookmark. When no row has it, one row alone is still
+   * the source's, unless it is in the entry of another footnote while its own entry is there too.
+   */
+  private settleMarkers(sections: Section[], found: Map<Element, FoundMarker[]>): Map<Element, Marker[]> {
+    const count = new Map<string, number>();
+    for (const { sourceId } of [...found.values()].flat()) count.set(sourceId, (count.get(sourceId) ?? 0) + 1);
+    const entries = sections.map(({ heading, rows }) => ({ ids: heading ? this.headingIds(heading) : [], rows }));
+    const withHeading = new Set(entries.flatMap(({ ids }) => ids));
+    const idsAbove = new Map(entries.flatMap(({ ids, rows }) => rows.map((row) => [row, ids] as const)));
+    const isElsewhere = (row: Element, { footnoteId }: SourceIds) => {
+      const ids = idsAbove.get(row) ?? [];
+      return ids.length > 0 && !ids.includes(footnoteId) && withHeading.has(footnoteId);
+    };
+    return new Map(
+      [...found].map(([row, markers]) => [row, markers.map(({ hasBookmark, ...ids }) => ({ ...ids, isCopy: !hasBookmark && (count.get(ids.sourceId)! > 1 || isElsewhere(row, ids)) }))]),
+    );
   }
 
   private pageWords(): string[] {
@@ -252,7 +310,7 @@ class BodyReader {
    * Tells the tool's heading from what people put on the same line. It goes by its marker, so naming another footnote
    * there makes no difference. A copy has none, and only counts as the tool's if nothing was added to it.
    */
-  private readHeading(paragraph: Paragraph | undefined): { heading: string; otherText: string[] } {
+  private readHeading(paragraph: Paragraph | undefined): { heading: string; otherText: string[]; isEmptied?: boolean } {
     if (!paragraph) return { heading: "", otherText: [] };
     const words = oneLine(paragraph.text.replaceAll(BACK_TO_INDEX, " "));
     // A heading can follow what is left of a deleted one on its line, so the last marker counts first.
@@ -260,15 +318,17 @@ class BodyReader {
       const { start, end } = findWhole(words, oneLine(heading));
       if (start >= 0) return { heading, otherText: [words.slice(0, start), words.slice(end)] };
     }
+    const [emptied] = words ? [] : this.headingIds(paragraph).flatMap((id) => this.headings.get(id) ?? []);
+    if (emptied) return { heading: emptied, otherText: [], isEmptied: true };
     const copied = [...this.headings.values()].find((one) => oneLine(one) === words);
     return copied ? { heading: copied, otherText: [] } : { heading: words, otherText: [words] };
   }
 
-  private readRow(row: Element, paragraphs: Paragraph[], markers: Marker[], heading: string, footnoteId?: string): StoredRow {
+  private readRow(row: Element, paragraphs: Paragraph[], markers: Marker[], heading: string, footnoteId: string | undefined, isUnplaced: boolean): StoredRow {
     const { signOffs: signOffRows, tables: signOffTables, oddLines } = this.readSignOffs(row);
     const lines = readLines(row, paragraphs, new Set([...signOffRows.keys()].flatMap((line) => elements(line, "p"))));
     const isOwn = markers.some(({ isCopy }) => !isCopy);
-    const toolLines = isOwn ? markers.flatMap((ids) => this.toolLines(ids)) : this.findToolLines(lines, markers, footnoteId);
+    const toolLines = isOwn ? markers.flatMap((ids) => this.toolLines(ids)) : isUnplaced ? [] : this.findToolLines(lines, markers, footnoteId);
     const shown = new Map<string, StoredRow["shown"][number]>();
     const roles: StoredRow["roles"] = new Map();
     const foundLines: StoredRow["foundLines"] = new Map();
@@ -401,7 +461,7 @@ class BodyReader {
         round: round!,
         job: job!.toUpperCase() as Job,
         name: name!,
-        date: updates ? `${date} (from a date that Word kept updating)` : date && isStruckOut(cells[3]!) ? `${date} (struck out)` : date!,
+        date: updates ? `${date} ${UPDATED}` : date && isStruckOut(cells[3]!) ? `${date} ${STRUCK_OUT}` : date!,
         // Word can keep the date of a sign-off that someone cleared.
         ...(date && storedDate && { storedDate: storedDate.slice(0, 10) }),
         ...(backgrounds.length > 0 && { backgrounds: Object.fromEntries(backgrounds) }),
@@ -443,6 +503,9 @@ class BodyReader {
     return { screenshots, linkedPictures };
   }
 }
+
+/** The part of the sub doc that starts here. If someone deleted its title, the line below it shows that. */
+const titleOf = ({ text }: Paragraph, above: Section) => SECTIONS.find(({ title, about }) => title === oneLine(text) || (about === oneLine(text) && above.title !== title))?.title;
 
 /** Finds a heading in a line. "FN 1" isn't found in "FN 15", but it is found after it. */
 function findWhole(line: string, heading: string): { start: number; end: number } {
@@ -530,20 +593,19 @@ export interface ToolLine {
 /** The name that a line starts with, or nothing if it isn't the first line of its field. */
 export const fieldNameOf = ({ text, nameLength }: ToolLine) => text.slice(0, nameLength).trimEnd();
 
-/** Finds the sources of every row. A row whose marker lost its bookmark, which copies never have, is a copy if another row has the marker too. */
-function readMarkers(rows: Element[]): Map<Element, Marker[]> {
-  const found = rows.map((row) => {
-    const markers = new Map<string, SourceIds & { hasBookmark: boolean }>();
+type FoundMarker = SourceIds & { hasBookmark: boolean };
+
+/** Finds the sources of every row. */
+function readMarkers(rows: Element[]): Map<Element, FoundMarker[]> {
+  return new Map(rows.map((row) => {
+    const markers = new Map<string, FoundMarker>();
     for (const el of visible(row)) {
       const isBookmark = isW(el, "bookmarkStart");
       const ids = readMarkerName(isBookmark ? attr(el, "name") : isW(el, "sdtPr") ? valOf(el, "tag") : null);
       if (ids) markers.set(ids.sourceId, { ...ids, hasBookmark: isBookmark || (markers.get(ids.sourceId)?.hasBookmark ?? false) });
     }
     return [row, [...markers.values()]] as const;
-  });
-  const count = new Map<string, number>();
-  for (const { sourceId } of found.flatMap(([, markers]) => markers)) count.set(sourceId, (count.get(sourceId) ?? 0) + 1);
-  return new Map(found.map(([row, markers]) => [row, markers.map(({ hasBookmark, ...ids }) => ({ ...ids, isCopy: !hasBookmark && count.get(ids.sourceId)! > 1 }))]));
+  }));
 }
 
 /** The elements that show a picture, and where each has the ID of the link to its file. Older ones use "imagedata". */

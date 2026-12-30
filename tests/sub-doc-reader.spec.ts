@@ -449,21 +449,18 @@ test("other data that SharePoint or an add-in stored in the file doesn't matter,
 test.describe("a file that isn't a usable sub doc gets a clear message", () => {
   const good = writeSubDoc([entry(1, "Id.")]);
   const record = "customXml/item1.xml";
-  const DAMAGED = "The information this tool stored in this sub doc is damaged, so the tool can't use it. Select an earlier copy of the sub doc.";
   const cases: [name: string, file: () => Uint8Array, message: string][] = [
     ["not a Word file", () => strToU8("made up"), "This isn't a Word document. Select the current sub doc, saved as a Word Document (.docx)."],
     [
       "an article draft",
       () => draft,
-      "This Word document doesn't have the information this tool stores in a sub doc. Select a sub doc made with version 0.8.0 of the tool or later.",
+      "This Word document doesn't have the information this tool stores in a sub doc, and it doesn't look like one. Select the current sub doc.",
     ],
     [
       "a newer version's sub doc",
       () => editPart(good, record, (xml) => xml.replace('"format":1', '"format":2').replace(`"toolVersion":"${version}"`, '"toolVersion":"9.1.0"')),
       "This sub doc was made with a newer version of the tool (9.1.0). Use that version or a later one.",
     ],
-    ["a record cut short", () => editPart(good, record, (xml) => xml.replace(/"footnotes".*(?=<)/, "")), DAMAGED],
-    ["a record that isn't one", () => editPart(good, record, (xml) => xml.replace(/\{.*\}/, "[]")), DAMAGED],
   ];
   for (const [name, file, message] of cases) {
     test(name, () => {

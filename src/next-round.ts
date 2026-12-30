@@ -1,6 +1,7 @@
 import { compare } from "./comparer";
 import type { Footnote } from "./draft-reader";
-import type { AddedRow, Entry, EntrySource } from "./entry";
+import { NO_CONTENT, type AddedRow, type Entry, type EntrySource } from "./entry";
+import { LOST_PROOF } from "./entry-fields";
 import { CarryOver, type Previous } from "./carry-over";
 import { slice, type FormattedText } from "./formatted-text";
 import { isDeleted, type Change } from "./labels";
@@ -13,7 +14,7 @@ import type { SubDoc } from "./sub-doc-reader";
  * Makes the entries of the next round from the previous sub doc and the footnotes of the new draft. Sign-offs and sourcing
  * follow their sources. Sub doc comments don't yet.
  */
-export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Entry[]; deletedEarlier: number; round: number; warnings: string[]; previous: Previous } {
+export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Entry[]; deletedEarlier: number; round: number; warnings: string[]; previousWarnings: string[]; previous: Previous } {
   const { record } = subDoc;
   const round = record.round + 1;
   const before = record.footnotes.filter((one) => !isDeleted(one));
@@ -52,7 +53,11 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
     const { change, previous } = compared[i]!;
     const people = { cc: [], qc: [] };
     if (previous === undefined) {
-      const sources = footnote.sources.map((source) => ({ ...source, id: newIds.source() }));
+      const sources = footnote.sources.map((source) => ({ ...source, id: newIds.source(), ...(subDoc.isRecordLost && { content: { ...NO_CONTENT, prompt: LOST_PROOF } }) }));
+      if (subDoc.isRecordLost) {
+        const reason = `The tool couldn't read what round ${record.round} had, so it can't tell if this is new or changed`;
+        return { ...footnote, id: newIds.footnote(), change: { label: "Unsure", reason }, ...people, sources };
+      }
       return { ...footnote, id: newIds.footnote(), change, ...people, sources };
     }
     const old = before[previous]!;
@@ -67,8 +72,8 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
     ...deleted.map(({ previous, change }) => carryDeleted(before[previous]!, change)),
     ...deletedEarlier,
   ];
-  const warnings = [...wrongFileWarnings(compared.map(({ change }) => change), deleted.length, record.round), ...carryOver.warnings()];
-  return { entries, deletedEarlier: deletedEarlier.length, round, warnings, previous: carryOver.previous };
+  const warnings = wrongFileWarnings(compared.map(({ change }) => change), deleted.length, record.round);
+  return { entries, deletedEarlier: deletedEarlier.length, round, warnings, previousWarnings: carryOver.warnings(), previous: carryOver.previous };
 }
 
 /** Cuts a BTL where the previous round did, so that every row keeps its source. The words are the same in both. */

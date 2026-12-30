@@ -22,8 +22,8 @@ underlining, small caps, all caps, strikethrough, superscript and subscript.
 
 Each sub doc also stores what a later round needs, where people don't see it: the text the tool read from the draft, an
 ID for every footnote and source that stays the same in every round, who was assigned, the settings, the round, the tool's
-version, and a fingerprint of each screenshot the tool put in. Sub docs made before version 0.8.0 don't have this, so they
-can't be used for later rounds.
+version, and a fingerprint of each screenshot the tool put in. Sub docs made before version 0.8.0 don't have this, so a later
+round can't match anything in them.
 
 Tracked changes are read as if they were all accepted, including the footnote numbers. Article comments are left out.
 
@@ -36,6 +36,7 @@ the current one first. The new index and headings give each footnote a label, it
 - **Changed**: the same text, but its sentence or ATL changed, a cross-reference or "Id." in it may point to something else now, or
   it has something the tool can't compare, such as an equation or a picture.
 - **Minor**: only formatting changed.
+- **Unsure**: the tool couldn't read the current sub doc well enough to tell. See "A damaged sub doc" below.
 - **New**: no match in the previous round. Its sign-offs are blank.
 - **Deleted**: no match in the new draft. Its entry goes in a section at the end, and stays there in later rounds.
 
@@ -56,6 +57,24 @@ sourcing. Tracked changes in the sub doc are accepted.
 - Something added to the draft's own text, such as "(check the year)", moves below that text with a word on where it was. If
   someone changed the text itself, their whole line is there.
 - Sub doc comments and words in the header or footer of a page aren't carried over. The lead is told about both.
+
+### A damaged sub doc
+
+If something in the current sub doc is damaged or needs a look, the page lists it before it makes the new one, and the lead can go on
+or cancel. The same list is on the page afterwards. Damage never makes the tool leave out what people added:
+
+- When a heading is missing, its rows are still in their entry, because each row knows its source. Something between two entries that
+  could belong to either goes under "Unplaced", with a word on where it was.
+- When a source's row was deleted, emptied, merged or copied over, the source gets a new row, with the sign-offs from the start
+  of the round. What is left of the old row stays in the entry.
+- In a copied row, only one of the two hidden markers is there. The row with both is the original.
+- The lead is told about screenshots the tool put in that are missing or were replaced, but not about ones that someone added and lost in
+  the same round, because nothing shows that they were there.
+- Changes to the draft's text, more than one table of sign-offs in a row, and dates that have no name, can't be read or update
+  themselves are listed too.
+- When the information the tool stores is missing or damaged, every footnote is labeled **Unsure**, and everything from the old sub doc
+  is under "Unplaced".
+- A sub doc from a newer version of the tool gives a warning. If this version can't read it at all, no sub doc is made.
 
 The formatting of a name or date in a sign-off isn't kept, but a date that someone struck out doesn't count as done.
 
@@ -138,6 +157,7 @@ in `private/worked-in/`, which Git ignores. Without any, those tests are skipped
 - `src/carry-over.ts`: finds which entry and row everything people added belongs to. `src/sourcing.ts` tells it from what the
   tool wrote in a row, `src/edited-lines.ts` works out what people changed in the tool's lines, and `src/marks.ts` finds
   highlights on the draft's words. `src/words.ts` finds the words in a text.
+- `src/damage.ts`: tells the lead what is wrong with the current sub doc. `tests/damaged-sub-docs.spec.ts` lists the kinds of damage.
 - `src/carried-file.ts`: copies that to the new sub doc with the files, styles and lists it needs.
 - `src/accept-changes.ts` and `src/edit-paragraph.ts`: accept tracked changes, and take words out of a paragraph or
   put an explanation in front of it.

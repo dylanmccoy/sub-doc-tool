@@ -32,6 +32,11 @@ export interface SettingsCheck {
    * after round 1.
    */
   assignmentWarnings: string[];
+  /**
+   * What is damaged or needs a look in the current sub doc. The lead decides whether to go on, and none of it stops
+   * createSubDoc. It is always empty in round 1.
+   */
+  previousWarnings: string[];
 }
 
 export interface CreateSubDocResult {
@@ -44,7 +49,7 @@ export interface CreateSubDocResult {
   deletedEarlier: number;
   /** How many of the other footnotes have each label. It is empty in round 1. */
   labels: Partial<Record<Label, number>>;
-  /** Plain-language messages for the lead. */
+  /** Plain-language messages for the lead, with the {@link SettingsCheck.previousWarnings}. */
   warnings: string[];
   /** See {@link SettingsCheck}. */
   assignmentWarnings: string[];
@@ -55,19 +60,19 @@ export interface CreateSubDocResult {
  * should see first, belongs in prepare, so that checkSettings shows it too.
  */
 export function createSubDoc(input: CreateSubDocInput): CreateSubDocResult {
-  const { entries, deletedEarlier, round, settings, warnings, problems, assignmentWarnings, previous } = prepare(input);
+  const { entries, deletedEarlier, round, settings, warnings, problems, assignmentWarnings, previousWarnings, previous } = prepare(input);
   if (problems.length > 0) throw new LeadError(problems.join("\n"));
   const labels: CreateSubDocResult["labels"] = {};
   // The ones deleted earlier come last.
   for (const { change } of entries.slice(0, entries.length - deletedEarlier)) if (change) labels[change.label] = (labels[change.label] ?? 0) + 1;
   const subDoc = writeSubDoc(entries, settings, round, previous);
-  return { subDoc, round, entryCount: entries.length, deletedEarlier, labels, warnings, assignmentWarnings };
+  return { subDoc, round, entryCount: entries.length, deletedEarlier, labels, warnings: [...previousWarnings, ...warnings], assignmentWarnings };
 }
 
 /** Does the first half of createSubDoc, to show the lead what it would find while they fill in the settings. */
 export function checkSettings(input: CreateSubDocInput): SettingsCheck {
-  const { problems, assignmentWarnings } = prepare(input);
-  return { problems, assignmentWarnings };
+  const { problems, assignmentWarnings, previousWarnings } = prepare(input);
+  return { problems, assignmentWarnings, previousWarnings };
 }
 
 interface Prepared extends SettingsCheck {
@@ -83,12 +88,12 @@ function prepare({ draft, previousSubDoc, ...settings }: CreateSubDocInput): Pre
   // The sub doc is read first, so that a mix-up of the two files is explained by its own message.
   const previous = previousSubDoc && readSubDoc(previousSubDoc);
   const { footnotes, warnings } = readDraft(draft);
-  if (!previous) return { ...firstRound(footnotes, settings), warnings };
+  if (!previous) return { ...firstRound(footnotes, settings), warnings, previousWarnings: [] };
   const next = nextRound(footnotes, previous);
   return { ...next, settings: previous.record.settings, warnings: [...next.warnings, ...warnings], problems: [], assignmentWarnings: [] };
 }
 
-function firstRound(footnotes: Footnote[], { cc = [], qc = [], customFields = [], showFullSentence }: Omit<CreateSubDocInput, "draft">): Omit<Prepared, "warnings"> {
+function firstRound(footnotes: Footnote[], { cc = [], qc = [], customFields = [], showFullSentence }: Omit<CreateSubDocInput, "draft">): Omit<Prepared, "warnings" | "previousWarnings"> {
   const ccAssignments = new Assignments("CC", cc);
   const qcAssignments = new Assignments("QC", qc);
   const custom = readCustomFields(customFields);

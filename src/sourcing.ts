@@ -110,8 +110,9 @@ function widthsOf(cells: Element[]): [number, number] | undefined {
   return left > 0 && right > 0 ? [left, right] : undefined;
 }
 
-const cellsIn = (el: Element): Element[] => (isW(el, "tc") ? [el] : /^(?:sdt|sdtContent|customXml)$/.test(el.localName!) ? childElements(el).flatMap(cellsIn) : []);
-const blocksIn = (cell: Element) => childElements(cell).filter((el) => !isW(el, "tcPr"));
+/** The cells of a row, given each thing in it. */
+export const cellsIn = (el: Element): Element[] => (isW(el, "tc") ? [el] : /^(?:sdt|sdtContent|customXml)$/.test(el.localName!) ? childElements(el).flatMap(cellsIn) : []);
+export const blocksIn = (cell: Element) => childElements(cell).filter((el) => !isW(el, "tcPr"));
 
 export function trimBlanks(blocks: Element[]): Element[] {
   const first = blocks.findIndex((block) => !isBlank(block));

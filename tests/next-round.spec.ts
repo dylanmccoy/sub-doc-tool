@@ -106,7 +106,7 @@ test("names and dates that people filled in follow each source, and finished wor
   worked = sign(worked, 4, "Ana Lark", "Oct 6, 2026");
   worked = sign(worked, 6, "Flo Hart", "soon");
   const { subDoc, warnings } = next(worked, WAX, LAMPS, OILS);
-  expect(warnings).toEqual([]);
+  expect(warnings).toEqual(["These sign-offs have a date but count as unfinished: FN 3 (CC: “soon” isn't a date the tool can read). They are kept as they are."]);
   expect(signOffs(subDoc)).toEqual([
     ["FN 1 (was 3)", ["1 CC Flo Hart: soon", "1 QC Cy Fenn"]],
     ["FN 2 (was 1)", ["1 CC Di Reed: Oct 6, 2026", "1 QC Ben Moss"], ["1 CC Ana Lark", "1 QC Eli Voss"]],
@@ -278,7 +278,7 @@ test.describe("when it isn't certain which source a sign-off belongs to, the lea
 
   test("a row was deleted", () => {
     const { subDoc, warnings } = next(editEntries(signed(), (xml) => xml.replace(rowsOf(xml)[0]!, "")), LAMPS, OILS, WAX, ICE);
-    expect(warnings).toEqual(warning("FN 1"));
+    expect(warnings).toEqual([expect.stringMatching(/^The rows of these sources are gone: FN 1 \(BTL part 1 of 2\)\. /)]);
     expect(signOffs(subDoc)[0]).toEqual(["FN 1", ["1 CC Ana Lark", "1 QC Ben Moss"], ["1 CC Ana Lark", "1 QC Ben Moss"]]);
   });
 
@@ -327,7 +327,7 @@ test.describe("custom field text is carried over, or the lead is told where to l
     const second = next(typed(), OILS, ICE).subDoc;
     expect(topic(second)).toEqual(["Oil prices"]);
     const { warnings } = next(editEntries(second, (xml) => xml.replace(/_sd_f1_s1/, "gone").replace(/<w:tag w:val="sd:f1\.s1"\/>/, "")), OILS, ICE, WAX);
-    expect(warnings).toEqual([expect.stringMatching(/some may be missing or out of date: FN 1\.$/)]);
+    expect(warnings).toEqual([expect.stringMatching(/^The tool can't tell which row .*: FN 1\. /)]);
   });
 });
 
@@ -408,7 +408,12 @@ test("a sub doc that people edited in desktop Word can start a new round", () =>
   const previousSubDoc = readFileSync("tests/fixtures/worked-in.docx");
   const { footnotes } = readSubDoc(previousSubDoc).record;
   const { subDoc, warnings } = next(previousSubDoc, ...footnotes.map(({ atl, btl }) => `${atl} (all of it). | ${btl}`).reverse());
-  expect(warnings).toEqual([expect.stringMatching(/some may be missing or out of date: FN 3, FN 5, FN 6\.$/)]);
+  expect(warnings).toEqual([
+    expect.stringMatching(/^The tool can't tell which row .*: FN 3 \(BTL part 3 of 3\), FN 5\. /),
+    expect.stringMatching(/^Screenshots .* missing or were replaced: FN 3 \(BTL part 3 of 3\)\. /),
+    expect.stringMatching(/^Someone changed the ATL, BTL .*: FN 3, FN 6\. /),
+    expect.stringMatching(/some may be missing or out of date: FN 6\.$/),
+  ]);
   const [first] = readBack(subDoc, { hasSourcing: true }).find(({ heading }) => heading.startsWith("FN 6 (was 1)"))!.sources;
   // Its ATL changed.
   expect(first!.signOffs.map(({ round, job, who, date }) => [round, job, who, date].join(" "))).toEqual([

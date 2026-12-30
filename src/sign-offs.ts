@@ -41,6 +41,19 @@ const DATES = [
 /** Finished work has a name and a date. Anything more than a date can mean that it isn't done, such as "by Oct 15". */
 export const isDone = ({ name, date }: SignOff) => name !== "" && DATES.some((form) => form.test(date));
 
+/** What the tool adds to a date that it can't trust, so that it never counts as done in a later round either. */
+export const UPDATED = "(from a date that Word kept updating)";
+export const STRUCK_OUT = "(struck out)";
+
+/** Why a sign-off with a date isn't finished, in words for the lead. */
+export function whyNotDone(signOff: SignOff): string | undefined {
+  const { date } = signOff;
+  if (!date || isDone(signOff)) return undefined;
+  if (date.endsWith(UPDATED)) return "the date updates itself";
+  if (date.endsWith(STRUCK_OUT)) return "the date is crossed out";
+  return isDone({ ...signOff, name: "Anyone" }) ? "there is no name" : `“${date}” isn't a date the tool can read`;
+}
+
 /** Whether anyone has worked on a job since it was last asked for, by what they put in as its date. */
 export function isWorkedOn(signOffs: SignOff[], job: Job): boolean {
   const own = signOffs.filter((one) => one.job === job);

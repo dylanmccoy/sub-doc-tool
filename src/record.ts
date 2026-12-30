@@ -54,29 +54,31 @@ export const newRecord = (content: Omit<SubDocRecord, "format" | "toolVersion">)
   ...content,
 });
 
-/** Reads what recordToXml wrote. The lead sees the message if it can't be used. */
-export function readRecord(json: string): SubDocRecord {
+/** Reads what recordToXml wrote, or gives nothing if it is damaged. Only one from a newer version stops the lead. */
+export function readRecord(json: string): SubDocRecord | undefined {
   let record: Partial<SubDocRecord> | null = null;
   try {
     record = JSON.parse(json);
   } catch {
-    // Handled below, like a record that has the wrong contents.
+    return undefined;
   }
-  if (typeof record?.format !== "number") throw damagedRecord();
+  if (typeof record?.format !== "number") return undefined;
   if (record.format > FORMAT) {
     throw new LeadError(
       `This sub doc was made with a newer version of the tool (${record.toolVersion}). Use that version or a later one.`,
     );
   }
-  if (!Array.isArray(record.footnotes) || !record.settings) throw damagedRecord();
-  return record as SubDocRecord;
+  const isWhole = Array.isArray(record.footnotes) && record.footnotes.every((one) => one?.id && one.formats && Array.isArray(one.sources));
+  return isWhole && Array.isArray(record.settings?.customFields) && typeof record.round === "number" ? (record as SubDocRecord) : undefined;
 }
 
-const damagedRecord = () =>
-  new LeadError(
-    "The information this tool stored in this sub doc is damaged, so the tool can't use it. Select an earlier copy of " +
-      "the sub doc.",
-  );
+/** Whether a newer version of the tool made a sub doc that this one can still read. */
+export function isFromNewerVersion({ toolVersion }: SubDocRecord): boolean {
+  const numbersOf = (one: string) => one.split(".").map((part) => parseInt(part, 10) || 0);
+  const [theirs, own] = [numbersOf(String(toolVersion)), numbersOf(version)];
+  const at = theirs.findIndex((number, i) => number !== (own[i] ?? 0));
+  return at >= 0 && theirs[at]! > (own[at] ?? 0);
+}
 
 /** Only plain characters are left as they are, so that nothing Word does to text or XML can change the rest. */
 export const recordToXml = (record: SubDocRecord) => {

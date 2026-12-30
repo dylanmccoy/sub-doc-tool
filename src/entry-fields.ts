@@ -17,14 +17,17 @@ export const DELETED_PROOF = "This row had no screenshot when the footnote was d
 /** For a source whose row was deleted, or merged with another. */
 export const MISSING_PROOF =
   "The tool couldn't find this source's own row in the earlier sub doc. Look for its proof there, and in the other rows here. If there is none, paste the screenshot over this line.";
+/** For a footnote of a round whose sub doc had lost what the tool stored in it. */
+export const LOST_PROOF =
+  "The tool couldn't tell which sourcing belongs here. Look for it under “Unplaced” at the end. If there is none, paste the screenshot over this line.";
 /** Version 0.9.0 wrote these where it left out sourcing, and they stay true. */
 const EARLIER_PROOF = "Screenshots and notes from earlier rounds aren't in this file. Look in the earlier sub docs first. If there is no proof there, paste the screenshot over this line.";
 const EARLIER_DELETED_PROOF = "Screenshots and notes from earlier rounds aren't in this file. If there were any, they are in the earlier sub docs.";
 /** What a source's row says until someone pastes a screenshot. */
-export const PROOF_PROMPTS = [NO_PROOF, NEW_PROOF, MISSING_PROOF, DELETED_PROOF, EARLIER_PROOF, EARLIER_DELETED_PROOF];
+export const PROOF_PROMPTS = [NO_PROOF, NEW_PROOF, MISSING_PROOF, LOST_PROOF, DELETED_PROOF, EARLIER_PROOF, EARLIER_DELETED_PROOF];
 /** What a row says once its footnote is deleted, because nobody has to paste anything there now. A screenshot can be beside its notes. */
 export function deletedPrompt(prompt: string, hasObjectOnLeft = false): string | undefined {
-  if (prompt === MISSING_PROOF) return prompt;
+  if ([MISSING_PROOF, LOST_PROOF].includes(prompt)) return prompt;
   if (hasObjectOnLeft) return undefined;
   return [EARLIER_PROOF, EARLIER_DELETED_PROOF].includes(prompt) ? EARLIER_DELETED_PROOF : DELETED_PROOF;
 }
@@ -45,17 +48,19 @@ export const DELETED = {
 export const UNPLACED = {
   title: "Unplaced",
   about:
-    "People put these outside the entries of an earlier sub doc, such as in its index, so the tool can't tell which footnote they belong " +
-    "to. Move each one to its entry, or delete it.",
+    "The tool can't tell which footnote these belong to. People put them outside the entries of an earlier sub doc, or part of that " +
+    "sub doc was damaged. Move each one to its entry, or delete it.",
 };
 export const SECTIONS = [DELETED, UNPLACED];
-/** What version 0.9.0 wrote outside the entries in other words. Nobody typed it. */
+/** What earlier versions wrote outside the entries in other words. Nobody typed it. */
 export const EARLIER_WORDS = [
   "Don't use this sub doc for real work yet. This version of the tool doesn't carry over screenshots, notes or sub doc comments from " +
     "earlier rounds, so keep the earlier sub docs. It also can't recognize a footnote that was edited: its old version is " +
     "labeled Deleted and its new version is labeled New.",
   "The tool found no match for these footnotes in a later draft. Each one has the number it had before. A footnote that was " +
     "edited is here too, because this version of the tool can't recognize it yet. Its new version has an entry of its own.",
+  "People put these outside the entries of an earlier sub doc, such as in its index, so the tool can't tell which footnote they belong " +
+    "to. Move each one to its entry, or delete it.",
 ];
 
 /** The link at the end of every heading. */
@@ -74,6 +79,9 @@ export function headingParts(footnote: Pick<RecordedFootnote, "number" | "change
   const { previousNumber = number, label, reason } = change;
   return [`${nameOf(footnote)}${previousNumber === number ? "" : ` (was ${previousNumber})`}`, label, reason];
 }
+
+/** The name of the entry in a heading, such as "FN 4 (was 3)", also when someone changed its spaces. */
+export const nameInHeading = (heading: string) => /^(?:Old )?FN \d+(?: \(was \d+\))?(?=\s|$)/.exec(heading)?.[0] ?? heading.split(HEADING_GAP)[0]!;
 
 export interface ToolField {
   /** What kind of field it is, in every round and row. */

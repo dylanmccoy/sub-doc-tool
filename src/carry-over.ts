@@ -1,14 +1,18 @@
 import type { Element } from "@xmldom/xmldom";
-import { ENTRY_BOOKMARK } from "./bookmarks";
+import { unwrap } from "./accept-changes";
+import { ENTRY_BOOKMARK, INDEX } from "./bookmarks";
 import { cutWords, explain, isBlank, trimWords, wordsOf } from "./edit-paragraph";
 import { NO_CONTENT, type AddedRow, type Entry, type EntrySource, type PartOfBtl } from "./entry";
-import { BACK_TO_INDEX, HEADING_GAP, headingParts, MISSING_PROOF, NOTES } from "./entry-fields";
+import { addDamage, describeDamage, type Damage } from "./damage";
+import { BACK_TO_INDEX, EARLIER_WORDS, HEADING_GAP, headingParts, MISSING_PROOF, nameInHeading, NOTES, SECTIONS, UNPLACED } from "./entry-fields";
 import { NONE } from "./index-page";
+import { isDeleted } from "./labels";
+import type { SourceIds } from "./markers";
 import type { RecordedFootnote, RecordedSource } from "./record";
-import { JOBS, toSignOff } from "./sign-offs";
-import { takeContent, trimBlanks } from "./sourcing";
+import { isDone, JOBS, toSignOff, type SignOff } from "./sign-offs";
+import { blocksIn, cellsIn, takeContent, trimBlanks } from "./sourcing";
 import { DRAWING, type Content, type StoredRow, type SubDoc } from "./sub-doc-reader";
-import { attr, childElements, elements, findW, isW, type WordFile } from "./word-file";
+import { attr, childElements, elements, findW, isW, valOf, W, type WordFile } from "./word-file";
 import { wordsIn } from "./words";
 
 /** What people put in the previous sub doc outside its entries, and what it takes to copy anything from it. */
@@ -31,8 +35,20 @@ interface Section {
   footnoteId?: string;
   /** Someone copied the whole entry of that footnote. */
   isCopy?: boolean;
+  /** The part for unplaced things of an earlier round. */
+  isUnplaced?: boolean;
   blocks: Element[];
 }
+
+/** A row of an entry, or something outside the rows. */
+interface Step {
+  block: Element;
+  /** The row, with the source it is certainly the own row of. */
+  row?: { element: Element; stored: StoredRow; own?: SourceIds };
+}
+
+/** Where something without a marker belongs. When it can be for either of two footnotes, it is for neither. */
+type Owner = { footnoteId?: string; between?: [string | undefined, string | undefined] };
 
 /**
  * Finds where everything that people put in the previous sub doc belongs in the next one. A row with a marker goes with its
@@ -47,14 +63,25 @@ export class CarryOver {
   private readonly addedBelow = new Map<string, AddedRow[]>();
   private readonly around = new Map<string, Around>();
   private readonly unclear = new Set<string>();
+  private readonly damage: Damage = {};
+  /** The footnotes that a row without any marker can be for. */
+  private readonly unidentified = new Set<string>();
+  /** The footnotes that still have a heading, and whether there are rows below it. */
+  private readonly headings = new Map<string, { hasRows: boolean }>();
 
   constructor(private readonly subDoc: SubDoc) {
     const { record, stored } = subDoc;
     this.previous = { file: stored.file, footnoteIds: record.footnotes.map(({ id }) => id), unplaced: [], unplacedScreenshots: [], bookmarked: new Map() };
+    if (subDoc.isRecordLost) {
+      this.keepEverything();
+      return;
+    }
     this.findOwnRows();
     for (const [id, one] of this.own) this.ownContent.set(id, this.take(one, true));
-    for (const section of this.sections()) this.readSection(section);
+    const sections = this.sections();
+    for (const section of sections) this.readSection(section);
     this.settleSplits();
+    this.findDamage();
 
     for (const [, { row, oddLines }] of stored.rows) if (oddLines.length > 0) this.addUnclear(row);
     for (const [id, [, stored]] of this.own) {
@@ -64,7 +91,55 @@ export class CarryOver {
       if (isMissing && stored.row.otherText.some((line) => line !== DRAWING)) this.addUnclear(stored.row);
     }
     for (const footnote of record.footnotes) {
-      if (!footnote.sources.every(({ id }) => this.hasEveryJob(id))) this.unclear.add(headingParts(footnote)[0]);
+      const rows = [...(this.around.get(footnote.id)?.added ?? []), ...footnote.sources.flatMap(({ id }) => this.addedBelow.get(id) ?? [])];
+      const isSignOffGone = missingWork(footnote.added?.signOffs ?? [], rows.flatMap(({ signOffs }) => signOffs)).length > 0;
+      const isUnclear = ({ id, signOffs = [] }: RecordedSource) => {
+        const own = this.own.get(id)?.[1].row;
+        return own && (!this.hasEveryJob(id) || missingWork(signOffs, own.signOffs).length > 0);
+      };
+      if (isSignOffGone || footnote.sources.some(isUnclear)) this.unclear.add(headingParts(footnote)[0]);
+    }
+  }
+
+  /**
+   * Without the record, nothing shows what the tool wrote and what people did. So everything that was in the file stays
+   * together, and none of it looks like a part of the new sub doc.
+   */
+  private keepEverything(): void {
+    const { stored, record } = this.subDoc;
+    const isAboutText = (block: Element) => isW(block, "p") && [...SECTIONS.map(({ about }) => about), ...EARLIER_WORDS].includes(wordsOf(block).trim());
+    for (const block of childElements(stored.body)) {
+      if (isW(block, "sectPr") || isAboutText(block)) continue;
+      const copy = block.cloneNode(true) as Element;
+      for (const link of elements(copy, "hyperlink")) if (isToolLink(link)) unwrap(link);
+      for (const p of [copy, ...elements(copy, "p")].filter((el) => isW(el, "p") && /^Heading/.test(valOf(findW(el, "pPr"), "pStyle") ?? ""))) {
+        p.removeChild(findW(p, "pPr")!);
+        const at = wordsOf(p).lastIndexOf(BACK_TO_INDEX);
+        if (at >= 0) cutWords(p, at, at + BACK_TO_INDEX.length);
+        if (!isBlank(p)) explain(p, `Heading in round ${record.round}: `);
+      }
+      this.place([copy], undefined, false, [block]);
+    }
+  }
+
+  private findDamage(): void {
+    const { record, stored } = this.subDoc;
+    const isSeen = new Set([...stored.rows.values()].flatMap(({ row }) => row.markers.map(({ sourceId }) => sourceId)));
+    for (const { row, shown } of stored.rows.values()) if (row.markers.length === 0) shown.forEach(({ sourceId }) => isSeen.add(sourceId));
+    for (const footnote of record.footnotes) {
+      const name = headingParts(footnote)[0];
+      if (!this.headings.has(footnote.id)) {
+        const isGone = !this.unidentified.has(footnote.id) && !footnote.sources.some(({ id }) => this.own.has(id) || isSeen.has(id));
+        addDamage(this.damage, isGone ? "entries" : "headings", name);
+        if (isGone) continue;
+      }
+      footnote.sources.forEach(({ id }, i) => {
+        const part = footnote.sources.length > 1 ? `${name} (BTL part ${i + 1} of ${footnote.sources.length})` : name;
+        const own = this.own.get(id)?.[1];
+        if (!own) return addDamage(this.damage, isSeen.has(id) || this.unidentified.has(footnote.id) ? "unclearRows" : "missingRows", part);
+        const isSplit = this.ownContent.get(id)!.content.parts.length > 0;
+        if (own.missingLines.some(({ field, ids }) => ids.sourceId === id && (field !== "BTL part" || !isSplit))) addDamage(this.damage, "edits", name);
+      });
     }
   }
 
@@ -87,7 +162,7 @@ export class CarryOver {
     const holdsParts = (el: Element) => /^(?:sdt|sdtContent|customXml)$/.test(el.localName!) && elements(el, "*").some((one) => rows.has(one) || starts.has(one));
     const visit = (el: Element): void => {
       if (holdsParts(el)) return childElements(el).forEach(visit);
-      if (starts.has(el)) sections.push({ start: el, footnoteId: starts.get(el)!.footnoteId, blocks: [] });
+      if (starts.has(el)) sections.push({ start: el, footnoteId: starts.get(el)!.footnoteId, isUnplaced: starts.get(el)!.title === UNPLACED.title, blocks: [] });
       else if (!isW(el, "sectPr")) sections.at(-1)!.blocks.push(el);
     };
     childElements(body).forEach(visit);
@@ -97,12 +172,26 @@ export class CarryOver {
       if (isEntry && !section.footnoteId) {
         // Its heading was copied or typed over. The rows show whose it is, unless they were copied too.
         const sectionRows = section.blocks.flatMap((block) => this.rowsIn(block)).map(([, stored]) => stored);
-        const [marked] = sectionRows.flatMap(({ row }) => row.markers.filter(({ isCopy }) => !isCopy));
-        const [copied] = sectionRows.flatMap(({ row, shown }) => [...row.markers, ...shown]);
+        // Rows from another article's sub doc can have the IDs of other footnotes, or ones that this sub doc doesn't have.
+        const known = new Map(this.subDoc.record.footnotes.map((footnote) => [footnote.id, headingParts(footnote)[0]]));
+        const [marked] = sectionRows.flatMap(({ row }) => row.markers.filter(({ isCopy, footnoteId }) => !isCopy && known.has(footnoteId)));
+        const heading = starts.get(section.start!)!.heading!;
+        const [copied] = sectionRows.flatMap(({ row, shown }) => [...shown, ...row.markers.filter(({ footnoteId }) => known.get(footnoteId) === nameInHeading(heading))]);
         section.footnoteId = marked && !hasHeading.has(marked.footnoteId) ? marked.footnoteId : above;
-        if (!marked && copied) [section.footnoteId, section.isCopy] = [copied.footnoteId, true];
-      }
-      if (isEntry && !section.isCopy) above = section.footnoteId;
+        // A heading that only lost its hidden bookmark is still there.
+        const expected = this.subDoc.record.footnotes.find(({ id }) => id === section.footnoteId);
+        const isWhole = expected && headingParts(expected).filter(Boolean).join(HEADING_GAP) === heading;
+        if (marked && isWhole) this.headings.set(expected.id, { hasRows: true });
+        if (!marked && copied) {
+          [section.footnoteId, section.isCopy] = [copied.footnoteId, true];
+          addDamage(this.damage, "copies", this.nameOf(copied.footnoteId));
+        } else if (!marked && sectionRows.length > 0) {
+          // Nothing shows which entry this is, or was.
+          section.footnoteId = undefined;
+          sectionRows.forEach(({ row }) => addDamage(this.damage, "unplacedRows", nameIn(row.heading)));
+        }
+      } else if (isEntry && !starts.get(section.start!)!.isEmptied) this.headings.set(section.footnoteId!, { hasRows: section.blocks.some((block) => this.rowsIn(block).length > 0) });
+      if (isEntry && !section.isCopy) above = section.footnoteId ?? above;
       for (const mark of [section.start, ...section.blocks].flatMap((block) => (block ? elements(block, "bookmarkStart") : []))) {
         if (section.footnoteId) this.previous.bookmarked.set((attr(mark, "name") ?? "").toLowerCase(), section.footnoteId);
       }
@@ -112,41 +201,96 @@ export class CarryOver {
 
   private rowsIn = (block: Element) => (isW(block, "tbl") ? elements(block, "tr").flatMap((el): [Element, StoredRow][] => (this.subDoc.stored.rows.has(el) ? [[el, this.subDoc.stored.rows.get(el)!]] : [])) : []);
 
-  private readSection({ start, footnoteId, isCopy, blocks }: Section): void {
-    const { starts, added } = this.subDoc.stored;
-    const hasHeading = new Set([...starts.values()].map((one) => one.footnoteId));
-    const isSources = ([, { row, signOffTables, shown }]: [Element, StoredRow]) => row.markers.length + signOffTables.length + shown.length > 0;
+  private readSection(section: Section): void {
+    const { start, footnoteId, isCopy, isUnplaced, blocks } = section;
+    const { added } = this.subDoc.stored;
+    const ownOf = (element: Element, { row }: StoredRow) => row.markers.find(({ sourceId }) => this.own.get(sourceId)?.[0] === element);
+    const isSources = ([element, stored]: [Element, StoredRow]) =>
+      isUnplaced ? ownOf(element, stored) !== undefined : stored.row.markers.length + stored.signOffTables.length + stored.shown.length > 0;
     const tables = blocks.filter((block) => this.rowsIn(block).length > 0);
     const withSources = tables.filter((table) => this.rowsIn(table).some(isSources));
     // The first table is the entry's, even if everything in it was cleared. People can put more tables below it.
     const own = new Set(withSources.length > 0 || !footnoteId ? withSources : tables.slice(0, 1));
 
-    let current = footnoteId;
-    let sourceAbove = isCopy ? this.subDoc.record.footnotes.find(({ id }) => id === footnoteId)?.sources.at(-1)?.id : undefined;
-    let isBelow = isCopy ?? false;
-    if (start && added.has(start)) this.place([this.headingWords(start)], current, isBelow, [start]);
-    for (const block of blocks) {
-      if (own.has(block)) {
-        for (const [element, stored] of this.rowsIn(block)) {
-          const marker = stored.row.markers.find(({ sourceId }) => this.own.get(sourceId)?.[0] === element);
-          // When a heading was deleted, its rows are under the one above.
-          const owner = marker && !hasHeading.has(marker.footnoteId) ? marker.footnoteId : footnoteId;
-          if (marker) {
-            if (owner !== current || !footnoteId) [current, sourceAbove] = [owner ?? marker.footnoteId, undefined];
-            if (marker.footnoteId === current) sourceAbove = marker.sourceId;
-          } else this.addRow(this.take([element, stored], false), current, sourceAbove, element);
+    if (start && added.has(start)) this.place([this.headingWords(start)], footnoteId, isCopy ?? false, [start]);
+    const steps = blocks.flatMap((block): Step[] => (own.has(block) ? this.rowsIn(block).map(([element, stored]) => ({ block, row: { element, stored, own: ownOf(element, stored) } })) : [{ block }]));
+    let above: SourceIds | undefined;
+    let copiedFrom = isCopy ? this.subDoc.record.footnotes.find(({ id }) => id === footnoteId)?.sources.at(-1)?.id : undefined;
+    const isBelow = (at: number) => isCopy || steps.slice(0, at).some(({ row }) => row);
+    steps.forEach(({ block, row }, at) => {
+      if (row?.own) {
+        above = row.own;
+        copiedFrom = undefined;
+        if (above.footnoteId !== footnoteId && this.headings.has(above.footnoteId)) addDamage(this.damage, "movedRows", this.nameOf(above.footnoteId));
+        return;
+      }
+      const owner = this.ownerOf(steps, at, above?.footnoteId, section);
+      if (row) {
+        const taken = this.take([row.element, row.stored], false);
+        const isUnknown = taken.shown.length === 0 && row.stored.row.markers.length === 0;
+        if (isUnknown) for (const id of owner.between ?? [owner.footnoteId]) if (id) this.unidentified.add(id);
+        const shown = owner.between?.find((id) => taken.shown.some(({ sourceId }) => this.footnoteOf(sourceId)?.id === id));
+        const belongsTo = shown ?? owner.footnoteId;
+        if (belongsTo) this.addRow(taken, belongsTo, copiedFrom ?? (above?.footnoteId === belongsTo ? above.sourceId : undefined));
+        else {
+          const inCells = childElements(row.element).flatMap(cellsIn).flatMap(blocksIn);
+          if (owner.between) addDamage(this.damage, "unplacedRows", owner.between.map((id) => this.nameOf(id)).join(" or "));
+          this.placeBetween(inCells, owner, [row.element]);
         }
-        isBelow = true;
+      } else if (footnoteId || above) {
+        if (owner.footnoteId) this.place([block], owner.footnoteId, isBelow(at));
+        else this.placeBetween([block], owner);
+      } else {
+        const lines = elements(block, "p").filter((p) => !isBlank(p));
+        const isPeoples = isW(block, "tbl") ? this.rowsIn(block).length > 0 || lines.every((p) => added.has(p)) : [block, ...lines].some((p) => added.has(p));
+        if (isPeoples) this.place([block], undefined, false);
+        else for (const p of lines.filter((one) => added.has(one))) this.placeFromIndex(p);
       }
-      if (footnoteId) {
-        if (!own.has(block)) this.place([block], current, isBelow);
-        continue;
-      }
-      const lines = elements(block, "p").filter((p) => !isBlank(p));
-      const isPeoples = isW(block, "tbl") ? this.rowsIn(block).length > 0 || lines.every((p) => added.has(p)) : [block, ...lines].some((p) => added.has(p));
-      if (isPeoples && !own.has(block)) this.place([block], undefined, false);
-      else for (const p of lines.filter((one) => added.has(one))) this.placeFromIndex(p);
+    });
+  }
+
+  /** Someone moved a row to the entry of another footnote, and its own entry is still there. */
+  private isGuest = (footnoteId: string, host: string | undefined) => footnoteId !== host && (this.headings.get(footnoteId)?.hasRows ?? false);
+
+  /**
+   * Whose something without a marker is: what is above and below it shows that, unless a heading is missing there. The
+   * one above is the last source's row, or else the heading.
+   */
+  private ownerOf(steps: Step[], at: number, above: string | undefined, { footnoteId: host, isCopy }: Section): Owner {
+    if (isCopy) return { footnoteId: host };
+    const isRow = steps[at]!.row !== undefined;
+    const idsBelow = steps.slice(at + 1).flatMap(({ row }) => row?.own?.footnoteId ?? []);
+    const isAboveGuest = above !== undefined && this.isGuest(above, host);
+    const from = above === undefined || (isAboveGuest && !isRow) ? host : above;
+    if (from !== undefined && idsBelow[0] === from) return { footnoteId: from };
+    const base = isAboveGuest || (from !== undefined && from !== host && this.headings.has(from)) ? host : from;
+    const below = idsBelow.find((id) => !this.isGuest(id, host)) ?? this.vanishedAfter(base) ?? base;
+    return below === from ? { footnoteId: from } : { between: [from, below] };
+  }
+
+  /** The next footnote, if neither its heading nor any row of it was found, so that what is left of it can be here. */
+  private vanishedAfter(footnoteId: string | undefined): string | undefined {
+    const { footnotes } = this.subDoc.record;
+    const at = footnotes.findIndex(({ id }) => id === footnoteId);
+    const next = at < 0 ? undefined : footnotes[at + 1];
+    if (!next || isDeleted(next) !== isDeleted(footnotes[at]!) || this.headings.has(next.id)) return undefined;
+    return next.sources.some(({ id }) => this.own.has(id)) ? undefined : next.id;
+  }
+
+  private placeBetween(blocks: Element[], { between = [undefined, undefined] }: Owner, storedIn = blocks): void {
+    if (blocks.every(isBlank)) return;
+    const [above, below] = between.map((id) => id && this.nameOf(id));
+    if (above && below) {
+      const paragraph = this.subDoc.stored.body.ownerDocument!.createElementNS(W, "w:p");
+      this.previous.unplaced.push(explain(paragraph, `This was between ${above} and ${below} in round ${this.subDoc.record.round}, where a heading is missing or a row was moved:`));
     }
+    this.place(blocks, undefined, false, storedIn);
+  }
+
+  private footnoteOf = (sourceId: string) => this.subDoc.record.footnotes.find(({ sources }) => sources.some(({ id }) => id === sourceId));
+  private nameOf(footnoteId: string | undefined): string {
+    const footnote = this.subDoc.record.footnotes.find(({ id }) => id === footnoteId);
+    return footnote ? headingParts(footnote)[0] : "text outside the entries";
   }
 
   private take([element, stored]: [Element, StoredRow], isOwnRow: boolean): AddedRow {
@@ -156,10 +300,9 @@ export class CarryOver {
     return { content, signOffs: stored.row.signOffs, shown: [...shown].map(([sourceId, fields]) => ({ sourceId, fields })) };
   }
 
-  private addRow(row: AddedRow, footnoteId: string | undefined, sourceAbove: string | undefined, element: Element): void {
+  private addRow(row: AddedRow, footnoteId: string, sourceAbove: string | undefined): void {
     if (sourceAbove) this.addedBelow.set(sourceAbove, [...(this.addedBelow.get(sourceAbove) ?? []), row]);
-    else if (footnoteId) this.aroundOf(footnoteId).added.push(row);
-    else this.place(childElements(element).flatMap((cell) => childElements(cell)).filter((el) => !isW(el, "tcPr")), undefined, false);
+    else this.aroundOf(footnoteId).added.push(row);
   }
 
   private aroundOf(footnoteId: string): Around {
@@ -228,7 +371,8 @@ export class CarryOver {
     const { signOffs, content } = this.ownContent.get(id) ?? { signOffs: [], content: { ...NO_CONTENT, prompt: MISSING_PROOF } };
     const { round } = this.subDoc.record;
     const original = written ?? [...toSignOff(round, "CC", cc), ...toSignOff(round, "QC", qc)];
-    return { signOffs: [...signOffs, ...original.filter(({ job }) => !signOffs.some((one) => one.job === job))], content, added: this.addedBelow.get(id) ?? [] };
+    // Finished work stays as history, even if someone deleted its line.
+    return { signOffs: [...missingWork(original, signOffs), ...signOffs, ...original.filter((one) => !isDone(one) && !signOffs.some(({ job }) => job === one.job))], content, added: this.addedBelow.get(id) ?? [] };
   }
 
   /** Where someone left only some of a part of the BTL, the row shows the whole part and their line, unless other rows have the rest. */
@@ -280,7 +424,7 @@ export class CarryOver {
       const known = record.footnotes.map((footnote) => headingParts(footnote)[0]).filter((name) => names.has(name));
       return [...new Set([...known, ...names])].join(", ");
     };
-    const warnings: string[] = [];
+    const warnings = describeDamage(this.subDoc, this.damage);
     if (this.unclear.size > 0) {
       warnings.push(
         `The tool wasn't certain about every sign-off and custom field in the round ${record.round} sub doc. Compare these entries with it, because ` +
@@ -288,7 +432,7 @@ export class CarryOver {
       );
     }
     if (this.previous.unplaced.length > 0) {
-      warnings.push("Some things that people put outside the entries are under “Unplaced” at the end of the new sub doc. Someone has to move them to their entries.");
+      warnings.push("The tool can't tell where some things belong. They go under “Unplaced” at the end of the new sub doc, and someone has to move them to their entries.");
     }
     if (stored.pageWords.length > 0) {
       warnings.push(`Words in the header or footer of the round ${record.round} sub doc's pages aren't carried over: ${stored.pageWords.map((words) => `“${words}”`).join(", ")}.`);
@@ -300,7 +444,23 @@ export class CarryOver {
   }
 }
 
-const nameIn = (heading: string) => heading.split(HEADING_GAP)[0] || "text outside the entries";
+const isToolLink = (link: Element) => {
+  const anchor = attr(link, "anchor") ?? "";
+  return anchor === INDEX || ENTRY_BOOKMARK.test(anchor);
+};
+
+/** The finished sign-offs that were there when the round started and whose lines are gone. A changed name or date is a correction. */
+function missingWork(before: SignOff[], now: SignOff[]): SignOff[] {
+  const keyOf = ({ round, job }: SignOff) => `${round} ${job}`;
+  const isSame = (a: SignOff, b: SignOff) => keyOf(a) === keyOf(b) && a.name === b.name && a.date === b.date;
+  return [...new Set(before.map(keyOf))].flatMap((key) => {
+    const count = (some: SignOff[]) => some.filter((one) => keyOf(one) === key).length;
+    const gone = before.filter((one) => keyOf(one) === key && isDone(one) && !now.some((other) => isSame(one, other)));
+    return gone.slice(0, Math.max(count(before) - count(now), 0));
+  });
+}
+
+const nameIn = (heading: string) => nameInHeading(heading) || "text outside the entries";
 
 /** A copy of a paragraph that looks like normal text, wherever it was. */
 function withoutSettings(paragraph: Element): Element {

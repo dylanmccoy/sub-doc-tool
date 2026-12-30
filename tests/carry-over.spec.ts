@@ -4,10 +4,10 @@ import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { createSubDoc } from "../src/create-sub-doc";
 import { readSubDoc } from "../src/sub-doc-reader";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
+import { addFiles, both, editRow, picture, prove, REL, ROW, screenshots, sign, type } from "./support/edit-rows";
 import { editBody, editEntries, editPart } from "./support/edit-word";
 import { NOBODY, readBack, readIndexTable } from "./support/read-back";
 import { findDamage, readPictures, readWords } from "./support/sourcing";
-import { stripes } from "./worked-in/sub-doc";
 
 const draftOf = (...footnotes: string[]) => {
   const parts = footnotes.map((one) => one.split(" | ") as [string, string]);
@@ -23,49 +23,6 @@ const NO_PROOF = "No proof yet. Paste the screenshot over this line.";
 const round1 = (...footnotes: string[]) =>
   createSubDoc({ draft: draftOf(...(footnotes.length > 0 ? footnotes : [LAMPS, OILS])), cc: [{ person: "Ana Lark", footnotes: "1" }], customFields: ["Topic"] }).subDoc;
 const next = (previousSubDoc: Uint8Array, ...footnotes: string[]) => createSubDoc({ draft: draftOf(...footnotes), previousSubDoc });
-
-const ROW = /<w:tr><w:trPr><w:cantSplit\/><\/w:trPr>.*?(?=<w:tr><w:trPr><w:cantSplit\/>|<\/w:tbl><w:p><w:pPr><w:pStyle w:val="Heading2"\/>|<\/w:tbl><w:sectPr|<\/w:tbl><w:p><w:r><w:t>below)/gs;
-/** Changes one row of the entries. */
-const editRow = (subDoc: Uint8Array, nth: number, edit: (row: string) => string) =>
-  editEntries(subDoc, (xml) => {
-    let at = -1;
-    return xml.replace(ROW, (row) => (++at === nth ? edit(row) : row));
-  });
-/** Puts XML in the place of the line that asks for a screenshot. */
-const prove = (xml: string) => (row: string) => row.replace(/<w:p><w:pPr><w:pStyle w:val="NoProof"\/><\/w:pPr>.*?<\/w:p>/s, () => xml);
-/** Types right after the name of a field. */
-const type = (field: string, runs: string, more = "") => (row: string) =>
-  row.replace(new RegExp(`(>${field}</w:t></w:r><w:r><w:t xml:space="preserve"> {2}</w:t></w:r>)</w:p>`), (_, start: string) => `${start}${runs}</w:p>${more}`);
-/** Fills in every name and date of a row. */
-const sign = (name: string, date: string) => (row: string) =>
-  row.replace(/<w:sdt><w:sdtPr><w:id w:val="\d+"\/>(?:<w:showingPlcHdr\/>)?(<w:text\/>|<w:date>).*?<\/w:sdt>/gs, (_, kind: string) => t(kind === "<w:text/>" ? name : date));
-const both = (...edits: ((row: string) => string)[]) => (row: string) => edits.reduce((left, edit) => edit(left), row);
-
-interface Shown {
-  crop?: string;
-  turn?: number;
-}
-const picture = (linkId: string, width: number, height: number, { crop = "", turn = 0 }: Shown = {}) =>
-  `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${width}" cy="${height}"/><wp:docPr id="1" name="Picture 1"/><a:graphic>` +
-  `<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name=""/><pic:cNvPicPr/></pic:nvPicPr>` +
-  `<pic:blipFill><a:blip r:embed="${linkId}"/>${crop && `<a:srcRect ${crop}/>`}<a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm${turn ? ` rot="${turn}"` : ""}><a:off x="0" y="0"/>` +
-  `<a:ext cx="${width}" cy="${height}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
-
-const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-/** Adds files with links to them from the document. A link to the web has no contents. */
-function addFiles(subDoc: Uint8Array, added: Record<string, { type: string; target: string; contents?: Uint8Array; contentType?: string }>): Uint8Array {
-  const parts = unzipSync(subDoc);
-  const insert = (name: string, end: string, xml: string) => (parts[name] = new Uint8Array(strToU8(strFromU8(parts[name]!).replace(end, () => xml + end))));
-  for (const [id, { type: kind, target, contents, contentType }] of Object.entries(added)) {
-    insert("word/_rels/document.xml.rels", "</Relationships>", `<Relationship Id="${id}" Type="${REL}/${kind}" Target="${target}"${contents ? "" : ' TargetMode="External"'}/>`);
-    if (!contents) continue;
-    parts[`word/${target}`] = new Uint8Array(contents);
-    if (contentType) insert("[Content_Types].xml", "</Types>", `<Override PartName="/word/${target}" ContentType="${contentType}"/>`);
-  }
-  return zipSync(parts);
-}
-const screenshots = (subDoc: Uint8Array, ...seeds: number[]) =>
-  addFiles(subDoc, Object.fromEntries(seeds.map((seed) => [`rIdShot${seed}`, { type: "image", target: `media/shot${seed}.png`, contents: stripes(seed).bytes, contentType: "image/png" }])));
 
 const sourcesOf = (subDoc: Uint8Array, heading: string) => readBack(subDoc, { hasSourcing: true }).find((entry) => entry.heading.startsWith(heading))!.sources;
 const xmlOf = (subDoc: Uint8Array, part = "word/document.xml") => strFromU8(unzipSync(subDoc)[part]!);
@@ -193,7 +150,7 @@ test.describe("rows that people added or split off", () => {
       return xml.replace(first + second, () => `${a[1]}${a[2]}${b[2]}${a[3]}${a[4]}${b[4]}</w:tc></w:tr>`);
     });
     const { subDoc, warnings } = next(before, LAMPS, OILS, ICE);
-    expect(warnings).toEqual([expect.stringMatching(/some may be missing or out of date: FN 1\.$/)]);
+    expect(warnings).toEqual([expect.stringMatching(/^The tool can't tell which row .*: FN 1 \(BTL part 1 of 2\), FN 1 \(BTL part 2 of 2\)\. /)]);
     const words = readWords(subDoc).join("\n");
     for (const note of ["Note one", "Note two"]) expect(words).toContain(note);
     expect(findDamage(subDoc)).toEqual([]);
@@ -478,7 +435,7 @@ test("a link that someone made to an entry's heading goes to where that entry is
 
 test("a source whose row is gone says where its proof may be", () => {
   const { subDoc, warnings } = next(editRow(round1(), 1, () => ""), LAMPS, OILS, ICE);
-  expect(warnings).toEqual([expect.stringMatching(/some may be missing or out of date: FN 1\.$/)]);
+  expect(warnings).toEqual([expect.stringMatching(/^The rows of these sources are gone: FN 1 \(BTL part 2 of 2\)\. /)]);
   expect(sourcesOf(subDoc, "FN 1")[1]!.proof).toEqual([expect.stringMatching(/^The tool couldn't find this source's own row in the earlier sub doc\./)]);
 });
 
