@@ -7,7 +7,7 @@ import { matchFootnotes } from "./matcher";
 import { Meanings } from "./meaning";
 import { hasPlaceholder } from "./placeholders";
 import { matchSources, type SourceMatches } from "./source-matcher";
-import { citesItself, refersToEarlier } from "./sources";
+import { citesItself, PREVIOUS_SOURCE, refersToEarlier } from "./sources";
 
 export interface Comparison {
   /** One for each footnote of the new draft, in order. */
@@ -19,6 +19,8 @@ export interface Comparison {
     citesAnother?: boolean;
     /** Which of its sources are the ones that its footnote in the previous round had. */
     sources?: SourceMatches;
+    /** For each source of the new draft, in order: whether it needs new CC and QC sign-offs. */
+    needsNewSignOffs: boolean[];
     /** For a new footnote: the place in the previous round of a deleted one that it may be an edited version of. */
     possible?: number;
   }[];
@@ -50,20 +52,26 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
     return same.length === 0 ? "none" : same.every(isMatched) ? "matched" : "unclear";
   };
   return {
-    footnotes: now.map(({ btl }, n) => {
+    footnotes: now.map(({ btl, sources: ownSources }, n) => {
       const previous = previousOf.get(n);
-      if (previous !== undefined) return { previous, change: changes.describe(previous, n, hasColorHistory), sources: sourcesOf(previous, n), ...(citesAnother.has(n) && { citesAnother: true }) };
+      if (previous !== undefined) {
+        const change = changes.describe(previous, n, hasColorHistory);
+        const sources = sourcesOf(previous, n);
+        const needsNewSignOffs = changes.needsNewSignOffs(previous, n, change, sources, hasColorHistory);
+        return { previous, change, sources, needsNewSignOffs, ...(citesAnother.has(n) && { citesAnother: true }) };
+      }
+      const needsNewSignOffs = ownSources.map(() => true);
       const maybe = possiblePreviousOf.get(n);
       if (maybe !== undefined) {
         const reason = `Added, moved or edited in ${current}. It may be old footnote ${before[maybe]!.number}, under “${DELETED_TITLE}”`;
-        return { possible: maybe, change: { label: "New", reason } };
+        return { possible: maybe, change: { label: "New", reason }, needsNewSignOffs };
       }
       const reason = {
         none: `Added or edited in ${current}. No footnote in ${then} has the same text`,
         matched: `Added in ${current}. Each footnote in ${then} with the same text matches another one`,
         unclear: `Added or moved in ${current}. A footnote in ${then} has the same text, but it isn't clear that it's this one`,
       }[sameText(btl, before, (b) => matches.has(b))];
-      return { change: { label: "New", reason } };
+      return { change: { label: "New", reason }, needsNewSignOffs };
     }),
     deleted: before.flatMap(({ number, btl }, previous) => {
       if (matches.has(previous)) return [];
@@ -91,7 +99,15 @@ export function divideLike(sources: FormattedText[], { btl, formats }: Pick<Foot
 /** Works out what changed about footnotes that are in both rounds. */
 class Differences {
   /** For each footnote, what may be a different source now, although the words for it are the same. */
-  private readonly mayCiteAnother: { notes: number[]; neighbor: boolean; previousSource: boolean }[] = [];
+  private readonly mayCiteAnother: {
+    notes: number[];
+    neighbor: boolean;
+    previousSource: boolean;
+    sentenceNotes: number[];
+    sentenceNeighbor: boolean;
+    btlNotes: number[];
+    btlNeighbor: boolean;
+  }[] = [];
 
   constructor(
     private readonly before: Footnote[],
@@ -105,16 +121,20 @@ class Differences {
     now.forEach((footnote, n) => {
       const b = previousOf.get(n);
       const textOf = ({ btl, fullSentence }: Footnote) => `${btl}\n${fullSentence}`;
-      const text = textOf(footnote);
       const isEdited = b !== undefined && before[b]!.btl !== footnote.btl;
       // A number that is new in the text is part of what was edited.
       const notesBefore = b === undefined ? undefined : new Set(mentionedFootnotes(textOf(before[b]!)));
-      const notes = mentionedFootnotes(text).filter((number) => (notesBefore?.has(number) ?? true) && !this.isSameNote(number));
-      const neighbor = mentionedNeighbors(text).some((steps) => b === undefined || !this.isSameNeighbor(b, n, steps));
+      const changedNotes = (part: string) => mentionedFootnotes(part).filter((number) => (notesBefore?.has(number) ?? true) && !this.isSameNote(number));
+      const btlNotes = changedNotes(footnote.btl);
+      const sentenceNotes = changedNotes(footnote.fullSentence);
+      const notes = [...new Set([...btlNotes, ...sentenceNotes])];
+      const btlNeighbor = mentionedNeighbors(footnote.btl).some((steps) => b === undefined || !this.isSameNeighbor(b, n, steps));
+      const sentenceNeighbor = mentionedNeighbors(footnote.fullSentence).some((steps) => b === undefined || !this.isSameNeighbor(b, n, steps));
+      const neighbor = btlNeighbor || sentenceNeighbor;
       const followsAnother = mayDiffer || b === undefined || !this.isSameNeighbor(b, n, -1);
       const namesNone = !footnote.sources.some(({ text }) => citesItself(text));
       const refersBack = refersToEarlier(footnote.sources);
-      this.mayCiteAnother.push({ notes, neighbor, previousSource: refersBack && followsAnother });
+      this.mayCiteAnother.push({ notes, neighbor, previousSource: refersBack && followsAnother, sentenceNotes, sentenceNeighbor, btlNotes, btlNeighbor });
       // An "Id." after a footnote that names no source refers to one before that footnote.
       mayDiffer = b === undefined || isEdited || notes.length > 0 || neighbor || (followsAnother && (refersBack || namesNone)) || (namesNone && hasPlaceholder(footnote.btl));
     });
@@ -149,10 +169,49 @@ class Differences {
     return isInBoth ? this.isSameTarget(b + steps, n + steps) : this.before[b + steps] === this.now[n + steps];
   }
 
+  private unknownColor(now: Footnote, hasColorHistory: boolean): boolean {
+    return !hasColorHistory && Object.values(now.formats).some((spans) => spans.some(({ format }) => format.color));
+  }
+
+  needsNewSignOffs(b: number, n: number, change: Change, { sources }: SourceMatches, hasColorHistory: boolean): boolean[] {
+    if (change.label === "Unsure") return sources.map(() => true);
+    if (change.label !== "Changed") return sources.map(() => false);
+    const [before, now] = [this.before[b]!, this.now[n]!];
+    const { sentenceNotes, sentenceNeighbor, btlNotes, btlNeighbor, previousSource } = this.mayCiteAnother[n]!;
+    const wholeChanged =
+      now.fullSentence !== before.fullSentence ||
+      now.atl !== before.atl ||
+      this.unknownColor(now, hasColorHistory) ||
+      sentenceNotes.length > 0 ||
+      sentenceNeighbor ||
+      hasPlaceholder(now.fullSentence);
+    if (wholeChanged) return sources.map(() => true);
+    let seenSource = false;
+    let seenPlaceholder = false;
+    return sources.map((source) => {
+      const hasUnknown = hasPlaceholder(source.text);
+      const refersBefore = PREVIOUS_SOURCE.test(source.text) && ((previousSource && !seenSource) || seenPlaceholder);
+      if (citesItself(source.text)) {
+        seenSource = true;
+        seenPlaceholder = hasUnknown;
+      } else if (hasUnknown) {
+        seenPlaceholder = true;
+      }
+      return (
+        source.previous === undefined ||
+        source.isEdited === true ||
+        hasUnknown ||
+        btlNotes.some((number) => mentionedFootnotes(source.text).includes(number)) ||
+        (btlNeighbor && mentionedNeighbors(source.text).some((steps) => !this.isSameNeighbor(b, n, steps))) ||
+        refersBefore
+      );
+    });
+  }
+
   describe(b: number, n: number, hasColorHistory: boolean): Change {
     const [before, now] = [this.before[b]!, this.now[n]!];
     const { notes, neighbor, previousSource } = this.mayCiteAnother[n]!;
-    const unknownColor = !hasColorHistory && Object.values(now.formats).some((spans) => spans.some(({ format }) => format.color));
+    const unknownColor = this.unknownColor(now, hasColorHistory);
     const reasons = [
       now.btl !== before.btl && "The BTL changed",
       unknownColor && "The earlier sub doc didn't record text colors. Check them in the earlier draft",

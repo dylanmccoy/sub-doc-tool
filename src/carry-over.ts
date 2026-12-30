@@ -2,7 +2,7 @@ import type { Element } from "@xmldom/xmldom";
 import { unwrap } from "./accept-changes";
 import { ENTRY_BOOKMARK } from "./bookmarks";
 import { cutWords, explain, isBlank, trimWords, wordsOf } from "./edit-paragraph";
-import { NO_CONTENT, oneSpace, type AddedRow, type Entry, type EntrySource, type PartOfBtl } from "./entry";
+import { NO_CONTENT, oneSpace, type AddedRow, type Entry, type EntrySource, type PartOfBtl, type RowContent } from "./entry";
 import { addDamage, describeDamage, missingScreenshots, type Damage } from "./damage";
 import { BACK_TO_INDEX, EARLIER_WORDS, HEADING_GAP, headingParts, MISSING_PROOF, nameInHeading, NOTES, OLD_PROMPTS, SECTIONS, sourceName, UNPLACED } from "./entry-fields";
 import { NONE } from "./index-page";
@@ -66,6 +66,8 @@ export class CarryOver {
   private readonly own = new Map<string, [Element, StoredRow]>();
   /** What people put in each of those. */
   private readonly ownContent = new Map<string, AddedRow>();
+  /** One stable placeholder per source whose own row is missing, so later lookups match it. */
+  private readonly missingContent = new Map<string, RowContent>();
   private readonly addedBelow = new Map<string, AddedRow[]>();
   private readonly around = new Map<string, Around>();
   private readonly unclear = new Set<string>();
@@ -489,15 +491,20 @@ export class CarryOver {
   contentOf(source: RecordedSource): Required<Pick<EntrySource, "signOffs" | "content" | "added">> {
     // Without a row of its own, it starts again with all of them.
     const gone = this.gone?.restored.get(source.id)?.map(({ signOff }) => signOff) ?? this.writtenIn(source);
-    const { signOffs, content } = this.ownContent.get(source.id) ?? { signOffs: [], content: { ...NO_CONTENT, prompt: MISSING_PROOF } };
-    return { signOffs: [...gone.filter(isDone), ...signOffs, ...gone.filter((one) => !isDone(one))], content, added: this.addedBelow.get(source.id) ?? [] };
+    const own = this.ownContent.get(source.id);
+    let content = own?.content;
+    if (!content) {
+      content = this.missingContent.get(source.id) ?? { ...NO_CONTENT, prompt: MISSING_PROOF };
+      this.missingContent.set(source.id, content);
+    }
+    return { signOffs: [...gone.filter(isDone), ...(own?.signOffs ?? []), ...gone.filter((one) => !isDone(one))], content, added: this.addedBelow.get(source.id) ?? [] };
   }
 
   /**
    * The rows of a source that people split, as if each were a source: what it has of the BTL part, and where that starts there. It gives
    * nothing if the rows don't have the whole part between them, cut only between citations, or if another row shows the source too.
    */
-  splitRows(source: RecordedSource): (Pick<Required<EntrySource>, "signOffs" | "content" | "added"> & { start: number; end: number; isOwn: boolean })[] | undefined {
+  splitRows(source: RecordedSource): (Pick<Required<EntrySource>, "signOffs" | "content" | "added"> & { rowContent: RowContent; start: number; end: number; isOwn: boolean })[] | undefined {
     const { signOffs, content, added } = this.contentOf(source);
     const partOf = (row: Pick<AddedRow, "content">) => row.content.parts.find(({ sourceId }) => sourceId === source.id);
     if (!partOf({ content })) return undefined;
@@ -527,6 +534,7 @@ export class CarryOver {
         start,
         end,
         isOwn,
+        rowContent: content,
         content: {
           ...content,
           parts: content.parts.filter(({ sourceId }) => sourceId !== source.id),
