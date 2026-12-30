@@ -380,6 +380,30 @@ test("a comment on a deleted word of text that was added is in the entry that ha
   for (const [name, body, places] of cases) expect([name, ...placesOf(body)]).toEqual([name, ...places]);
 });
 
+test("a comment on a deleted sentence whose mark is still there isn't in the entry of an added sentence before it", () => {
+  const oil = t("Oil dims.") + fn(1);
+  const lamps = on(1, tracked("del", gone(" Lamps glow."))) + fn(3) + t(" Glass cracks.") + fn(4);
+  const cases: [name: string, body: string][] = [
+    ["added", p(oil, add(t(" Wax melts."), fn(2)), lamps)],
+    ["moved in", p(oil, move("moveTo", "a", t(" Wax melts."), fn(2)), lamps) + p(move("moveFrom", "a", t(" Wax melts."), fn(5)))],
+    ["with an added word", p(oil, t(" Wax "), add(t("melts.")), fn(2), lamps)],
+    ["the deleted one was moved in", p(oil, t(" Wax melts."), fn(2), move("moveTo", "a", on(1, tracked("del", gone(" Lamps glow."))), fn(3)), t(" Glass cracks."), fn(4)) + p(move("moveFrom", "a", t(" Lamps glow."), fn(5)))],
+    ["old", p(oil, t(" Wax melts."), fn(2), lamps)],
+  ];
+  const notes = { 1: "One.", 2: "Two.", 3: "Three.", 4: "Four.", 5: "Five." };
+  for (const [name, body] of cases) expect([name, ...placesOf(body, undefined, notes)]).toEqual([name, "FN 3 ATL: Wax melts."]);
+});
+
+test("a comment on deleted words of a sentence that another footnote's mark is on now is in that entry", () => {
+  // The mark's own sentence is gone, so its ATL is the one before.
+  const dim = tracked("del", gone(" Dim.")) + fn(2);
+  const both = p(on(1, tracked("del", gone("Old ")), t("Lamps glow."), fn(1), tracked("del", gone(" Hot"))), t(" Wax melts."), dim);
+  expect(placesOf(both)).toEqual(["FN 1 ATL: Lamps glow.", "FN 2 ATL: Wax"]);
+  // All the old words of the sentence were replaced.
+  const replaced = p(t("Lamps glow."), fn(1), add(t(" Wax")), on(1, tracked("del", gone(" Oil"))), t("."), dim);
+  expect(placesOf(replaced)).toEqual(["FN 2 ATL: Wax"]);
+});
+
 test("a comment on a word that was deleted after its text was moved is in the entry that has that text", () => {
   const oil = (first: string) => p(move("moveTo", "a", first, t("Oil burns hot."), fn(3)));
   const away = p(move("moveFrom", "a", on(1, t("Old ")), t("Oil burns hot."), fn(1))) + p(t("Lamps glow."), fn(2));
@@ -415,10 +439,9 @@ test("in random drafts with added and moved sentences, a comment is in exactly t
       // An old sentence can have words that someone added.
       words: Array.from({ length: 2 + random(4) }, (_, j) => ({ isAdded: random(4) === 0, text: `Word${"abcdef"[i]}${"abcdef"[j]}`, isCut: random(3) === 0 })),
     }));
-    // A sentence that is all gone is in other tests.
-    for (const { words } of made) if (words.every(({ isCut }) => isCut)) words[random(words.length)]!.isCut = false;
-    // An old sentence had at least one word before.
+    // If all the words of an old sentence were added, its mark was on the sentence before, so that one's comments could rightly be in its entry too.
     for (const { words } of made) if (words.every(({ isAdded }) => isAdded)) words[0]!.isAdded = false;
+    const isGone = made.map(({ words }) => words.every(({ isCut }) => isCut));
     const all = made.flatMap(({ words }, i) => words.map((_, j) => ({ i, j })));
     const from = random(all.length);
     const to = Math.min(all.length - 1, from + (random(2) ? 0 : random(5)));
@@ -431,7 +454,7 @@ test("in random drafts with added and moved sentences, a comment is in exactly t
         const isLast = j === words.length - 1;
         const run = isCut ? by(tracked("del", gone((j ? " " : "") + text))) : t((j ? " " : "") + text);
         const word = kind === "old" && isAdded ? by(add(run)) : wrap(run);
-        return (isAt(all[from]!, i, j) ? commentStart(1) : "") + word + (isAt(all[to]!, i, j) ? commentEnd(1) : "") + (isLast ? wrap(t(".")) : "");
+        return (isAt(all[from]!, i, j) ? commentStart(1) : "") + word + (isAt(all[to]!, i, j) ? commentEnd(1) : "") + (isLast ? wrap(isGone[i] ? tracked("del", gone(".")) : t(".")) : "");
       });
       paragraph += (paragraph ? wrap(t(" ")) : "") + text.join("") + (hasNote ? wrap(fn(i + 1)) : "");
       if (kind === "moved") away += p(tracked("moveFrom", t(`${words.map((one) => one.text).join(" ")}.`), ...(hasNote ? [fn(i + 11)] : [])));
@@ -440,7 +463,14 @@ test("in random drafts with added and moved sentences, a comment is in exactly t
     const notes = Object.fromEntries(made.flatMap((_, i) => [[i + 1, `Note ${i}.`], [i + 11, `Note ${i}.`]]));
     const touched = new Set(all.slice(from, to + 1).map(({ i }) => i));
     const numbers = made.flatMap(({ hasNote }, i) => (hasNote ? [i] : []));
-    const expected = numbers.flatMap((i, n) => (touched.has(i) ? [`FN ${n + 1}`] : []));
+    // A mark whose own sentence is all gone is on the one before it now, or else on the one after it, so its entry has that one's comments too.
+    const paragraphOf = (i: number) => made.slice(1, i + 1).filter(({ startsParagraph }) => startsParagraph).length;
+    const left = made.flatMap((_, i) => (isGone[i] ? [] : [i]));
+    const shownBy = (i: number) => {
+      const near = left.filter((one) => paragraphOf(one) === paragraphOf(i));
+      return near.filter((one) => one <= i).at(-1) ?? near[0] ?? i;
+    };
+    const expected = numbers.flatMap((i, n) => (touched.has(i) || touched.has(shownBy(i)) ? [`FN ${n + 1}`] : []));
     const { shown, others } = make(draftWith(body, notes));
     const entries = shown.filter(({ entry, text }) => entry.startsWith("FN") && text[0] === "Comment 1").map(({ entry }) => entry);
     expect({ round, body, entries, others: others.length }).toEqual({ round, body, entries: expected, others: expected.length ? 0 : 1 });

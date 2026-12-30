@@ -71,9 +71,9 @@ const THING = "\uFFFC";
 const contentOf = (items: Item[]) => items.map((one) => (isText(one) ? one.text : `${THING}${one.kind === "unshown" ? one.text : ""}`)).join("");
 /** The step that an item is, or that it was cut from. */
 const stepOf = (one: Item) => one.cutFrom ?? one;
-/** Whether content can be recognized. A sign is the same for every endnote mark and picture, so it takes more than that. */
 /** Whether a tracked change put something where it is, whatever happened to it after that. */
 const isAdded = (step: Located) => step.wasInserted || step.edit === "inserted" || step.move?.isNewPlace || step.edit === "movedHere";
+/** Whether content can be recognized. A sign is the same for every endnote mark and picture, so it takes more than that. */
 const isRecognizable = (content: string) => content.replaceAll(THING, "").trim() !== "";
 const hasWord = (text: string) => /[\p{L}\p{N}]/u.test(text);
 const textOf = (steps: Located[]) => steps.map((step) => (isText(step) || step.kind === "unshown" ? step.text : step.kind === "break" ? " " : "")).join("");
@@ -422,10 +422,13 @@ function citedAround(gone: TextStep[], at: Located): { one: CitedText; field?: S
     const now = block.cited[marks.indexOf(before.marks[i]!.step)];
     if (now && overlaps(atl, before.words)) own.set(atl.start, [...(own.get(atl.start) ?? []), now]);
   });
-  const sentences = findSentences(before.text, offsets).filter((sentence) => overlaps(sentence, before.words));
-  const letters = before.kept.flatMap(({ start, step }) => Array.from(step.text.matchAll(/[\p{L}\p{N}]/gu), ({ index }) => ({ was: start + index, now: step.at + index })));
-  if (own.size > 0) {
-    const others = new Set(letters.filter(({ was }) => !sentences.some(({ start, end }) => start <= was && was < end)).map(({ now }) => now));
+  const { sentences, letters } = sentencesIn(before);
+  // Added text can be another sentence, or what is left of this one, so some of this goes by everything that is or was in the paragraph.
+  const withAdded = paragraphBefore(block, at, gone, true);
+  const all = sentencesIn(withAdded);
+  const findOwn = () => {
+    const isBefore = ({ was }: { was: number }) => all.sentences.every(({ start }) => was < start);
+    const others = new Set([...letters.filter(({ was }) => !sentences.some(({ start, end }) => start <= was && was < end)), ...all.letters.filter(isBefore)].map(({ now }) => now));
     const isOthers = ({ start, end }: Span) => {
       const has = Array.from(block.text.slice(start, end).matchAll(/[\p{L}\p{N}]/gu), ({ index }) => start + index);
       return has.length > 0 && has.every((now) => others.has(now));
@@ -436,26 +439,43 @@ function citedAround(gone: TextStep[], at: Located): { one: CitedText; field?: S
       const { atl } = sharing.find((one) => one.atl.start <= at.at && at.at <= one.atl.end) ?? sharing[0]!;
       return sharing.filter((one) => isSameSpan(one.atl, atl)).map((one) => ({ one, field: one.atl }));
     });
-  }
+  };
 
-  return sentences.flatMap((sentence) => {
+  const inRest = (sentence: Span, some: typeof letters, from: number) => {
     // The next word that is left of its sentence, or the one before, shows which ATL or sentence has the rest now.
-    const words = letters.filter(({ was }) => sentence.start <= was && was < sentence.end);
-    const near = words.find(({ was }) => was >= before.words.start) ?? words.at(-1);
+    const words = some.filter(({ was }) => sentence.start <= was && was < sentence.end);
+    const near = words.find(({ was }) => was >= from) ?? words.at(-1);
     const has = ({ start, end }: Span) => near !== undefined && start <= near.now && near.now < end;
     const inAtl = block.cited.find(({ atl }) => has(atl));
     const inSentence = block.cited.find((one) => has(one.sentence));
     return inAtl ? [{ one: inAtl, field: inAtl.atl }] : inSentence ? [{ one: inSentence, field: inSentence.sentence }] : [];
-  });
+  };
+  const withoutMark = sentences.filter(({ start, end }) => ![...own.keys()].some((atl) => start <= atl && atl < end));
+  const rest = withoutMark.flatMap((sentence) => inRest(sentence, letters, before.words.start));
+  if (own.size > 0 || rest.length > 0) return [...findOwn(), ...rest];
+  return all.sentences.flatMap((sentence) => inRest(sentence, all.letters, withAdded.words.start));
+}
+
+/** The sentences that some words were in, and where each letter that is left was and is now. */
+function sentencesIn({ text, marks, words, kept }: ParagraphBefore) {
+  const sentences = findSentences(text, marks.map(({ offset }) => offset)).filter((sentence) => overlaps(sentence, words));
+  const letters = kept.flatMap(({ start, step }) => Array.from(step.text.matchAll(/[\p{L}\p{N}]/gu), ({ index }) => ({ was: start + index, now: step.at + index })));
+  return { sentences, letters };
+}
+
+interface ParagraphBefore {
+  text: string;
+  marks: { offset: number; step: Located }[];
+  words: Span;
+  kept: { start: number; step: TextStep }[];
 }
 
 /**
  * The paragraph that something was in. For old words, that is what it had before the tracked changes. Added words were never there without the words that were added around them, so for them it is all the text.
  */
-function paragraphBefore({ steps }: Block, at: Located, gone: TextStep[]): { text: string; marks: { offset: number; step: Located }[]; words: Span; kept: { start: number; step: TextStep }[] } {
+function paragraphBefore({ steps }: Block, at: Located, gone: TextStep[], withAdded = gone.length > 0 && gone.every(isAdded)): ParagraphBefore {
   const index = steps.indexOf(at);
   const start = steps.slice(0, index).map(({ kind }) => kind).lastIndexOf("break") + 1;
-  const isInAdded = gone.length > 0 && gone.every(isAdded);
   const length = steps.slice(start).findIndex(({ kind }, i) => kind === "break" && start + i >= index);
   let text = "";
   const marks: { offset: number; step: Located }[] = [];
@@ -465,7 +485,7 @@ function paragraphBefore({ steps }: Block, at: Located, gone: TextStep[]): { tex
   let last = 0;
   for (const step of steps.slice(start, length < 0 ? undefined : start + length)) {
     if (step === at) position = text.length;
-    if (!isInAdded && isAdded(step)) continue;
+    if (!withAdded && isAdded(step)) continue;
     if (step.kind === "mark" && !step.custom) marks.push({ offset: text.length, step });
     if (!isText(step)) continue;
     const from = text.length;
