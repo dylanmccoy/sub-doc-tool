@@ -552,8 +552,8 @@ class BodyReader {
   }
 
   /**
-   * Whether another row's table took the place of this source's. All the finished work in it is from others, and it
-   * lacks what the source had, or has work that nobody was asked for there.
+   * Whether another row's table took the place of this source's. It has none of the source's finished sign-offs. All the
+   * finished work in it is from others or from jobs that nobody was asked to do there.
    */
   private isPastedOver(sourceId: string, signOffs: SignOff[], isInAnother: (one: SignOff) => boolean): boolean {
     const written = this.writtenIn(sourceId);
@@ -564,6 +564,8 @@ class BodyReader {
     /** It is there, or was at the start of the round, for something else. */
     const isAnothers = (one: SignOff) => others.has(keyOf(one)) || (written.some(isDone) && isInAnother(one));
     const isAsked = ({ round, job }: SignOff) => written.some((one) => one.round === round && one.job === job);
+    // What the source had is gone, and what is there instead was never asked for there. The row that it is from can be gone too.
+    if (written.some(isDone) && !done.some(isAsked)) return true;
     return done.some((one) => isAnothers(one) && (written.some(isDone) || !isAsked(one))) && done.every((one) => isAnothers(one) || Number(one.round) === this.record.round);
   }
 

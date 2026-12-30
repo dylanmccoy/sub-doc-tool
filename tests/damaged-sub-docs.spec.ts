@@ -408,8 +408,8 @@ test.describe("what someone pasted from one row inside another stays, and counts
     expect([...readOwnRows(WORKED).values()].map(({ people }) => people[0])).toEqual(WHO.slice(0, 4).concat("Flo Hart", "Eli Voss"));
     const everything = (subDoc: Uint8Array) => [...readPictures(subDoc).map((one) => JSON.stringify(one)), ...notesIn(subDoc), ...readFinished(subDoc)];
     const wrong: string[] = [];
-    // The last three once went wrong.
-    for (const seed of [...Array.from({ length: 60 }, (_, i) => i + 1), 6149, 6164, 8054]) {
+    // The last ones once went wrong.
+    for (const seed of [...Array.from({ length: 60 }, (_, i) => i + 1), 6149, 6164, 8054, 9035, 9181]) {
       // Every other one has rows for old parts of a BTL.
       const [subDoc, drafts] = seed % 2 === 0 ? [WORKED, DRAFTS] : [WITH_OLD_PARTS, AFTER_OLD_PARTS];
       const before = readOwnRows(subDoc);
@@ -463,6 +463,17 @@ test.describe("what someone pasted from one row inside another stays, and counts
       expect(missing(readFinished(damaged), readFinished(one))).toEqual([]);
       expect(notesIn(one)).toContain("note 99");
     }
+  });
+
+  test("sign-offs from a round that a source wasn't asked in don't count there, even when they are nowhere else any more", () => {
+    // FN 4's table goes over FN 2's, and FN 3's over FN 4's.
+    const table = (row: string) => SIGN_OFFS.exec(row)![0];
+    const damaged = editEntries(WORKED, editRows((rows) => rows.map((row, i) => (i === 2 ? row.replace(SIGN_OFFS, () => table(rows[4]!)) : i === 4 ? row.replace(SIGN_OFFS, () => table(rows[3]!)) : row))));
+    const { subDoc, warnings } = next(damaged, ...DRAFTS[0]!);
+    expect(told(warnings).signOffTables).toContain("FN 2");
+    expect(told(warnings).restored).toContain("FN 2: CC of round 1 by Cy Fenn and QC of round 1 by Cy Fenn");
+    expect(readOwnRows(subDoc).get("sd:f2.s3")!.people).toEqual(["Cy Fenn", "Cy Fenn"]);
+    expect(missing(readFinished(damaged), readFinished(subDoc))).toEqual([]);
   });
 
   test("a row whose finished sign-offs were corrected still counts them when someone copied it", () => {
