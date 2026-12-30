@@ -28,7 +28,7 @@ export interface Footnote {
 
 export interface Draft {
   footnotes: Footnote[];
-  /** The article comments that aren't on any of those, in the order of the article. */
+  /** The article comments that aren't on any of those, in the order of the article, and then those in footnotes, text boxes and endnotes. */
   otherComments: OtherThread[];
   warnings: string[];
 }

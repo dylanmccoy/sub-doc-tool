@@ -45,8 +45,7 @@ export class WrittenComments {
   anchorsIn(entry: Entry, field: ToolField["key"], length: number, showsSentence: boolean): Anchor[] {
     return (entry.comments ?? []).flatMap(({ thread, on, start, end, note, withoutSentence }) => {
       if (on === field) return this.anchors(thread, { start, end }, length, note);
-      // A note about tracked changes already says what the article had.
-      return withoutSentence && !showsSentence && field === "ATL" ? this.anchors(thread, withoutSentence, length, note ?? withoutSentence.note) : [];
+      return withoutSentence && !showsSentence && field === "ATL" ? this.anchors(thread, withoutSentence, length, withoutSentence.note) : [];
     });
   }
 

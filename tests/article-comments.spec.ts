@@ -521,14 +521,19 @@ test("a comment covering several footnotes is in each of their entries", () => {
   expect(without.map(([place]) => place)).toEqual(["FN 1 ATL: glow", "FN 1 ATL: glow", "FN 2 ATL: at", "FN 2 ATL: at"]);
   // Over sentences and paragraphs, with one that has no footnote.
   const { shown, others } = make(draftWith(p(t("Lamps "), on(1, t("glow."), fn(1), t(" Nobody cites this. Oil burns."), fn(2)).replace(commentEnd(1), "")) + p(t("Wax"), commentEnd(1), t(" melts."), fn(3))));
-  expect(brief(shown)).toEqual([["FN 1 ATL: glow.", "Comment 1"], ["FN 2 ATL: Oil burns.", "Comment 1"], ["FN 3 ATL: Wax", "Comment 1"]]);
+  const wider = 'In the article, this comment was on "glow. Nobody cites this. Oil burns. Wax", which isn\'t all in this entry.';
+  expect(brief(shown)).toEqual(["FN 1 ATL: glow.", "FN 2 ATL: Oil burns.", "FN 3 ATL: Wax"].flatMap((place) => [[place, "Comment 1"], [place, wider]]));
   expect(others).toEqual([]);
   // One of the footnotes only has its mark in it.
-  expect(brief(make(draftWith(p(t("Lamps glow."), on(1, fn(1), t(" Oil")), t(" burns."), fn(2)))).shown)).toEqual([["FN 1 ATL: Lamps glow.", "Comment 1"], ["FN 2 ATL: Oil", "Comment 1"]]);
+  expect(brief(make(draftWith(p(t("Lamps glow."), on(1, fn(1), t(" Oil")), t(" burns."), fn(2)))).shown)).toEqual([
+    ["FN 1 ATL: Lamps glow.", "Comment 1"],
+    ["FN 1 ATL: Lamps glow.", 'In the article, this comment was on "Oil", which isn\'t all in this entry.'],
+    ["FN 2 ATL: Oil", "Comment 1"],
+  ]);
   expect(brief(make(draftWith(p(t("Lamps."), on(1, fn(1), fn(2)), t(" Oil."), fn(3)))).shown)).toEqual([["FN 1 ATL: Lamps.", "Comment 1"], ["FN 2 ATL: Lamps.", "Comment 1"]]);
   // Other programs can put one in the footnotes.
   const btls = { 1: p(NOTE, t(" See "), commentStart(1), t("Lamp 9.")), 2: p(NOTE, t(" See Oil"), commentEnd(1), t(" 5.")) };
-  expect(brief(make(draftWith(p(t("Lamps."), fn(1)) + p(t("Oil."), fn(2)), btls)).shown)).toEqual([["FN 1 BTL: Lamp 9.", "Comment 1"], ["FN 2 BTL: See Oil", "Comment 1"]]);
+  expect(brief(make(draftWith(p(t("Lamps."), fn(1)) + p(t("Oil."), fn(2)), btls)).shown).filter(([, text]) => text === "Comment 1")).toEqual([["FN 1 BTL: Lamp 9.", "Comment 1"], ["FN 2 BTL: See Oil", "Comment 1"]]);
 });
 
 test("a comment on a mark and on words that were deleted or moved is in that footnote's entry too", () => {
@@ -552,6 +557,51 @@ test("a comment whose words were moved apart within one sentence isn't on the wo
     p(on(1, move("moveFrom", "a", t("Oil ")), move("moveFrom", "bb", t("burns"))), t(" Lamps glow."), fn(1)) +
     p(move("moveTo", "a", t("Oil ")), t("lasts and wax"), fn(2), t(" while much "), move("moveTo", "bb", t("burns")), t(" bright"), fn(3), t("."));
   expect(brief(make(draftWith(body)).shown).filter(([, text]) => text === "Comment 1")).toEqual([["FN 2 ATL: Oil", "Comment 1"], ["FN 3 ATL: burns", "Comment 1"]]);
+});
+
+test("a note says what a comment was on if its entry shows only some of it, or something else", () => {
+  const notes = (body: string, showFullSentence: boolean) => {
+    const shown = readShownComments(createSubDoc({ draft: draftWith(body, { 1: "One.", 2: "Two.", 3: "Three.", 4: "Four.", 9: "Doe." }, [comment(1, "Comment 1")]), showFullSentence }).subDoc);
+    return shown.filter(({ author }) => author === "sub-doc-tool").map(({ entry, text }) => `${entry}: ${text.join(" ")}`);
+  };
+  const says = (entry: string, words: string) => `${entry}: In the article, this comment was on "${words}", which isn't all in this entry.`;
+  const wide = p(t("Lamps glow"), fn(1), t(" at "), commentStart(1), t("night."), fn(2)) + p(t("Oil burns in"), commentEnd(1), t(" town"), fn(3), t(" all day."), fn(4));
+  for (const isOn of [true, false]) expect(notes(wide, isOn)).toEqual(["FN 1", "FN 2", "FN 3", "FN 4"].map((entry) => says(entry, "night. Oil burns in")));
+  for (const place of [point(1), on(1, t(" "))]) {
+    const body = p(t("Lamps glow"), fn(1), t(" at"), place, t(" night"), fn(2), t("."));
+    expect(notes(body, true)).toEqual([]);
+    expect(notes(body, false)).toEqual(["FN 1: In the article, this comment was in another part of the sentence, and not on any words that the sub doc shows."]);
+  }
+  for (const body of [p(t("Lamps glow."), on(1, fn(1), t(" Nobody cites this."))), p(t("Lamps glow."), commentStart(1), fn(1)) + p(t("Nobody cites this."), commentEnd(1))]) expect(notes(body, true)).toEqual([says("FN 1", "Nobody cites this.")]);
+  const long = notes(p(t("Lamps glow."), on(1, fn(1), t(` ${"Nobody cites this. ".repeat(40)}`))), true)[0]!;
+  expect(long.length).toBeLessThan(500);
+  expect(long).toContain(" … ");
+});
+
+test("a comment on something without words in another part of the sentence is on the full sentence", () => {
+  for (const unshown of [HIDDEN, ENDNOTE, FLOATING, customFn(9)]) {
+    const draft = draftWith(p(t("Lamps glow"), fn(1), t(" in "), on(1, unshown), t("town.")));
+    expect(brief(make(draft).shown)).toEqual([["FN 1 Full sentence: Lamps glow in town.", "Comment 1"]]);
+    expect(brief(readShownComments(createSubDoc({ draft, showFullSentence: false }).subDoc))).toEqual([
+      ["FN 1 ATL: Lamps glow", "Comment 1"],
+      ["FN 1 ATL: Lamps glow", "In the article, this comment was in another part of the sentence, and not on any words that the sub doc shows."],
+    ]);
+  }
+});
+
+test("a comment that also had deleted words of another footnote's sentence is in that entry too", () => {
+  const cases: [body: string, places: string[]][] = [
+    [p(t("Lamps "), on(1, t("glow."), fn(1), tracked("del", gone(" Dim"))), t(" Oil burns."), fn(2)), ["FN 1 ATL: glow.", "FN 2 ATL: Oil"]],
+    [p(t("Lamps "), on(1, t("glow."), fn(1), tracked("del", gone(" Dim oil."))), tracked("ins", t(" Wax melts.")), fn(2)), ["FN 1 ATL: glow.", "FN 2 ATL: Wax"]],
+    [p(t("Lamps "), commentStart(1), t("glow."), fn(1)) + p(tracked("del", gone("Dim ")), commentEnd(1), t("oil burns."), fn(2)), ["FN 1 ATL: glow.", "FN 2 ATL: oil"]],
+    [p(t("Nobody "), on(1, t("cites this. "), tracked("del", gone("Old "))), t("Lamps glow."), fn(1)), ["FN 1 ATL: Lamps"]],
+  ];
+  for (const [body, places] of cases) {
+    const { shown, others } = make(draftWith(body));
+    expect(brief(shown).filter(([, text]) => text === "Comment 1").map(([place]) => place)).toEqual(places);
+    expect(shown.filter(({ author }) => author === "sub-doc-tool")).toHaveLength(places.length);
+    expect(others).toEqual([]);
+  }
 });
 
 test("comments that aren't tied to a footnote are in a section at the end that quotes their words", () => {

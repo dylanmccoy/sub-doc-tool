@@ -31,15 +31,15 @@ Every article comment is copied into the sub doc as a Word comment on the same w
 resolved status. It is in the entry of each footnote whose BTL or sentence has some of those words, or whose mark is among them:
 
 - If the ATL or BTL has them all, the comment is there. If they are in another part of the sentence, it is in the full sentence
-  field. If the entry doesn't show the full sentence, it is on the part that is in the ATL, or on the whole ATL, and a second
-  comment, from "sub-doc-tool", says which words the comment was on.
+  field. If the entry doesn't show the full sentence, it is on the part that is in the ATL, or on the whole ATL.
+- If an entry doesn't show all the commented words, a second comment, from "sub-doc-tool", says what the comment was on.
 - One on a footnote's mark goes on the whole ATL, and one on something else that the sub doc doesn't show, such as hidden text,
-  goes on the whole ATL or BTL it is in.
+  goes on the whole ATL, full sentence or BTL it is in.
 - If a tracked change deleted all the commented words, the comment goes on the next word of their sentence, and if they were
   moved, it follows them. A comment from "sub-doc-tool" then shows what the article had.
 
 The others, such as those on a sentence without a footnote, on a deleted footnote or in a text box, are under "Other article
-comments" near the end, each on a quote of its words. The page says how many there are. Every round makes that section again from its draft.
+comments" near the end, each on a quote of its words. If a comment was on none, or the tool can't find them, a line there says so. The page says how many there are. Every round makes that section again from its draft.
 
 ## Later rounds
 

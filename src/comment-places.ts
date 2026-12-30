@@ -9,8 +9,8 @@ export interface PlacedThread extends Span {
   /** The text that its offsets are in. An endless one takes in whatever the entry shows there, such as why there is no ATL. */
   on: "ATL" | "BTL" | "Full sentence";
   /** Where it goes on the ATL instead, if the entry doesn't show the full sentence. */
-  withoutSentence?: Span & { note: FormattedText[] };
-  /** What the article had, line by line, if a tracked change inserted, deleted or moved any of the commented words. */
+  withoutSentence?: Span & { note?: FormattedText[] };
+  /** What the article had, line by line, if a tracked change touched the commented words or the entry doesn't show all of them. */
   note?: FormattedText[];
 }
 
@@ -60,8 +60,8 @@ type TextStep = Extract<Located, { kind: "text" }>;
 /** Something a comment can be on. A part that was cut from a step knows which one. */
 type Item = Extract<Located, { kind: "text" | "mark" | "unshown" }> & { cutFrom?: Item };
 
-/** Where in the sub doc a comment goes. */
-type Target = Omit<PlacedThread, "thread" | "note"> & { footnote: number };
+/** Where in the sub doc a comment goes, with the text that it is on there. */
+type Target = Omit<PlacedThread, "thread" | "note" | "withoutSentence"> & { footnote: number; shows: string; withoutSentence?: Span & { shows: string } };
 
 const isText = (step: Located): step is TextStep => step.kind === "text";
 const isItem = (step: Located): step is Item => isText(step) || step.kind === "mark" || step.kind === "unshown";
@@ -84,7 +84,7 @@ function wordsIn(text: string, { start, end }: Span): Span | undefined {
 
 /**
  * Finds the words in the sub doc for each article comment: in every entry whose BTL, ATL or full sentence has them. The other
- * comments are left over, in the order of the article. Footnotes are given by their position in the draft.
+ * comments are left over, in the order of the article and then of the text outside its paragraphs. Footnotes are given by their position in the draft.
  */
 export function placeComments(threads: Thread[], paragraphs: CitedParagraph[], notes: NoteText[]): { placed: Map<number, PlacedThread[]>; others: OtherThread[] } {
   const noteBlocks = new Map(notes.map((note) => [note.id, noteBlock(note)]));
@@ -103,7 +103,11 @@ export function placeComments(threads: Thread[], paragraphs: CitedParagraph[], n
     const inEntry = new Map<number, (typeof all)[number]>();
     const isBetter = (one: Target, other?: Target) => !other || (other.on === "Full sentence" && one.on !== "Full sentence" && !onMarks.includes(one));
     for (const one of all) if (isBetter(one.target, inEntry.get(one.target.footnote)?.target)) inEntry.set(one.target.footnote, one);
-    for (const [footnote, { target: { footnote: _, ...target }, note }] of inEntry) placed.set(footnote, [...(placed.get(footnote) ?? []), { thread, ...target, ...(note && { note }) }]);
+    const words = oneLine(textOf(covered.filter((step) => step.kind === "break" || (isText(step) && !step.isGone))));
+    for (const [footnote, { target: { on, start, end, shows, withoutSentence }, note = noteOnRest(words, shows) }] of inEntry) {
+      const instead = withoutSentence && { start: withoutSentence.start, end: withoutSentence.end, note: note ?? noteOnRest(words, withoutSentence.shows) ?? ELSEWHERE };
+      placed.set(footnote, [...(placed.get(footnote) ?? []), { thread, on, start, end, ...(instead && { withoutSentence: instead }), ...(note && { note }) }]);
+    }
     if (inEntry.size === 0) others.push({ at: at ? steps.indexOf(at) : Infinity, other: { thread, ...describeOther(covered, history, at, moves, noteBlocks) } });
   }
   return { placed, others: others.sort((a, b) => (a.at === b.at ? 0 : a.at - b.at)).map(({ other }) => other) };
@@ -243,7 +247,13 @@ function findPlaces(covered: Located[], history: Located[], at: Located, moves: 
   const kept = texts.filter(({ isGone }) => !isGone);
   const isEdited = texts.some(({ isGone, text }) => isGone && text.trim());
   const place = (targets: Target[], had = history): CommentPlace[] => (targets.length > 0 ? [{ targets, note: noteAbout(had, moves) }] : []);
-  if (hasWord(textOf(kept)) || (!isEdited && textOf(kept).trim())) return place(onWords(kept));
+  if (hasWord(textOf(kept)) || (!isEdited && textOf(kept).trim())) {
+    const targets = onWords(kept);
+    const found = new Set(targets.map(({ footnote }) => footnote));
+    // Words that were deleted can be from the sentence of another footnote.
+    const deleted = texts.filter(({ edit }) => edit === "deleted");
+    return place([...targets, ...beside(deleted).filter(({ footnote }) => !found.has(footnote))]);
+  }
 
   const followed = isFollowed ? [] : followMoves(covered, moves).filter(({ places }) => places.length === 1).map(({ from, places }) => ({ from, run: runOf(places[0]!) }));
   if (followed.length > 0) {
@@ -280,18 +290,20 @@ function findPlaces(covered: Located[], history: Located[], at: Located, moves: 
   const { block } = thing;
   if (!block.note) {
     const { cited, field } = citedWith(thing);
-    return place(unshown ? cited.map(wholeAtl) : cited.slice(0, 1).flatMap((one) => nextTo(block, one, one[field], thing.at)));
+    if (unshown && field === "sentence") return place(cited.flatMap((one) => inEntries(block, one.sentence).filter(({ footnote }) => footnote === one.footnote)));
+    return place(unshown ? cited.map((one) => wholeAtlIn(block, one)) : cited.slice(0, 1).flatMap((one) => nextTo(block, one, one[field], thing.at)));
   }
   if (!unshown) return place(besideInParagraph([], thing));
   const { footnote, btl } = block.note;
-  return place(footnote === undefined ? [] : [{ footnote, on: "BTL", ...whole(btl.end - btl.start) }]);
+  return place(footnote === undefined ? [] : [{ footnote, on: "BTL", ...whole(btl.end - btl.start), shows: block.text }]);
 }
 
-const wholeAtl = ({ footnote, atl }: CitedText): Target => ({ footnote, on: "ATL", ...whole(atl.end - atl.start) });
-const wholeAtlsOf = (marks: Located[]) => marks.flatMap((mark) => mark.block.cited.filter((_, i) => numberedMarks(mark.block)[i] === mark)).map(wholeAtl);
+const wholeAtlIn = ({ text }: Block, { footnote, atl }: CitedText): Target => ({ footnote, on: "ATL", ...whole(atl.end - atl.start), shows: text.slice(atl.start, atl.end) });
+const wholeAtlsOf = (marks: Located[]) => marks.flatMap((mark) => mark.block.cited.filter((_, i) => numberedMarks(mark.block)[i] === mark).map((one) => wholeAtlIn(mark.block, one)));
 
-/** The marks of a paragraph that its cited texts belong to, in the same order. */
+/** Footnote marks that are still there, with any that the author typed. */
 const liveMarks = (steps: Located[]) => steps.filter((step) => step.kind === "mark" && !step.isGone);
+/** The marks of a paragraph that its cited texts belong to, in the same order. */
 const numberedMarks = ({ steps }: Block) => steps.filter((step) => step.kind === "mark" && !step.custom && !step.isGone);
 
 /**
@@ -326,7 +338,7 @@ function onWords(kept: TextStep[]): Target[] {
     const span = { start: first.at + first.text.length - first.text.trimStart().length, end: last.at + last.text.trimEnd().length };
     if (!block.note) return inEntries(block, span);
     const { footnote, btl } = block.note;
-    return footnote === undefined ? [] : [{ footnote, on: "BTL", start: span.start - btl.start, end: span.end - btl.start }];
+    return footnote === undefined ? [] : [{ footnote, on: "BTL", start: span.start - btl.start, end: span.end - btl.start, shows: block.text.slice(span.start, span.end) }];
   });
 }
 
@@ -338,15 +350,14 @@ function inEntries({ text, cited }: Block, span: Span): Target[] {
     const part = text.slice(start, Math.max(start, end));
     return isShown(part) ? { start: end - part.trimStart().length, end: start + part.trimEnd().length } : undefined;
   };
-  const from = ({ start, end }: Span, field: Span): Span => ({ start: start - field.start, end: end - field.start });
+  const from = ({ start, end }: Span, field: Span) => ({ start: start - field.start, end: end - field.start, shows: text.slice(start, end) });
   return cited.flatMap(({ footnote, atl, sentence }): Target[] => {
     const [inAtl, inSentence] = [partIn(atl), partIn(sentence)];
     // The punctuation around the words can belong to the ATL before or after.
     if (inAtl && (!inSentence || isSameSpan(wordsIn(text, inAtl) ?? inAtl, wordsIn(text, inSentence) ?? inSentence))) return [{ footnote, on: "ATL", ...from(inAtl, atl) }];
     if (!inSentence) return [];
-    const words = oneLine(text.slice(span.start, span.end));
-    const note = [{ text: `In the article, this comment was on "${words}", which isn't all in this entry.`, formats: [] }];
-    return [{ footnote, on: "Full sentence", ...from(inSentence, sentence), withoutSentence: { ...(inAtl ? from(inAtl, atl) : whole(atl.end - atl.start)), note } }];
+    const wholeOne = { ...whole(atl.end - atl.start), shows: text.slice(atl.start, atl.end) };
+    return [{ footnote, on: "Full sentence", ...from(inSentence, sentence), withoutSentence: inAtl ? from(inAtl, atl) : wholeOne }];
   });
 }
 
@@ -370,13 +381,14 @@ function besideInParagraph(gone: TextStep[], at: Located): Target[] {
   if (!block.note) return citedAround(gone, at).flatMap(({ one, field }) => nextTo(block, one, field, at.at));
   const { footnote, btl } = block.note;
   const text = block.text.slice(btl.start, btl.end);
-  return footnote === undefined ? [] : [{ footnote, on: "BTL", ...(nearestWord(text, at.at - btl.start) ?? whole(text.length)) }];
+  const { start, end } = nearestWord(text, at.at - btl.start) ?? whole(text.length);
+  return footnote === undefined ? [] : [{ footnote, on: "BTL", start, end, shows: text.slice(start, end) }];
 }
 
 /** The nearest word in an ATL or sentence, in every entry that shows it. */
 function nextTo(block: Block, one: CitedText, field: Span, at: number): Target[] {
   const word = nearestWord(block.text.slice(field.start, field.end), at - field.start);
-  return word ? inEntries(block, { start: field.start + word.start, end: field.start + word.end }) : [wholeAtl(one)];
+  return word ? inEntries(block, { start: field.start + word.start, end: field.start + word.end }) : [wholeAtlIn(block, one)];
 }
 
 function nearestWord(text: string, at: number): Span | undefined {
@@ -574,6 +586,17 @@ interface NotePiece {
   text: string;
   change?: keyof typeof CHANGES;
   format?: Format;
+}
+
+const ELSEWHERE: FormattedText[] = [{ text: "In the article, this comment was in another part of the sentence, and not on any words that the sub doc shows.", formats: [] }];
+
+/** Says what a comment was on, if an entry shows only some of it or something else. */
+function noteOnRest(words: string, shows: string): FormattedText[] | undefined {
+  const lettersIn = (text: string) => text.replace(/[^\p{L}\p{N}]/gu, "");
+  if (!hasWord(words) || lettersIn(words) === lettersIn(shows)) return undefined;
+  // Every footnote of a long part of the article can have this note.
+  const quote = words.length > 400 ? `${words.slice(0, 200).trimEnd()} … ${words.slice(-150).trimStart()}` : words;
+  return [{ text: `In the article, this comment was on "${quote}", which isn't all in this entry.`, formats: [] }];
 }
 
 /** Says what the article had, if tracked changes made any difference to the commented words. */
