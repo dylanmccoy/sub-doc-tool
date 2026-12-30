@@ -1,10 +1,11 @@
 import type { Document, Element } from "@xmldom/xmldom";
+import { ENTRY_BOOKMARK, INDEX } from "./bookmarks";
 import { cutWords, isBlank, wordsOf } from "./edit-paragraph";
-import { NAME_STYLE, PROOF_PROMPTS } from "./entry-fields";
-import type { RowContent } from "./entry";
+import { NAME_STYLE, NO_PROOF, PROOF_PROMPTS } from "./entry-fields";
+import type { PartOfBtl, RowContent } from "./entry";
 import { readMarks } from "./marks";
-import { fieldStart, type StoredRow } from "./sub-doc-reader";
-import { attr, childElements, elements, findW, isW, valOf, W } from "./word-file";
+import { fieldStart, type StoredRow, type ToolLine } from "./sub-doc-reader";
+import { attr, childElements, elements, findW, isW, RELATIONSHIPS, valOf, W } from "./word-file";
 
 /** Things that people put in a paragraph besides words. */
 const hasObject = (block: Element) => /^(?:drawing|pict|object|AlternateContent|altChunk)$/.test(block.localName!) || elements(block, "*").some((el) => /^(?:drawing|pict|object)$/.test(el.localName!)) || isW(block, "tbl");
@@ -25,7 +26,7 @@ export function takeContent(element: Element, { row, roles, signOffTables, oddLi
     backgrounds: [left[0], right[0]].map((cell) => findW(findW(cell, "tcPr"), "shd")),
     screenshots: row.screenshots.map(({ fingerprint }) => fingerprint),
     widths: cells.length === 2 ? widthsOf(cells) : undefined,
-    marks: [...roles].flatMap(([p, { toolLine: line }]) => (line && wordsOf(p) === line.text ? readMarks(p, line.field, line.content, line.nameLength, line.start) : [])),
+    marks: [],
   };
   let prompt: string | undefined;
   /** A copy of what is left of a paragraph without the tool's words. */
@@ -42,6 +43,47 @@ export function takeContent(element: Element, { row, roles, signOffTables, oddLi
   };
 
   let place = content.aboveSignOffs;
+  const addMarks = (block: Element, line: ToolLine, at: number, start = line.start) => content.marks.push(...readMarks(block, line, at + line.nameLength, start));
+  /**
+   * What someone added to a line of the tool's. Words before or after it are kept alone. When the change is inside it, they
+   * would mean nothing alone, so the whole line is kept.
+   */
+  const takeEdit = (block: Element, copy: Element): Element[] => {
+    const added = `Someone added this to the`;
+    let field: string | undefined;
+    for (let found = findLine(wordsOf(copy), missingLines); found; found = findLine(wordsOf(copy), missingLines)) {
+      addMarks(block, found.line, wordsOf(block).indexOf(found.line.text));
+      cutWords(copy, found.at, found.at + found.line.text.length);
+      field ??= found.line.field;
+    }
+    const words = wordsOf(copy);
+    if (field) {
+      cutWords(copy, words.trimEnd().length, words.length);
+      cutWords(copy, 0, words.length - words.trimStart().length);
+      // It can mean nothing without the line it was on, such as "(check the year)".
+      return isBlank(copy) ? [] : [words.trim() ? explain(copy, `${added} ${field} in round ${round}: `) : copy];
+    }
+    if (!startsWithName(block)) return [copy];
+    const isEmptied = missingLines.some(({ text, nameLength }) => nameLength > 0 && text.slice(0, nameLength).trim() === words.trim());
+    const found = findPart(words, missingLines);
+    if (isEmptied || found) cutWords(copy, 0, words.length);
+    else return [explain(copy, `Someone changed this line in round ${round}: `)];
+    if (found) {
+      content.part = { ...found.part, line: explain(block.cloneNode(true) as Element, `Someone changed this line in round ${round}: `) };
+      addMarks(block, found.line, 0, found.part.start);
+    }
+    return isBlank(copy) ? [] : [copy];
+  };
+  /** The links that were on words of the tool's, which are gone from what is left of the paragraph. */
+  const takeLinks = (block: Element, left: Element[], field: string): Element[] => {
+    const kept = left.flatMap(peoplesLinks).map((link) => attr(link, "anchor") ?? link.getAttributeNS(RELATIONSHIPS, "id"));
+    const links = peoplesLinks(block).filter((link) => !kept.includes(attr(link, "anchor") ?? link.getAttributeNS(RELATIONSHIPS, "id")));
+    return links.map((link) => {
+      const paragraph = block.ownerDocument!.createElementNS(W, "w:p");
+      paragraph.appendChild(link.cloneNode(true));
+      return explain(paragraph, `Someone added this link to the ${field} in round ${round}: `);
+    });
+  };
   for (const block of left.flatMap(blocksIn)) {
     if (signOffTables.includes(block) || elements(block, "tbl").some((table) => signOffTables.includes(table))) {
       if (place === content.aboveSignOffs) place = content.belowSignOffs;
@@ -55,8 +97,15 @@ export function takeContent(element: Element, { row, roles, signOffTables, oddLi
       content.fields.set(role.field, (place = [copy]));
     } else if (role) {
       cutWords(copy, 0, wordsOf(copy).length);
+      const { toolLine: line } = role;
+      if (line && wordsOf(block) === line.text) addMarks(block, line, 0);
       if (!isBlank(copy)) place.push(copy);
-    } else if (missingLines.length > 0 && isW(copy, "p") && startsWithName(copy)) place.push(...takeEdit(copy, missingLines, round));
+      place.push(...takeLinks(block, [copy], line?.field ?? "text"));
+    } else if (missingLines.length > 0 && isW(copy, "p")) {
+      const left = takeEdit(block, copy);
+      const line = missingLines.find(({ text, nameLength }) => nameLength > 0 && wordsOf(block).includes(text.slice(0, nameLength).trimEnd()));
+      place.push(...left, ...(line ? takeLinks(block, left, line.field) : []));
+    }
     else place.push(copy);
   }
 
@@ -73,7 +122,7 @@ export function takeContent(element: Element, { row, roles, signOffTables, oddLi
   // Someone who typed beside the prompt left it there. When it is gone, a screenshot can still be somewhere else in the row.
   if (!content.rightSide.some(hasObject)) {
     const isElsewhere = [...content.aboveSignOffs, ...content.belowSignOffs, ...[...content.fields.values()].flat()].some(hasObject);
-    if (prompt || (content.rightSide.length === 0 && !isElsewhere)) content.prompt = prompt ?? PROOF_PROMPTS[0];
+    if (prompt || (content.rightSide.length === 0 && !isElsewhere)) content.prompt = prompt ?? NO_PROOF;
   }
   return content;
 }
@@ -106,32 +155,37 @@ const pasteInSignOffs = (table: Element, oddLines: Element[]): Element[] =>
 
 const startsWithName = (p: Element) => valOf(findW(elements(p, "r").find((run) => run.textContent), "rPr"), "rStyle") === NAME_STYLE;
 
-/**
- * What someone added to a line of the tool's. Words at its start or end are kept alone. When the change is inside it, they
- * would mean nothing alone, so the whole line is kept.
- */
-function takeEdit(copy: Element, toolLines: StoredRow["missingLines"], round: number): Element[] {
-  const words = wordsOf(copy);
-  if (toolLines.some((line) => isPartOf(words, line.text))) {
-    cutWords(copy, 0, words.length);
-    return isBlank(copy) ? [] : [copy];
+/** A line with the words of a tool's line in it, and where those start. "Tar 10" isn't in "Tar 100". */
+function findLine(words: string, lines: ToolLine[]): { line: ToolLine; at: number } | undefined {
+  const isCut = (at: number) => /^\w\w$/.test(words.slice(at - 1, at + 1));
+  for (const line of lines) {
+    // Without the name of its field, a line can be as short as a word.
+    const at = line.nameLength > 0 ? words.indexOf(line.text) : -1;
+    if (at >= 0 && !isCut(at) && !isCut(at + line.text.length)) return { line, at };
   }
-  const line = toolLines.find(({ text }) => words.startsWith(text) || words.endsWith(text));
-  if (!line) return [explain(copy, `Someone changed this line in round ${round}: `)];
-  const [from, to] = words.startsWith(line.text) ? [0, line.text.length] : [words.length - line.text.length, words.length];
-  cutWords(copy, from, to);
-  const left = wordsOf(copy);
-  cutWords(copy, 0, left.length - left.trimStart().length);
-  // It can mean nothing without the line it was on, such as "(check the year)".
-  return [explain(copy, `Someone added this to the ${line.field} in round ${round}: `)];
+  return undefined;
 }
 
-/** Whether a text is what is left of a line after some words in one place were deleted. */
-function isPartOf(text: string, line: string): boolean {
-  let start = 0;
-  while (start < text.length && text[start] === line[start]) start++;
-  return line.endsWith(text.slice(start));
+/** What someone left of the part of the BTL, such as when they split its row. The words they left are whole and together. */
+function findPart(words: string, lines: ToolLine[]): { line: ToolLine; part: PartOfBtl } | undefined {
+  for (const line of lines.filter(({ field, nameLength, content }) => field === "BTL part" && nameLength > 0 && !content.text.includes("\n"))) {
+    const name = line.text.slice(0, line.nameLength).trimEnd();
+    if (!words.startsWith(name)) continue;
+    const left = words.slice(name.length).trim();
+    const { text } = line.content;
+    const start = text.indexOf(left);
+    const isCut = (at: number) => /^\w\w$/.test(text.slice(at - 1, at + 1));
+    if (/\w/.test(left) && start >= 0 && !isCut(start) && !isCut(start + left.length)) return { line, part: { sourceId: line.ids.sourceId, start, words: left } };
+  }
+  return undefined;
 }
+
+/** The links that people put on the tool's words. The tool's own go to the index and the entries. */
+const peoplesLinks = (paragraph: Element) =>
+  elements(paragraph, "hyperlink").filter((link) => {
+    const anchor = attr(link, "anchor");
+    return !anchor || (anchor !== INDEX && !ENTRY_BOOKMARK.test(anchor));
+  });
 
 /** Puts words in italics at the start of a paragraph. */
 export function explain(paragraph: Element, words: string): Element {

@@ -6,9 +6,10 @@ import { CarriedFile } from "./carried-file";
 import type { Previous } from "./carry-over";
 import { addedRowsOf, NO_CONTENT, signOffsOf, type AddedRow, type Entry, type EntrySource, type RowContent } from "./entry";
 import { BACK_TO_INDEX, DELETED, deletedPrompt, GAP, HEADING_GAP, headingParts, NAME_STYLE, NEW_PROOF, NO_PROOF, NOTES, PROMPTS, SIGN_OFF_HEADER, toolFields, UNPLACED } from "./entry-fields";
+import { slice, type FormattedText } from "./formatted-text";
 import { writeIndex } from "./index-page";
 import { isDeleted, LABEL_COLORS } from "./labels";
-import { addMarks, type Mark } from "./marks";
+import { addMarks } from "./marks";
 import { headingBookmark, markerNames, type SourceIds } from "./markers";
 import { cell, escape, inches, labelRun, paragraph, run, styledRun, table } from "./markup";
 import { newRecord, RECORD_NAMESPACE, recordToXml, type RecordedFootnote, type RecordedSource } from "./record";
@@ -143,9 +144,11 @@ interface Makers {
 /** Every row of an entry, with what people put in it and around it. */
 function entry(one: Entry, round: number, { showFullSentence = true, customFields = [] }: SubDocSettings, { controls, pictures, bookmarks, carried, entries }: Makers): string {
   const copy = (elements: Element[] = []) => (elements.length > 0 ? carried!.blocks(elements) : "");
-  const toolFieldsOf = (from: Entry, i: number, marks: Mark[], marker?: Marker, only?: string[]) => {
+  const toolFieldsOf = (from: Entry, i: number, { marks, part }: RowContent, marker?: Marker, only?: string[]) => {
     const fields = toolFields(from, from.sources, i, showFullSentence).filter(({ key }) => !only || only.includes(key));
-    return fields.map(({ key, name, content, style }, at) => field(name, bookmarks.linkedLines(addMarks(content, marks.filter((mark) => mark.field === key)), from), style, at === fields.length - 1 ? marker : undefined)).join("");
+    const shorten = (key: string, content: FormattedText) =>
+      key === "BTL part" && part && content.text.startsWith(part.words, part.start) ? slice(content, part.start, part.start + part.words.length) : content;
+    return fields.map(({ key, name, content, style }, at) => field(name, bookmarks.linkedLines(shorten(key, addMarks(content, marks.filter((mark) => mark.field === key))), from), style, at === fields.length - 1 ? marker : undefined)).join("");
   };
   /** Rows that people added only have the fields they had before. */
   const peoplesField = (name: string, { fields }: RowContent, isAdded: boolean) => {
@@ -171,7 +174,7 @@ function entry(one: Entry, round: number, { showFullSentence = true, customField
     const toolPart = shown.map(({ sourceId, fields }) => {
       for (const from of entries) {
         const i = from.sources.findIndex(({ id }) => id === sourceId);
-        if (i >= 0) return toolFieldsOf(from, i, content.marks, undefined, fields);
+        if (i >= 0) return toolFieldsOf(from, i, content, undefined, content.part?.sourceId === sourceId ? [...fields, "BTL part"] : fields);
       }
       return "";
     });
@@ -181,7 +184,7 @@ function entry(one: Entry, round: number, { showFullSentence = true, customField
     const marker = controls.marker({ footnoteId: one.id, sourceId: source.id });
     const screenshots = source.screenshots?.map((screenshot) => paragraph(pictures.show(screenshot))).join("");
     const nothing = { ...NO_CONTENT, prompt: screenshots ? undefined : one.change?.label === "New" ? NEW_PROOF : NO_PROOF };
-    const own = row(toolFieldsOf(one, i, source.content?.marks ?? [], marker), signOffsOf(one, source, round), source.content ?? nothing, false, screenshots);
+    const own = row(toolFieldsOf(one, i, source.content ?? NO_CONTENT, marker), signOffsOf(one, source, round), source.content ?? nothing, false, screenshots);
     return [own, ...(source.added ?? []).map(addedRow)];
   });
   const below = copy(one.below);
@@ -309,7 +312,7 @@ ${carriedLinks}
     "customXml/_rels/item1.xml.rels": `<Relationships xmlns="${PACKAGE}/relationships">
 <Relationship Id="rId1" Type="${OFFICE}/relationships/customXmlProps" Target="itemProps1.xml"/>
 </Relationships>`,
-    "word/document.xml": `${ROOT.replace(/ mc:Ignorable="([^"]*)"$/, (_, own) => `${carried?.declarations ?? ""} mc:Ignorable="${[own, ...(carried?.ignorable ?? [])].join(" ")}"`)}><w:body>${body}<w:sectPr><w:pgSz w:w="${PAGE.width}" w:h="${PAGE.height}" w:orient="landscape"/><w:pgMar w:top="${PAGE.margin}" w:right="${PAGE.margin}" w:bottom="${PAGE.margin}" w:left="${PAGE.margin}" w:header="${PAGE.margin}" w:footer="${PAGE.margin}" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+    "word/document.xml": `${ROOT.replace(/ mc:Ignorable="([^"]*)"$/, (_, own) => `${carried?.declarations ?? ""} mc:Ignorable="${[own, ...(carried?.ignorable ?? [])].join(" ")}"`)}><w:body>${carried?.withLinks(body) ?? body}<w:sectPr><w:pgSz w:w="${PAGE.width}" w:h="${PAGE.height}" w:orient="landscape"/><w:pgMar w:top="${PAGE.margin}" w:right="${PAGE.margin}" w:bottom="${PAGE.margin}" w:left="${PAGE.margin}" w:header="${PAGE.margin}" w:footer="${PAGE.margin}" w:gutter="0"/></w:sectPr></w:body></w:document>`,
     "word/styles.xml": styles.replace("</w:styles>", () => `${carried?.styles ?? ""}</w:styles>`).replace(/^<w:styles xmlns:w="[^"]*"/, () => ROOT.replace("<w:document", "<w:styles").replace(/ mc:Ignorable="([^"]*)"$/, (_, own) => `${carried?.declarations ?? ""} mc:Ignorable="${[own, ...(carried?.ignorable ?? [])].join(" ")}"`)),
     // Without the first setting, Word opens the file in Compatibility Mode. The second is Word's
     // option “Do not compress images in file”: a compressed screenshot would no longer match its fingerprint.

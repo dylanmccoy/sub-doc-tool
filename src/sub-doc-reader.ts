@@ -275,7 +275,11 @@ class BodyReader {
       return false;
     });
     // Something was added to a paragraph if any line of it isn't the tool's.
-    for (const { paragraph } of written) roles.delete(paragraph);
+    for (const { paragraph } of written) {
+      const { toolLine } = roles.get(paragraph) ?? {};
+      if (toolLine) toolLines.push(toolLine);
+      roles.delete(paragraph);
+    }
 
     const { customFields } = this.record.settings;
     const names = [...customFields, NOTES];
@@ -339,7 +343,11 @@ class BodyReader {
         const found = this.toolLines({ footnoteId: footnote.id, sourceId });
         const firstOf = (field: string) => oneLine(found.find((line) => line.field === field)!.text);
         if (!words.has(firstOf("ATL"))) break;
-        if (words.has(firstOf("BTL part"))) return found;
+        const part = found.find((line) => line.field === "BTL part")!;
+        const name = oneLine(part.text.slice(0, part.nameLength));
+        // Someone who split the row left only some of it.
+        const isPart = (line: string) => line.startsWith(`${name} `) && oneLine(part.text).includes(line.slice(name.length + 1));
+        if (words.has(firstOf("BTL part")) || [...words].some(isPart)) return found;
       }
     }
     return [];

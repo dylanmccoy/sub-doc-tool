@@ -362,3 +362,119 @@ test("a round 2 sub doc from version 0.9.0, which left sourcing out, is read rig
     ["Old FN 2", expect.stringMatching(/they are in the earlier sub docs\.$/)],
   ]);
 });
+
+test.describe("edits to the text that the tool wrote", () => {
+  const HARBOR = "Lamps glow. | Compare the harbor oil records with the guild wick ledger.";
+  const withoutBookmarks = (row: string) => row.replace(/<w:bookmark(?:Start|End)[^>]*>/g, "");
+  const partsOf = (subDoc: Uint8Array) => {
+    const entry = readBack(subDoc, { hasSourcing: true }).find(({ fields }) => Object.values(fields).flat().includes("Lamps glow."))!;
+    return entry.sources.map(({ fields }) => (fields["BTL part 1 of 1"] ?? Object.values(fields)[0]!).join(" / "));
+  };
+  const firstHalf = (row: string) => row.replace(/(BTL part 1 of 1.*?)Compare the harbor oil records with the guild wick ledger\./s, "$1Compare the harbor oil records");
+  const secondHalf = (row: string) => row.replace(/(BTL part 1 of 1.*?)Compare the harbor oil records with the guild wick ledger\./s, "$1with the guild wick ledger.");
+
+  test("a row that someone split by copying it stays split, in every round", () => {
+    let subDoc = editRow(round1(HARBOR, ICE), 0, (row) => firstHalf(row) + withoutBookmarks(secondHalf(row)));
+    for (const drafts of [[ICE, HARBOR], [WAX, ICE, HARBOR]]) {
+      const round = next(subDoc, ...drafts);
+      subDoc = round.subDoc;
+      expect(round.warnings).toEqual([]);
+      expect(partsOf(subDoc)).toEqual(["Compare the harbor oil records", "with the guild wick ledger."]);
+      expect(sourcesOf(subDoc, `FN ${drafts.length} (was`).map(({ footnote }) => footnote)).toEqual([`FN ${drafts.length}`, `FN ${drafts.length}`]);
+      expect(findDamage(subDoc)).toEqual([]);
+    }
+  });
+
+  test("a row that someone split by typing the rest in a new row stays split", () => {
+    const typed = `<w:tr><w:tc>${p(t("with the guild wick ledger."))}</w:tc><w:tc>${p()}</w:tc></w:tr>`;
+    const { subDoc } = next(editRow(round1(HARBOR, ICE), 0, (row) => firstHalf(row) + typed), ICE, HARBOR);
+    expect(partsOf(subDoc)).toEqual(["Compare the harbor oil records", "with the guild wick ledger."]);
+  });
+
+  test("a row split in three stays split", () => {
+    const LIST = "Lamps glow. | Compare the harbor oil records, the guild wick ledger, and the wax tariff rolls.";
+    const only = (words: string) => (row: string) => row.replace(/(BTL part 1 of 1.*?)Compare the harbor[^<]*/s, `$1${words}`);
+    const words = ["Compare the harbor oil records", "the guild wick ledger", "the wax tariff rolls."];
+    const before = editRow(round1(LIST, ICE), 0, (row) => only(words[0]!)(row) + withoutBookmarks(only(words[1]!)(row)) + withoutBookmarks(only(words[2]!)(row)));
+    expect(partsOf(next(before, ICE, LIST).subDoc)).toEqual(words);
+  });
+
+  test("a row below that only has some of the same words doesn't make it a split", () => {
+    const note = `<w:tr><w:tc>${p(t("Work with Bo on the guild. He has a wick and the ledger."))}</w:tc><w:tc>${p()}</w:tc></w:tr>`;
+    const { subDoc } = next(editRow(round1(HARBOR, ICE), 0, (row) => firstHalf(row) + note), ICE, HARBOR);
+    expect(partsOf(subDoc)[0]).toMatch(/^Compare the harbor oil records with the guild wick ledger\./);
+  });
+
+  test("a part that was shortened with the rest nowhere is whole again, and the shorter line is kept too", () => {
+    const { subDoc } = next(editRow(round1(HARBOR, ICE), 0, firstHalf), ICE, HARBOR);
+    expect(partsOf(subDoc)).toEqual(["Compare the harbor oil records with the guild wick ledger. / Someone changed this line in round 1: BTL part 1 of 1  Compare the harbor oil records"]);
+  });
+
+  const part = (edit: (text: string) => string) => (row: string) => row.replace(/(BTL part 1 of 1.*?)(<w:r><w:t xml:space="preserve">Moss, Tar 7 \(1805\)\.<\/w:t><\/w:r>)/s, (_, before: string, text: string) => before + edit(text));
+  const roundOf = (edit: (row: string) => string, before = round1(), ...drafts: string[]) => next(editRow(before, 2, edit), ...(drafts.length > 0 ? drafts : [ICE, LAMPS, OILS])).subDoc;
+
+  test("a web link on the draft's words is kept", () => {
+    const linked = addFiles(round1(), { rIdWeb: { type: "hyperlink", target: "https://example.org/scan" } });
+    for (const more of ["", t(" and a note")]) {
+      const subDoc = roundOf(part((text) => `<w:hyperlink r:id="rIdWeb">${text}</w:hyperlink>${more}`), linked);
+      expect(xmlOf(subDoc, "word/_rels/document.xml.rels")).toContain("https://example.org/scan");
+      expect(readWords(subDoc)).toContain("Someone added this link to the BTL part in round 1: Moss, Tar 7 (1805).");
+      expect(findDamage(subDoc)).toEqual([]);
+    }
+  });
+
+  test("a note after a line break on the ATL's line is kept without the old ATL", () => {
+    const second = roundOf((row) => row.replace(t("Oils burn."), (text) => `${text}<w:r><w:br/></w:r>${t("check the year")}`), round1(), LAMPS, "Most oils burn. | Moss, Tar 7 (1805).");
+    const third = next(second, LAMPS, "Most oils burn brightly. | Moss, Tar 7 (1805).").subDoc;
+    for (const subDoc of [second, third]) {
+      const words = readWords(subDoc);
+      expect(words).toContain("Someone added this to the ATL in round 1: check the year");
+      expect(words.filter((line) => /^FN 2 ATL/.test(line))).toHaveLength(1);
+      expect(words.join()).not.toContain("Oils burn.");
+    }
+  });
+
+  test("a correction is kept even if it only repeats or takes away a character", () => {
+    const TAR = "Oils burn. | Moss, Tar 10 (1805).";
+    for (const page of ["100", "1", "12"]) {
+      const subDoc = roundOf((row) => row.replace(/(BTL part 1 of 1.*?)Tar 10 /s, `$1Tar ${page} `), round1(LAMPS, TAR), ICE, LAMPS, TAR);
+      expect(readWords(subDoc)).toContain(`Someone changed this line in round 1: BTL part 1 of 1 Moss, Tar ${page} (1805).`);
+    }
+  });
+
+  test("a highlight stays when something was typed on the same line", () => {
+    const subDoc = roundOf(part(() => `${t("Moss, Tar ")}${styled('<w:highlight w:val="yellow"/>', "7")}${t(" (1805).")}${t(" check pin")}`));
+    expect(sourcesOf(subDoc, "FN 3 (was 2)")[0]!.fields["BTL part 1 of 1"]).toEqual(["Moss, Tar 7 (1805).", "Someone added this to the BTL part in round 1: check pin"]);
+    expect(xmlOf(subDoc)).toMatch(/<w:highlight w:val="yellow"\/><\/w:rPr><w:t xml:space="preserve">7</);
+  });
+});
+
+test("an entry that someone copied stays with its own footnote, below its rows", () => {
+  const before = editEntries(round1(), (xml) => {
+    const [entry] = /^.*?<\/w:tbl>(?=<w:p><w:pPr><w:pStyle w:val="Heading2"\/>)/s.exec(xml)!;
+    const copy = entry.replace(/<w:bookmark(?:Start|End)[^>]*>/g, "").replaceAll("Ana Lark", "Dana Reed");
+    return xml.replace(/(?=<w:sectPr)/, () => copy);
+  });
+  const { subDoc } = next(before, ICE, OILS, LAMPS);
+  expect(sourcesOf(subDoc, "FN 2   ").map(({ footnote }) => footnote)).toEqual(["FN 2"]);
+  expect(sourcesOf(subDoc, "FN 3 (was 1)").map(({ footnote, signOffs }) => [footnote, signOffs[0]!.who])).toEqual(["Ana Lark", "Ana Lark", "Dana Reed", "Dana Reed"].map((who) => ["FN 3", who]));
+  expect(findDamage(subDoc)).toEqual([]);
+});
+
+test("a link that someone made to an entry's heading goes to where that entry is now", () => {
+  const before = editRow(
+    editEntries(round1(), (xml) => xml.replace(/(<w:r><w:t[^>]*>FN 2<\/w:t><\/w:r>)/, '<w:bookmarkStart w:id="900" w:name="_FN_2"/>$1<w:bookmarkEnd w:id="900"/>')),
+    0,
+    type("Notes", `<w:hyperlink w:anchor="_FN_2">${t("same case")}</w:hyperlink>`),
+  );
+  const { subDoc } = next(before, OILS, ICE, LAMPS);
+  expect(findDamage(subDoc)).toEqual([]);
+  const { fields } = readBack(subDoc, { showLinks: true })[2]!;
+  expect(fields.Notes).toEqual([expect.stringMatching(/^\[same case → FN 1 \(was 2\)/)]);
+});
+
+test("a source whose row is gone says where its proof may be", () => {
+  const { subDoc, warnings } = next(editRow(round1(), 1, () => ""), LAMPS, OILS, ICE);
+  expect(warnings).toEqual([expect.stringMatching(/some may be missing or out of date: FN 1\.$/)]);
+  expect(sourcesOf(subDoc, "FN 1")[1]!.proof).toEqual([expect.stringMatching(/^The tool couldn't find this source's own row in the earlier sub doc\./)]);
+});

@@ -1,8 +1,8 @@
 import type { Element } from "@xmldom/xmldom";
 import { ENTRY_BOOKMARK } from "./bookmarks";
 import { cutWords, isBlank, wordsOf } from "./edit-paragraph";
-import { NO_CONTENT, type AddedRow, type Entry, type EntrySource } from "./entry";
-import { BACK_TO_INDEX, HEADING_GAP, headingParts, NOTES } from "./entry-fields";
+import { NO_CONTENT, type AddedRow, type Entry, type EntrySource, type PartOfBtl } from "./entry";
+import { BACK_TO_INDEX, HEADING_GAP, headingParts, MISSING_PROOF, NOTES } from "./entry-fields";
 import { NONE } from "./index-page";
 import type { RecordedFootnote, RecordedSource } from "./record";
 import { JOBS, toSignOff } from "./sign-offs";
@@ -17,6 +17,8 @@ export interface Previous {
   footnoteIds: string[];
   unplaced: Element[];
   unplacedScreenshots: string[];
+  /** The footnote whose entry each of people's own bookmarks is in, by its name in small letters. */
+  bookmarked: Map<string, string>;
 }
 
 type Around = Required<Pick<Entry, "added" | "above" | "below" | "screenshotsAround">>;
@@ -26,6 +28,8 @@ interface Section {
   start?: Element;
   /** The footnote whose entry this is, or the one above it if nothing shows whose it is. */
   footnoteId?: string;
+  /** Someone copied the whole entry of that footnote. */
+  isCopy?: boolean;
   blocks: Element[];
 }
 
@@ -43,7 +47,7 @@ export class CarryOver {
 
   constructor(private readonly subDoc: SubDoc) {
     const { record, stored } = subDoc;
-    this.previous = { file: stored.file, footnoteIds: record.footnotes.map(({ id }) => id), unplaced: [], unplacedScreenshots: [] };
+    this.previous = { file: stored.file, footnoteIds: record.footnotes.map(({ id }) => id), unplaced: [], unplacedScreenshots: [], bookmarked: new Map() };
     this.findOwnRows();
     for (const section of this.sections()) this.readSection(section);
 
@@ -87,17 +91,23 @@ export class CarryOver {
       const isEntry = section.start && starts.get(section.start)!.heading !== undefined;
       if (isEntry && !section.footnoteId) {
         // Its heading was copied or typed over. The rows show whose it is, unless they were copied too.
-        const [marked] = section.blocks.flatMap((block) => this.rowsIn(block)).flatMap(([, { row }]) => row.markers.filter(({ isCopy }) => !isCopy));
+        const sectionRows = section.blocks.flatMap((block) => this.rowsIn(block)).map(([, stored]) => stored);
+        const [marked] = sectionRows.flatMap(({ row }) => row.markers.filter(({ isCopy }) => !isCopy));
+        const [copied] = sectionRows.flatMap(({ row, shown }) => [...row.markers, ...shown]);
         section.footnoteId = marked && !hasHeading.has(marked.footnoteId) ? marked.footnoteId : above;
+        if (!marked && copied) [section.footnoteId, section.isCopy] = [copied.footnoteId, true];
       }
-      if (isEntry) above = section.footnoteId;
+      if (isEntry && !section.isCopy) above = section.footnoteId;
+      for (const mark of [section.start, ...section.blocks].flatMap((block) => (block ? elements(block, "bookmarkStart") : []))) {
+        if (section.footnoteId) this.previous.bookmarked.set((attr(mark, "name") ?? "").toLowerCase(), section.footnoteId);
+      }
     }
     return sections;
   }
 
   private rowsIn = (block: Element) => (isW(block, "tbl") ? elements(block, "tr").flatMap((el): [Element, StoredRow][] => (this.subDoc.stored.rows.has(el) ? [[el, this.subDoc.stored.rows.get(el)!]] : [])) : []);
 
-  private readSection({ start, footnoteId, blocks }: Section): void {
+  private readSection({ start, footnoteId, isCopy, blocks }: Section): void {
     const { starts, added } = this.subDoc.stored;
     const hasHeading = new Set([...starts.values()].map((one) => one.footnoteId));
     const isSources = ([, { row, signOffTables, shown }]: [Element, StoredRow]) => row.markers.length + signOffTables.length + shown.length > 0;
@@ -107,9 +117,9 @@ export class CarryOver {
     const own = new Set(withSources.length > 0 || !footnoteId ? withSources : tables.slice(0, 1));
 
     let current = footnoteId;
-    let sourceAbove: string | undefined;
-    let isBelow = false;
-    if (start && added.has(start)) this.place([this.headingWords(start)], current, false, [start]);
+    let sourceAbove = isCopy ? this.subDoc.record.footnotes.find(({ id }) => id === footnoteId)?.sources.at(-1)?.id : undefined;
+    let isBelow = isCopy ?? false;
+    if (start && added.has(start)) this.place([this.headingWords(start)], current, isBelow, [start]);
     for (const block of blocks) {
       if (own.has(block)) {
         for (const [element, stored] of this.rowsIn(block)) {
@@ -210,10 +220,26 @@ export class CarryOver {
   /** Where a sign-off is missing, it has the one the tool wrote, so that nobody's assignment is lost. */
   contentOf({ id, cc, qc, signOffs: written }: RecordedSource): Required<Pick<EntrySource, "signOffs" | "content" | "added">> {
     const own = this.own.get(id);
-    const { signOffs, content } = own ? this.take(own) : { signOffs: [], content: { ...NO_CONTENT, prompt: undefined } };
+    const { signOffs, content } = own ? this.take(own) : { signOffs: [], content: { ...NO_CONTENT, prompt: MISSING_PROOF } };
     const { round } = this.subDoc.record;
+    if (content.part && !this.isSplit(id, content.part)) {
+      if (content.part.line) content.aboveSignOffs.unshift(content.part.line);
+      delete content.part;
+    }
     const original = written ?? [...toSignOff(round, "CC", cc), ...toSignOff(round, "QC", qc)];
     return { signOffs: [...signOffs, ...original.filter(({ job }) => !signOffs.some((one) => one.job === job))], content, added: this.addedBelow.get(id) ?? [] };
+  }
+
+  /** Whether the rows that people added below a source have the rest of its part of the BTL, so that none of it is lost. */
+  private isSplit(id: string, { start, words }: PartOfBtl): boolean {
+    const source = this.subDoc.record.footnotes.flatMap(({ sources }) => sources).find((one) => one.id === id)!;
+    const text = source.text.trim();
+    // People leave out the "and" or the mark between two citations.
+    const plain = (some: string) => (some.match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => word !== "and").join(" ");
+    const contents = (this.addedBelow.get(id) ?? []).map(({ content }) => content);
+    const typed = contents.flatMap(({ aboveSignOffs }) => aboveSignOffs.flatMap((block) => (isW(block, "p") ? [block] : elements(block, "p"))));
+    const places = [contents.map(({ part }) => part?.words ?? "").join(" "), typed.map(wordsOf).join(" ")].map((some) => ` ${plain(some)} `);
+    return [text.slice(0, start), text.slice(start + words.length)].every((rest) => !plain(rest) || places.some((place) => place.includes(` ${plain(rest)} `)));
   }
 
   aroundRows(footnote: RecordedFootnote): Around {

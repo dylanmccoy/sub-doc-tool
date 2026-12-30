@@ -136,6 +136,7 @@ const resolvePath = (path: string) =>
 
 export const isW = (el: Element, name: string) => el.namespaceURI === W && el.localName === name;
 export const attr = (el: Element, name: string) => el.getAttributeNS(W, name);
+export const RELATIONSHIPS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 export const childElements = (el: Element | undefined) =>
   Array.from(el?.childNodes ?? []).filter((node): node is Element => node.nodeType === 1);
 export const findW = (el: Element | undefined, name: string) => childElements(el).find((child) => isW(child, name));

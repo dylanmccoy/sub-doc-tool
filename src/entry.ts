@@ -50,6 +50,17 @@ export interface RowContent {
   widths?: [left: number, right: number];
   /** What people marked in the fields from the draft. */
   marks: Mark[];
+  /** What it says of the part of the BTL, if people left only some of it. */
+  part?: PartOfBtl;
+}
+
+/** People split a row by leaving some of its part of the BTL in each new row. */
+export interface PartOfBtl {
+  sourceId: string;
+  start: number;
+  words: string;
+  /** The whole line as people left it. */
+  line?: Element;
 }
 
 export const NO_CONTENT: RowContent = { aboveSignOffs: [], oddLines: [], belowSignOffs: [], fields: new Map(), rightSide: [], backgrounds: [], screenshots: [], marks: [] };

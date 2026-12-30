@@ -1,5 +1,6 @@
 import type { Element } from "@xmldom/xmldom";
 import type { Format, FormattedText, FormatSpan } from "./formatted-text";
+import type { ToolLine } from "./sub-doc-reader";
 import { escape } from "./markup";
 import { attr, elements, findW, isW, valOf } from "./word-file";
 
@@ -37,17 +38,18 @@ function addedFormat(run: Element, { bold, italic, underline, strikethrough, dou
 }
 
 /**
- * Finds what people marked in a line that is otherwise as the tool wrote it. The line's text starts at an offset in the
- * paragraph, after the name of the field, and at another one in the field.
+ * Finds what people marked in a line that the tool wrote. The line's text starts at an offset in the paragraph, after the
+ * name of the field, and at another one in the field.
  */
-export function readMarks(paragraph: Element, field: string, content: FormattedText, inParagraph: number, inField: number): Mark[] {
+export function readMarks(paragraph: Element, { field, content }: Pick<ToolLine, "field" | "content">, inParagraph: number, inField: number): Mark[] {
   const marks: Mark[] = [];
   let at = inField - inParagraph;
   // The runs of a text box are in a paragraph of its own.
   for (const run of elements(paragraph, "r").filter((one) => paragraphOf(one) === paragraph)) {
     const text = elements(run, "t").map((el) => el.textContent ?? "").join("");
     const start = Math.max(at, inField);
-    const words = text.slice(start - at);
+    // People can type more after the end of it.
+    const words = text.slice(start - at, content.text.length - at);
     at += text.length;
     if (!words.trim() || content.text.slice(start, start + words.length) !== words) continue;
     const drafts = content.formats.find((span) => span.start <= start && start < span.end)?.format ?? {};

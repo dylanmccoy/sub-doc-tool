@@ -5,9 +5,8 @@ import { ENTRY_BOOKMARK, INDEX, type Bookmarks } from "./bookmarks";
 import type { Previous } from "./carry-over";
 import { readHeadingBookmark, readMarkerName } from "./markers";
 import { escape } from "./markup";
-import { attr, childElements, elements, findW, isW, valOf, W, type Link } from "./word-file";
+import { attr, childElements, elements, findW, isW, RELATIONSHIPS, valOf, W, type Link } from "./word-file";
 
-const RELATIONSHIPS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const OLD_OFFICE = "urn:schemas-microsoft-com:office:office";
 const WORD_DRAWING = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
 const COMPATIBILITY = "http://schemas.openxmlformats.org/markup-compatibility/2006";
@@ -107,6 +106,18 @@ export class CarriedFile {
   blocks(elements: Element[]): string {
     const copies = this.prepare(elements);
     return copies.map((copy, i) => this.toXml(copy) + (isW(copy, "tbl") && (!copies[i + 1] || isW(copies[i + 1]!, "tbl")) ? "<w:p/>" : "")).join("");
+  }
+
+  /**
+   * Points links at the entries that they went to. Word puts a bookmark of its own on a heading when someone links to it,
+   * and the new heading doesn't have it.
+   */
+  withLinks(body: string): string {
+    const names = new Set(Array.from(body.matchAll(/<w:bookmarkStart [^>]*w:name="([^"]*)"/g), ([, name]) => name!.toLowerCase()));
+    return body.replace(/(<w:hyperlink [^>]*w:anchor=")([^"]*)"/g, (all, start: string, anchor: string) => {
+      const name = names.has(anchor.toLowerCase()) ? undefined : this.bookmarks.nameFor(this.previous.bookmarked.get(anchor.toLowerCase()) ?? "");
+      return name ? `${start}${name}"` : all;
+    });
   }
 
   /** The XML of lines of a table. */
