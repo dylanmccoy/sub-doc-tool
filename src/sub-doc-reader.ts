@@ -3,17 +3,18 @@ import { acceptChanges } from "./accept-changes";
 import type { Job } from "./assignments";
 import { readThreads } from "./article-comments";
 import { Bookmarks, INDEX } from "./bookmarks";
-import { isBlank } from "./edit-paragraph";
+import { isBlank, wordsOf } from "./edit-paragraph";
 import { NO_CONTENT, type Entry } from "./entry";
 import { atlName, BACK_TO_INDEX, EARLIER_WORDS, HEADING_GAP, headingParts, NAME_STYLE, NOTES, plainLines, PROMPTS, PROOF_PROMPTS, SECTIONS, SIGN_OFF_HEADER, toolFields, UNPLACED, type ToolField } from "./entry-fields";
 import type { FormattedText } from "./formatted-text";
 import { ROUND_SHOWN, writeIndex } from "./index-page";
 import { LeadError } from "./lead-error";
 import { readHeadingBookmark, readMarkerName, type SourceIds } from "./markers";
+import { closest, takeOutNestedRows } from "./nested-rows";
 import { isGone, readParagraphs, type Paragraph } from "./paragraphs";
 import { newRecord, readRecord, RECORD_NAMESPACE, type SubDocRecord } from "./record";
 import { fingerprint } from "./screenshots";
-import { DONE, NOT_DONE, STRUCK_OUT, UPDATED, type SignOff } from "./sign-offs";
+import { DONE, isDone, NOT_COUNTED, NOT_DONE, STRUCK_OUT, UPDATED, writtenSignOffs, type SignOff } from "./sign-offs";
 import { Styles } from "./styles";
 import { attr, childElements, damaged, elements, findW, isW, valOf, W, WordFile } from "./word-file";
 import { findWords } from "./words";
@@ -40,6 +41,8 @@ export interface Stored {
   starts: Map<Element, { heading?: string; footnoteId?: string; title?: string; isEmptied?: boolean }>;
   /** The paragraphs outside the rows that people added or changed, with what they put there. */
   added: Map<Element, Content>;
+  /** The rows that were inside another row. They are below it now. */
+  nestedRows: Element[];
   /** The sign-offs in tables that people moved out of the rows. */
   looseSignOffs: SignOff[];
   /** The headings that a sub doc comment is under, once each. It is empty for one outside the entries. */
@@ -52,8 +55,10 @@ export interface StoredRow {
   row: SubDocRow;
   /** What a paragraph is, if people didn't write it: a line of the tool's, or the one where a field starts. */
   roles: Map<Element, { field?: string; toolLine?: ToolLine }>;
-  signOffTables: Element[];
-  /** The lines of those tables that aren't sign-offs, though people put something in them. */
+  signOffTable?: Element;
+  /** Tables of sign-offs that came with something pasted in the row. They don't count. The new ones have no words above them that say so. */
+  extraTables: { table: Element; signOffs: SignOff[]; isNew: boolean }[];
+  /** The lines of its table that aren't sign-offs, though people put something in them. */
   oddLines: Element[];
   /** The fields from the draft that are in the row, by source. In a copied row they can be another source's. */
   shown: (SourceIds & { fields: ToolField["key"][] })[];
@@ -221,6 +226,9 @@ class BodyReader {
     storedIn.flatMap(visible).flatMap((el) => (isW(el, "bookmarkEnd") ? (this.headingBookmarks.get(attr(el, "id")) ?? []) : []));
 
   read(body: Element): Omit<SubDoc, "record" | "isRecordLost"> {
+    // Without the record, everything stays as it was.
+    const nestedRows = this.record.footnotes.length === 0 ? [] : takeOutNestedRows(body, this.isSignOffTable);
+    this.findFinished(body);
     const rowOf = new Map(outermost(body, "tr").flatMap((row) => elements(row, "p").map((p) => [p, row])));
     const paragraphsOf = new Map<Element, Paragraph[]>();
     const sections: Section[] = [{ rows: [], outsideRows: [] }];
@@ -277,7 +285,7 @@ class BodyReader {
         outside(paragraph, at >= 0 ? [] : paragraph.text.split("\n"));
       }
     }
-    return { rows: rows.map(([, { row }]) => row), outsideRows, stored: { file: this.file, body, rows: new Map(rows), starts, added, looseSignOffs: this.looseSignOffs(body, new Map(rows)), commentedHeadings: [...commentedHeadings], pageWords: this.pageWords() } };
+    return { rows: rows.map(([, { row }]) => row), outsideRows, stored: { file: this.file, body, rows: new Map(rows), starts, added, nestedRows, looseSignOffs: this.looseSignOffs(body, new Map(rows)), commentedHeadings: [...commentedHeadings], pageWords: this.pageWords() } };
   }
 
   /**
@@ -342,7 +350,7 @@ class BodyReader {
   }
 
   private readRow(row: Element, paragraphs: Paragraph[], markers: Marker[], heading: string, footnoteId: string | undefined, isUnplaced: boolean): StoredRow {
-    const { signOffs: signOffRows, tables: signOffTables, oddLines } = this.readSignOffs(row);
+    const { signOffs: signOffRows, table: signOffTable, extraTables, oddLines } = this.readSignOffs(row, markers);
     const lines = readLines(row, paragraphs, new Set([...signOffRows.keys()].flatMap((line) => elements(line, "p"))));
     const isOwn = markers.some(({ isCopy }) => !isCopy);
     const toolLines = isOwn ? markers.flatMap((ids) => this.toolLines(ids)) : isUnplaced ? [] : this.findToolLines(lines, markers, footnoteId);
@@ -398,7 +406,7 @@ class BodyReader {
       otherText: withWords([...otherText, ...this.detachedLines(row)]),
       ...this.readPictures([row]),
     };
-    return { row: read, roles, signOffTables, oddLines, shown: [...shown.values()], foundLines, missingLines: toolLines };
+    return { row: read, roles, signOffTable, extraTables, oddLines, shown: [...shown.values()], foundLines, missingLines: toolLines };
   }
 
   /** The lines the tool wrote in a source's row. */
@@ -445,7 +453,6 @@ class BodyReader {
     );
     // Its ATL has the footnote's number. Without one, only the whole part or the entry it is in can tell.
     const hasAtl = all.some(({ atl }) => atl > 0);
-    const compareRanks = (a: number[], b: number[]) => a.map((one, i) => b[i]! - one).find((difference) => difference !== 0) ?? 0;
     const [best, second] = all.filter(({ atl, isPossible }) => (hasAtl ? atl > 0 : isPossible)).sort((a, b) => compareRanks(a.rank, b.rank));
     if (!best) return [];
     // When it could be either of two sources, only what they share is certain.
@@ -461,23 +468,100 @@ class BodyReader {
     return visible(body).filter((el) => isW(el, "tr") && !isInRow(el)).flatMap((line) => this.readSignOff(line) ?? []);
   }
 
-  /** The lines of a row's sign-off table. The line with the names of the columns has no sign-off. */
-  private readSignOffs(row: Element): { signOffs: Map<Element, SignOff | undefined>; tables: Element[]; oddLines: Element[] } {
+  private isHeader = (line: Element) => outermost(line, "tc").map((cell) => this.cellText(cell)).join() === SIGN_OFF_HEADER.join();
+  private isSignOffTable = (table: Element) => linesIn(table).some(this.isHeader);
+
+  /** The rows that have each finished sign-off. Someone who copied one to another row left it in both. */
+  private readonly finished = new Map<string, Set<Element>>();
+  private findFinished(body: Element): void {
+    for (const row of outermost(body, "tr")) {
+      for (const line of visible(row).filter((el) => isW(el, "tr"))) {
+        const signOff = this.readSignOff(line);
+        if (signOff && isDone(signOff)) this.finished.set(keyOf(signOff), (this.finished.get(keyOf(signOff)) ?? new Set()).add(row));
+      }
+    }
+  }
+
+  /**
+   * The lines of a row's own sign-off table. The line with the names of the columns has no sign-off. A row can have more
+   * tables, with what someone pasted there, and a sign-off must never count for a source that it isn't for.
+   */
+  private readSignOffs(row: Element, markers: Marker[]): { signOffs: Map<Element, SignOff | undefined>; table?: Element; oddLines: Element[] } & Pick<StoredRow, "extraTables"> {
     const found = new Map<Element, SignOff | undefined>();
     const lines = visible(row).filter((el) => isW(el, "tr"));
     const tableOf = (line: Element) => line.parentNode as Element;
-    const isHeader = (line: Element) => outermost(line, "tc").map((cell) => this.cellText(cell)).join() === SIGN_OFF_HEADER.join();
     // People can have a table of their own with "CC" in it, and it has no such header.
-    const withHeader = new Set(lines.filter(isHeader).map(tableOf));
+    const withHeader = new Set(lines.filter(this.isHeader).map(tableOf));
     for (const line of lines) {
       if (withHeader.size > 0 && !withHeader.has(tableOf(line))) continue;
       const signOff = this.readSignOff(line);
-      if (signOff || isHeader(line)) found.set(line, signOff);
+      if (signOff || this.isHeader(line)) found.set(line, signOff);
     }
     const tables = [...new Set([...found.keys()].map(tableOf))];
-    const oddLines = lines.filter((line) => !found.has(line) && tables.includes(tableOf(line)) && !childElements(line).flatMap((cell) => childElements(cell)).every((el) => isW(el, "tcPr") || isBlank(el)));
-    return { signOffs: found, tables, oddLines };
+    const signOffsIn = (table: Element) => [...found].flatMap(([line, signOff]) => (signOff && tableOf(line) === table ? [signOff] : []));
+    const table = this.ownTable(row, tables.map((one) => ({ table: one, signOffs: signOffsIn(one) })), markers);
+    const extraTables = tables.filter((one) => one !== table).map((one) => ({ table: one, signOffs: signOffsIn(one), isNew: !isMarked(one, row) }));
+    for (const line of [...found.keys()]) if (tableOf(line) !== table) found.delete(line);
+    const oddLines = lines.filter((line) => !found.has(line) && tableOf(line) === table && !childElements(line).flatMap((cell) => childElements(cell)).every((el) => isW(el, "tcPr") || isBlank(el)));
+    return { signOffs: found, table, extraTables, oddLines };
   }
+
+  /** The table that is the row's own: the one with the sign-offs that the tool wrote there, or else the one below its source's marker. */
+  private ownTable(row: Element, tables: { table: Element; signOffs: SignOff[] }[], markers: Marker[]): Element | undefined {
+    const [source, another] = markers.filter(({ isCopy }) => !isCopy);
+    const own = another ? undefined : source;
+    /** The source whose marker is right above each table. */
+    const above = new Map<Element, string | undefined>();
+    let last: string | undefined;
+    for (const el of visible(row)) {
+      last = (isW(el, "bookmarkStart") || isW(el, "sdtPr") ? readMarkerIn(el)?.sourceId : undefined) ?? last;
+      if (isW(el, "tbl")) above.set(el, last);
+    }
+    const ranked = tables
+      .filter(({ table }) => !isMarked(table, row))
+      .map(({ table, signOffs }) => {
+        const keys = signOffs.map(keyOf);
+        const countOf = (sourceId: string | undefined) => this.namedIn(sourceId).filter((key) => keys.includes(key)).length;
+        const copies = signOffs.filter((one) => isDone(one) && (this.finished.get(keyOf(one))?.size ?? 0) > 1).length;
+        const [ownCount, otherCount] = [countOf(own?.sourceId), countOf(above.get(table))];
+        const asked = this.writtenIn(own?.sourceId).map(({ round, job }) => `${round} ${job}`);
+        const askedCount = signOffs.filter(({ round, job }) => {
+          const at = asked.indexOf(`${round} ${job}`);
+          if (at >= 0) asked.splice(at, 1);
+          return at >= 0;
+        }).length;
+        const isAnothers = own !== undefined && above.get(table) !== undefined && above.get(table) !== own.sourceId;
+        return {
+          table,
+          // A copied line can bring another marker, so the sign-offs decide.
+          isPossible: !(own && this.isPastedOver(own.sourceId, signOffs)) && (!isAnothers || ownCount > otherCount || (ownCount === otherCount && copies === 0 && tables.length === 1)),
+          rank: [+!tables.some((other) => other.table !== table && elements(other.table, "tbl").includes(table)), ownCount, askedCount * 2 - signOffs.length, +!isAnothers, +(own !== undefined && above.get(table) === own.sourceId), -copies, +(closest(table, "tr") === row)],
+        };
+      })
+      .filter(({ isPossible }) => isPossible);
+    return ranked.sort((a, b) => compareRanks(a.rank, b.rank))[0]?.table;
+  }
+
+  /**
+   * Whether another row's table took the place of this source's. All the finished work in it is recorded for others, and it
+   * lacks what the source had, or has work that nobody was asked for there.
+   */
+  private isPastedOver(sourceId: string, signOffs: SignOff[]): boolean {
+    const written = this.writtenIn(sourceId);
+    const done = signOffs.filter(isDone);
+    const others = new Set(this.record.footnotes.flatMap(({ sources, added }) => [...sources.filter(({ id }) => id !== sourceId).flatMap(({ id }) => this.writtenIn(id)), ...(added?.signOffs ?? [])]).filter(isDone).map(keyOf));
+    const own = new Set(this.namedIn(sourceId));
+    if (done.length === 0 || signOffs.some((one) => own.has(keyOf(one)))) return false;
+    const isAsked = ({ round, job }: SignOff) => written.some((one) => one.round === round && one.job === job);
+    return done.some((one) => others.has(keyOf(one)) && (written.some(isDone) || !isAsked(one))) && done.every((one) => others.has(keyOf(one)) || Number(one.round) === this.record.round);
+  }
+
+  /** The sign-offs that the tool wrote in a source's row. */
+  private writtenIn(sourceId: string | undefined): SignOff[] {
+    const source = this.record.footnotes.flatMap(({ sources }) => sources).find(({ id }) => id === sourceId);
+    return source ? writtenSignOffs(source, this.record.round) : [];
+  }
+  private namedIn = (sourceId: string | undefined) => this.writtenIn(sourceId).filter(({ name }) => name).map(keyOf);
 
   /** One line of four cells, if it is a sign-off. */
   private readSignOff(line: Element): SignOff | undefined {
@@ -486,8 +570,8 @@ class BodyReader {
     const [round, job, name, date] = cells.map((cell) => this.cellText(cell));
     if (!/^(CC|QC)$/i.test(job!)) return undefined;
     // A date that Word keeps changing doesn't say when the work was done. The words keep the next round from trusting it.
-    const updates = date && UPDATING_FIELD.test(visible(cells[3]!).map((el) => (isW(el, "instrText") ? el.textContent : isW(el, "fldSimple") ? attr(el, "instr") : "")).join(""));
-    const storedDate = visible(cells[3]!).flatMap((el) => (isW(el, "date") ? (attr(el, "fullDate") ?? "") : [])).find(Boolean);
+    const updates = date && UPDATING_FIELD.test(ownParts(cells[3]!).map((el) => (isW(el, "instrText") ? el.textContent : isW(el, "fldSimple") ? attr(el, "instr") : "")).join(""));
+    const storedDate = ownParts(cells[3]!).flatMap((el) => (isW(el, "date") ? (attr(el, "fullDate") ?? "") : [])).find(Boolean);
     const backgrounds = cells.flatMap((cell, i): [number, string][] => {
       const fill = attr(findW(findW(cell, "tcPr"), "shd") ?? cell, "fill")?.toUpperCase();
       return fill && !["AUTO", DONE, NOT_DONE].includes(fill) ? [[i, fill]] : [];
@@ -504,7 +588,9 @@ class BodyReader {
   }
 
   private cellText(cell: Element): string {
-    const text = this.paragraphs(cell).map((paragraph) => paragraph.text).join(" ");
+    // Someone can paste a table in a name or date.
+    const nested = new Set(elements(cell, "tbl").flatMap((table) => elements(table, "p")));
+    const text = this.paragraphs(cell).flatMap((paragraph) => (nested.has(paragraph.storedIn[0]!) ? [] : [paragraph.text])).join(" ");
     return oneLine(ALL_PROMPTS.reduce((left, prompt) => left.replace(prompt, ""), oneLine(text)));
   }
 
@@ -603,9 +689,30 @@ function outermost(root: Element, name: string): Element[] {
   return childElements(root).flatMap((el) => (isGone(el) ? [] : isW(el, name) ? [el] : outermost(el, name)));
 }
 
+/** What is in a cell, but not in a table in it. */
+function ownParts(cell: Element): Element[] {
+  const nested = new Set(elements(cell, "tbl").flatMap((table) => [table, ...elements(table, "*")]));
+  return visible(cell).filter((el) => !nested.has(el));
+}
+
+const linesIn = (table: Element) => visible(table).filter((el) => isW(el, "tr") && closest(el, "tbl") === table);
+const keyOf = ({ round, job, name, date }: SignOff) => JSON.stringify([round, job, name, date]);
+/** Puts the higher one first, by the first number that differs. */
+const compareRanks = (a: number[], b: number[]) => a.map((one, i) => b[i]! - one).find((difference) => difference !== 0) ?? 0;
+
+/** Whether the tool wrote in an earlier round that a table doesn't count. */
+function isMarked(table: Element, row: Element): boolean {
+  for (let el: Element | undefined = table; el && el !== row; el = el.parentNode as Element) {
+    let above = el.previousSibling as Element | null;
+    while (above && above.nodeType !== 1) above = above.previousSibling as Element | null;
+    if (isW(el, "tbl") && above && isW(above, "p") && wordsOf(above).trim().startsWith(NOT_COUNTED)) return true;
+  }
+  return false;
+}
+
 /** Whether someone put a line through all the words, such as to take back a sign-off. */
 function isStruckOut(cell: Element): boolean {
-  const runs = elements(cell, "r").filter((run) => run.textContent?.trim());
+  const runs = ownParts(cell).filter((el) => isW(el, "r")).filter((run) => run.textContent?.trim());
   const isOn = (el: Element | undefined) => el !== undefined && !/^(?:0|false|off)$/.test(attr(el, "val") ?? "");
   return runs.length > 0 && runs.every((run) => ["strike", "dstrike"].some((name) => isOn(findW(findW(run, "rPr"), name))));
 }
@@ -626,13 +733,15 @@ export const fieldNameOf = ({ text, nameLength }: ToolLine) => text.slice(0, nam
 
 type FoundMarker = SourceIds & { hasBookmark: boolean };
 
+const readMarkerIn = (el: Element) => readMarkerName(isW(el, "bookmarkStart") ? attr(el, "name") : isW(el, "sdtPr") ? valOf(el, "tag") : null);
+
 /** Finds the sources of every row. */
 function readMarkers(rows: Element[]): Map<Element, FoundMarker[]> {
   return new Map(rows.map((row) => {
     const markers = new Map<string, FoundMarker>();
     for (const el of visible(row)) {
       const isBookmark = isW(el, "bookmarkStart");
-      const ids = readMarkerName(isBookmark ? attr(el, "name") : isW(el, "sdtPr") ? valOf(el, "tag") : null);
+      const ids = readMarkerIn(el);
       if (ids) markers.set(ids.sourceId, { ...ids, hasBookmark: isBookmark || (markers.get(ids.sourceId)?.hasBookmark ?? false) });
     }
     return [row, [...markers.values()]] as const;

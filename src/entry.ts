@@ -5,7 +5,7 @@ import type { FormattedText } from "./formatted-text";
 import type { Mark } from "./marks";
 import type { RecordedFootnote, RecordedSource } from "./record";
 import type { Screenshot } from "./screenshots";
-import { toSignOff, type SignOff } from "./sign-offs";
+import { writtenSignOffs, type SignOff } from "./sign-offs";
 
 export interface Entry extends Omit<Footnote, "sources">, Pick<RecordedFootnote, "id" | "change"> {
   sources: EntrySource[];
@@ -85,7 +85,7 @@ export const addedRowsOf = ({ added = [], sources }: Pick<Entry, "added" | "sour
 
 /** The sign-offs in a source's row: its own, or a blank one for each person assigned to the entry. */
 export const signOffsOf = ({ cc, qc }: Pick<Entry, "cc" | "qc">, { signOffs }: Pick<EntrySource, "signOffs">, round: number): SignOff[] =>
-  signOffs ?? [...toSignOff(round, "CC", cc), ...toSignOff(round, "QC", qc)];
+  writtenSignOffs({ cc, qc, signOffs }, round);
 
 export function atlOrWhyNot({ atl, fullSentence, formats }: Pick<Entry, "atl" | "fullSentence" | "formats">): FormattedText {
   if (atl) return { text: atl, formats: formats.atl };

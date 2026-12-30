@@ -6,6 +6,8 @@ import type { SubDocRow } from "./sub-doc-reader";
 export interface SignOffLine {
   signOff: SignOff;
   row?: SubDocRow;
+  /** It is in a table that came with something pasted in the row, so it doesn't count for the row's source. */
+  isExtra?: boolean;
 }
 
 /** What became of the sign-offs that the tool wrote. The lead's messages and the new sub doc both come from this, so they agree. */
@@ -14,6 +16,8 @@ export interface GoneSignOffs {
   restored: Map<string, { signOff: SignOff; isElsewhere: boolean }[]>;
   /** By footnote, the lines that were in rows that people added. */
   added: Map<string, { signOff: SignOff; fate: "gone" | "copyGone" | "unsure" }[]>;
+  /** By source, the finished lines in its own row that the tool didn't write there, and that are in another row too. */
+  pasted: Map<string, { signOff: SignOff }[]>;
 }
 
 interface Written {
@@ -26,6 +30,8 @@ interface Written {
 }
 
 const isSameLine = (a: SignOff, b: SignOff) => a.round === b.round && a.job === b.job && a.name === b.name && a.date === b.date;
+
+const isOwn = ({ row, isExtra }: SignOffLine, own: SubDocRow | undefined) => row === own && !isExtra;
 
 /**
  * Looks for every sign-off that the tool wrote in the whole sub doc, because people move and copy rows and tables. Each line
@@ -41,7 +47,7 @@ export function findGoneSignOffs(lines: SignOffLine[], { footnotes, writtenIn, o
   const isIn = (footnoteId: string, { row }: SignOffLine) => row !== undefined && entryOf(row) === footnoteId;
   const sources = footnotes.flatMap((footnote) => footnote.sources.map((source) => ({ source, footnoteId: footnote.id, row: ownRow(source.id) })));
   const left = new Map<string, SignOff[]>();
-  for (const { source, row } of sources) if (row) left.set(source.id, writtenIn(source).filter((one) => !claim((line) => line.row === row && isSameLine(line.signOff, one))));
+  for (const { source, row } of sources) if (row) left.set(source.id, writtenIn(source).filter((one) => !claim((line) => isOwn(line, row) && isSameLine(line.signOff, one))));
 
   /**
    * Nothing shows whose the other rows are but what they say. Lines with a name go first and show it. Nearly every row has
@@ -82,17 +88,20 @@ export function findGoneSignOffs(lines: SignOffLine[], { footnotes, writtenIn, o
       left.set(source.id, rest.filter((one) => {
         // A finished line that is also in another row was pasted over this one. That is no correction.
         const isPasted = (signOff: SignOff) => isDone(one) && lines.some((other) => other.row !== row && isSameLine(other.signOff, signOff));
-        return !claim((line) => line.row === row && isSameJob(line.signOff, one) && isFor(one, line.signOff) && !isPasted(line.signOff));
+        return !claim((line) => isOwn(line, row) && isSameJob(line.signOff, one) && isFor(one, line.signOff) && !isPasted(line.signOff));
       }));
     }
   }
   const ownRows = new Set(sources.flatMap(({ row }) => row ?? []));
-  const isInOwnRow = (signOff: SignOff) => lines.some(({ row, signOff: other }) => row && ownRows.has(row) && isSameLine(other, signOff));
+  const isInOwnRow = (signOff: SignOff) => lines.some(({ row, isExtra, signOff: other }) => row && !isExtra && ownRows.has(row) && isSameLine(other, signOff));
   for (const one of [...added, ...rowless]) {
     for (const isFor of [(a: SignOff, b: SignOff) => a.name === b.name, (a: SignOff) => a.name === ""]) {
       one.signOffs = one.signOffs.filter((signOff) => isDone(signOff) || !claim((line) => isIn(one.id, line) && (rowless.includes(one) || !wasOwnRow(line)) && isSameJob(line.signOff, signOff) && isFor(signOff, line.signOff) && !isInOwnRow(line.signOff)));
     }
   }
+
+  const isInOtherRow = ({ signOff }: SignOffLine, row: SubDocRow | undefined) => lines.some((other) => other.row !== undefined && other.row !== row && !other.isExtra && isSameLine(other.signOff, signOff));
+  const pasted = sources.map(({ source, row }) => [source.id, [...unclaimed].filter((line) => row && isOwn(line, row) && isDone(line.signOff) && isInOtherRow(line, row))] as const);
 
   /** Whether a line that stands for nothing else can be this one, moved or changed. */
   const canBe = (one: SignOff, footnoteId: string) =>
@@ -106,6 +115,7 @@ export function findGoneSignOffs(lines: SignOffLine[], { footnotes, writtenIn, o
     return isInAnother(one) ? "unsure" : "gone";
   };
   return {
+    pasted: new Map(pasted),
     restored: new Map(sources.flatMap(({ source, footnoteId, row }) => (row ? [[source.id, left.get(source.id)!.map((signOff) => ({ signOff, isElsewhere: canBe(signOff, footnoteId) }))]] : []))),
     added: new Map(added.map(({ id, signOffs }) => [id, signOffs.map((signOff) => ({ signOff, fate: fateOf(signOff, id) }))])),
   };

@@ -9,9 +9,10 @@ import { NONE } from "./index-page";
 import { isDeleted } from "./labels";
 import type { SourceIds } from "./markers";
 import type { RecordedFootnote, RecordedSource } from "./record";
-import { isDone, toSignOff, type SignOff } from "./sign-offs";
+import { isDone, writtenSignOffs, type SignOff } from "./sign-offs";
 import { findGoneSignOffs, type GoneSignOffs } from "./sign-off-lines";
-import { blocksIn, cellsIn, isToolLink, takeContent, trimBlanks } from "./sourcing";
+import { cellsIn, closest } from "./nested-rows";
+import { blocksIn, isToolLink, takeContent, trimBlanks } from "./sourcing";
 import { DRAWING, type Content, type StoredRow, type SubDoc, type SubDocRow } from "./sub-doc-reader";
 import { attr, childElements, elements, findW, isW, valOf, W, type WordFile } from "./word-file";
 import { wordsIn } from "./words";
@@ -89,7 +90,14 @@ export class CarryOver {
     this.settleSplits();
     this.findDamage();
 
-    for (const [, { row, oddLines }] of stored.rows) if (oddLines.length > 0) this.addUnclear(row);
+    for (const [element, { row, oddLines, signOffTable }] of stored.rows) {
+      const isInTable = signOffTable !== undefined && closest(signOffTable, "tr") !== element;
+      if (oddLines.length > 0 || isInTable) this.addUnclear(row);
+    }
+    for (const element of stored.nestedRows) {
+      const { row } = stored.rows.get(element) ?? {};
+      if (row && this.placeOf.get(row)?.isRow) addDamage(this.damage, "nestedRows", this.nameOfRow(row));
+    }
     for (const [id, [, stored]] of this.own) {
       const { fields } = this.ownContent.get(id)!.content;
       // When a field has lost its name, its words are kept, but they aren't in the field.
@@ -152,16 +160,12 @@ export class CarryOver {
     return names.size > 0 && !names.has(ownName) ? ` (now in ${[...names].join(" and ")})` : "";
   }
 
-  /** The sign-offs the tool wrote in a source's row. */
-  private writtenIn({ cc, qc, signOffs }: RecordedSource): SignOff[] {
-    const { round } = this.subDoc.record;
-    return signOffs ?? [...toSignOff(round, "CC", cc), ...toSignOff(round, "QC", qc)];
-  }
+  private writtenIn = (source: RecordedSource) => writtenSignOffs(source, this.subDoc.record.round);
 
   /** Only after every row has its place, because it can have moved. */
   private readGoneSignOffs(): GoneSignOffs {
     const { record, rows, stored } = this.subDoc;
-    const lines = [...rows.flatMap((row) => row.signOffs.map((signOff) => ({ signOff, row }))), ...stored.looseSignOffs.map((signOff) => ({ signOff }))];
+    const lines = [...rows.flatMap((row) => row.signOffs.map((signOff) => ({ signOff, row }))), ...[...stored.rows.values()].flatMap(({ row, extraTables }) => extraTables.flatMap(({ signOffs }) => signOffs.map((signOff) => ({ signOff, row, isExtra: true })))), ...stored.looseSignOffs.map((signOff) => ({ signOff }))];
     return findGoneSignOffs(lines, {
       footnotes: record.footnotes,
       writtenIn: (source) => this.writtenIn(source),
@@ -178,6 +182,7 @@ export class CarryOver {
     footnote.sources.forEach(({ id }, i) => {
       const restored = this.gone!.restored.get(id) ?? [];
       say("restored", sourceName(footnote, i), restored.filter(({ isElsewhere }) => !isElsewhere));
+      say("pastedSignOffs", sourceName(footnote, i), this.gone!.pasted.get(id) ?? []);
       say("restoredMaybeMoved", sourceName(footnote, i), restored.filter(({ isElsewhere }) => isElsewhere));
     });
     const added = this.gone!.added.get(footnote.id) ?? [];
@@ -249,7 +254,7 @@ export class CarryOver {
     const { added } = this.subDoc.stored;
     const ownOf = (element: Element, { row }: StoredRow) => row.markers.find(({ sourceId }) => this.own.get(sourceId)?.[0] === element);
     const isSources = ([element, stored]: [Element, StoredRow]) =>
-      isUnplaced ? ownOf(element, stored) !== undefined : stored.row.markers.length + stored.signOffTables.length + stored.shown.length > 0;
+      isUnplaced ? ownOf(element, stored) !== undefined : stored.row.markers.length + +(stored.signOffTable !== undefined) + stored.extraTables.length + stored.shown.length > 0;
     const tables = blocks.filter((block) => this.rowsIn(block).length > 0);
     const withSources = tables.filter((table) => this.rowsIn(table).some(isSources));
     // The first table is the entry's, even if everything in it was cleared. People can put more tables below it.
