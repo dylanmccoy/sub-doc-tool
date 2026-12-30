@@ -25,8 +25,8 @@ export interface SubDocRecord {
   unplacedScreenshots?: string[];
   /** Every comment the tool wrote, so that a later round can tell them from the ones people make in the sub doc. */
   comments?: RecordedComment[];
-  /** The IDs of the comments that people wrote and the tool carried over. One can look the same as an article comment. Versions before 0.18.0 left this out. */
-  carriedComments?: string[];
+  /** The comments that people wrote and the tool carried over. One can look the same as an article comment. Versions before 0.18.0 left this out. */
+  carriedComments?: CarriedComment[];
   /** The article comments that the index lists as new. It is null if the round before didn't say which ones it had. */
   newComments?: NewComment[] | null;
   /** The lines in the part of the sub doc for the article comments that aren't in any entry. */
@@ -53,6 +53,11 @@ export interface RecordedComment {
   about?: string;
   /** Tells it from others that look the same when the draft has no IDs. Versions before 0.18.0 left it out. */
   place?: CommentedPlace;
+}
+
+export interface CarriedComment extends Pick<RecordedComment, "id" | "author" | "date" | "dateUtc" | "text"> {
+  /** What the first one of a discussion is on, unless it had to move to other words. */
+  words?: string;
 }
 
 /** What a comment of the tool's is on. */

@@ -3,7 +3,7 @@ import type { ArticleComment, CommentParagraph, Thread } from "./article-comment
 import type { OtherThread, PlacedThread } from "./comment-places";
 import { TOOL_AUTHOR } from "./entry-fields";
 import type { Entry } from "./entry";
-import type { CommentedPlace, RecordedComment, SubDocRecord } from "./record";
+import type { CarriedComment, CommentedPlace, RecordedComment, SubDocRecord } from "./record";
 import { attr, elements, isW } from "./word-file";
 
 /** What people wrote in the comments of a sub doc, apart from everything that the tool put there. */
@@ -69,7 +69,7 @@ export const normalId = (id: string) => id.toUpperCase().padStart(8, "0");
 const shareId = (a: string[], b: string[]) => a.some((one) => b.some((other) => normalId(one) === normalId(other)));
 
 /** Versions before 0.18.0 recorded only the ID of a comment. */
-const writtenIn = ({ author, date, dateUtc, text }: RecordedComment): Written | undefined => (author !== undefined && text !== undefined ? { author, date, dateUtc, text } : undefined);
+const writtenIn = ({ author, date, dateUtc, text }: CarriedComment): Written | undefined => (author !== undefined && text !== undefined ? { author, date, dateUtc, text } : undefined);
 const isDated = ({ date, dateUtc }: Dated) => Boolean(date || dateUtc);
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
@@ -293,17 +293,20 @@ export function sortComments(all: Thread[], { comments = [], carriedComments = [
     (moved.has(thread[0].id) || moved.has(other[0].id)) && wordsOf(thread[0].id) === wordsOf(other[0].id) && thread.every((one) => other.some((copy) => isCopy(asWritten(one), asWritten(copy))));
   const threads = all.filter((thread) => !onDeleted.has(thread[0].id) || !all.some((other) => !onDeleted.has(other[0].id) && isAlsoIn(thread, other)));
   const byId = new Map(recorded.map((one) => [normalId(one.id), one]));
-  const carried = new Set(carriedComments.map(normalId));
+  const carriedIds = new Set(carriedComments.map(({ id }) => normalId(id)));
+  /** People's own comments can look the same as one of the article's, and a copy of one has another ID. */
+  const looksCarried = (comment: ArticleComment, words?: string) =>
+    carriedComments.some((one) => writtenIn(one) && isCopy(writtenIn(one)!, asWritten(comment)) && (words === undefined || one.words === undefined || sameWords(one.words, words)));
   const findById = (comment: ArticleComment) => (matches ? matches.known.get(comment.id) : comment.durableIds.map((id) => byId.get(normalId(id))).find(Boolean));
   const idOf = new Map(threads.flatMap((thread) => thread.flatMap((one) => (findById(one) ? [[findById(one)!, one.id] as const] : []))));
+  /** The original can be gone, and then the record says what it was on. */
+  const isOnWordsOf = (thread: Thread, one: RecordedComment) => sameWords(idOf.has(one) ? wordsOf(idOf.get(one)!) : (one.place?.words ?? ""), wordsOf(thread[0].id));
   /** Someone can copy a whole discussion, but not one comment into its own discussion. */
   const findAlike = (comment: ArticleComment, thread: Thread, first?: RecordedComment): RecordedComment[] => {
     if (matches) return [matches.unsure.get(comment.id) ?? []].flat();
-    if (comment.durableIds.some((id) => carried.has(normalId(id)))) return [];
+    if (comment.durableIds.some((id) => carriedIds.has(normalId(id)))) return [];
     const inThread = thread.flatMap((one) => findById(one) ?? []).flatMap((one) => writtenIn(one) ?? []);
-    const words = wordsOf(thread[0].id);
-    // The original can be gone, and then the record says what it was on.
-    const isOnSame = (one: RecordedComment) => sameWords(idOf.has(one) ? wordsOf(idOf.get(one)!) : (one.place?.words ?? ""), words);
+    const isOnSame = (one: RecordedComment) => isOnWordsOf(thread, one);
     const alike = recorded.filter((one) => {
       const written = writtenIn(one);
       if (!written) return false;
@@ -312,7 +315,7 @@ export function sortComments(all: Thread[], { comments = [], carriedComments = [
       // Without times, only a copy of the text it was on shows that this isn't someone else's comment with the same words.
       return isCopy(written, asWritten(comment)) && !inThread.some((other) => isCopy(other, written)) && (isDated(written) || isOnSame(one));
     });
-    return [alike.filter((one) => first && one.about === first.id), alike.filter(isOnSame)].find((some) => some.length > 0) ?? alike;
+    return [alike.filter((one) => first && one.about === first.id), alike.filter(isOnSame)].find((some) => some.length > 0) ?? (looksCarried(comment) ? [] : alike);
   };
   const find = (comment: ArticleComment, thread: Thread, first?: RecordedComment) => findById(comment) ?? findAlike(comment, thread, first)[0];
   const firsts = new Map(threads.map((thread) => [thread[0].id, thread]));
@@ -333,7 +336,7 @@ export function sortComments(all: Thread[], { comments = [], carriedComments = [
   const originalsOf = (thread: Thread): RecordedComment[] => {
     if (matches) return [];
     const alike = findAlike(thread[0], thread);
-    if (alike[0]?.from !== "tool") return alike;
+    if (alike[0]?.from !== "tool") return looksCarried(thread[0], wordsOf(thread[0].id)) ? [] : alike.filter((one) => isOnWordsOf(thread, one));
     const beside = besideNote(thread[0].id);
     return alike.filter(({ about }) => beside.some(({ id }) => id === about));
   };

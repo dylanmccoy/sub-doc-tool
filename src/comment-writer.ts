@@ -5,7 +5,7 @@ import type { CommentPlace, Entry } from "./entry";
 import { TOOL_AUTHOR, type ToolField } from "./entry-fields";
 import { slice } from "./formatted-text";
 import { escape, formattedRuns, run } from "./markup";
-import type { CommentedPlace, RecordedComment } from "./record";
+import type { CarriedComment, CommentedPlace, RecordedComment } from "./record";
 import type { Span } from "./sentences";
 import { explanation, normalId, placeIn, shorten, type StartedThread, type SubDocComments, textOf } from "./sub-doc-comments";
 import { RELATIONSHIPS, W } from "./word-file";
@@ -34,8 +34,8 @@ export interface CommentXml {
 /** Writes article comments as Word comments, with the tool's notes beside them, and the comments that people made in the previous sub doc. */
 export class WrittenComments {
   readonly record: RecordedComment[] = [];
-  /** The IDs of the ones that people wrote, with the tool's words about them. */
-  readonly carried: string[] = [];
+  /** The ones that people wrote, with the tool's words about them. */
+  readonly carried: CarriedComment[] = [];
   /** The addresses that comments link to. */
   readonly links: { id: string; address: string }[] = [];
   private readonly written: Written[] = [];
@@ -93,8 +93,9 @@ export class WrittenComments {
     const started = this.started.get(id);
     if (!started || !this.waiting.delete(id)) return undefined;
     const [first, ...replies] = started.thread;
-    const top = this.add(first);
-    const note = !started.isExplained && isMoved(started.words) ? [{ ...this.wasOn(started), isResolved: first.isResolved }] : [];
+    const isOnOther = isMoved(started.words);
+    const top = this.add(first, undefined, undefined, isOnOther ? undefined : started.words);
+    const note = !started.isExplained && isOnOther ? [{ ...this.wasOn(started), isResolved: first.isResolved }] : [];
     return rangeOf([top, ...[...replies, ...note].map((reply) => this.add(reply, undefined, top.paraId))]);
   }
 
@@ -141,7 +142,7 @@ export class WrittenComments {
   }
 
   /** Without a source, it is something that people wrote, or the tool about that. */
-  private add(comment: Omit<ArticleComment, "id">, source?: Pick<RecordedComment, "from" | "about" | "place">, parent?: string): Written {
+  private add(comment: Omit<ArticleComment, "id">, source?: Pick<RecordedComment, "from" | "about" | "place">, parent?: string, words?: string): Written {
     const id = this.written.length;
     // The same comment can be in two entries, and Word needs a different ID for each.
     const own = comment.durableIds.map(normalId).find((one) => isValidId(one) && !this.keptIds.has(one)) ?? this.newId();
@@ -150,18 +151,16 @@ export class WrittenComments {
     this.written.push(one);
     const { author, date, dateUtc, paragraphs } = comment;
     const hasSymbols = paragraphs.some(({ symbols }) => symbols.length > 0);
+    const looks = { author, ...(date && { date }), ...(dateUtc && { dateUtc }), text: textOf(paragraphs) };
     if (source) {
       this.record.push({
         id: own,
         ...source,
         ...(source.from === "article" && { articleIds: comment.durableIds, number: this.numberOf(comment) }),
-        author,
-        ...(date && { date }),
-        ...(dateUtc && { dateUtc }),
-        text: textOf(paragraphs),
+        ...looks,
         ...(hasSymbols && { hasSymbols }),
       });
-    } else this.carried.push(own);
+    } else this.carried.push({ id: own, ...looks, ...(words && { words }) });
     return one;
   }
 

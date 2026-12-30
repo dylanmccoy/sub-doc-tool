@@ -274,6 +274,22 @@ test.describe("without the information that the tool stores", () => {
     }
   });
 
+  test("a kept one doesn't become the article's when someone copies it to an entry, or when its ID is gone", () => {
+    for (const [edit, isMoved] of [[(draft: Uint8Array) => draft, true], [(draft: Uint8Array) => draft, false], [withoutIds, true]] as const) {
+      const file = new CommentedFile(next(answered(edit(both)), edit(second)).subDoc);
+      // Everything of the old sub doc is under “Unplaced” at the end.
+      const line = Array.from(file.document.getElementsByTagNameNS("*", "tr")).filter((el) => /FN 1 ATL.*Lamps glow now\./s.test(el.textContent!)).at(-1)!;
+      const row = file.find("tr", "Oil burns.", "FN 1 ATL");
+      file.copy(line, row.nextSibling as Element | null, row.parentNode as Element);
+      if (isMoved) file.remove(line);
+      const fourth = threads(next(file.save(), edit(second)).subDoc);
+      const own = "FN 2 Lamps | Cite? -> To the first";
+      expect(fourth.sort()).toEqual(["FN 2 Oil | Cite? -> To the second", own, ...(isMoved ? [] : [kept])].sort());
+    }
+    const withoutAny = withoutIds(next(answered(both), second).subDoc);
+    expect(threads(next(withoutAny, second).subDoc)).toEqual(["FN 2 Oil | Cite? -> To the second", kept]);
+  });
+
   test("on the same words, only the ID shows which is which", () => {
     const [one, two] = [p(on(1, t("Lamps")), t(" glow."), fn(1)), p(on(2, t("Lamps")), t(" burn."), fn(2))];
     const [draft, left] = [draftWith(one + two + WAX(), cite(1), cite(2)), draftWith(p(t("Lamps glow."), fn(1)) + two + WAX(), cite(2))];
@@ -314,4 +330,17 @@ test("a copied note whose comment was deleted isn't taken for the note of anothe
   expect(shown).toHaveLength(1);
   expect(shown[0]).toMatch(/^FN 2 .*note beside an article comment, but the tool can't tell which comment that was/);
   expect(shown[0]).not.toMatch(/Cite|didn't find/);
+});
+
+test("an answer in a copied row goes to no comment on other words", () => {
+  const draft = draftWith(LAMPS_1 + OIL_2 + WAX(), cite(1), cite(2));
+  const file = new CommentedFile(answerEach(createSubDoc({ draft }).subDoc));
+  const row = file.find("tr", "Oil burns.", "FN 1 ATL");
+  const copy = file.copy(row);
+  file.remove(row);
+  // Someone typed over the words in the copy.
+  const words = Array.from(copy.getElementsByTagNameNS("*", "t")).find((el) => el.textContent === "Oil")!;
+  words.textContent = "Tar";
+  const { subDoc } = next(file.save(), draft);
+  expect(threads(subDoc).filter((one) => one.includes("To the second"))).toEqual([expect.stringMatching(/^FN 2 .*can't tell whether it is that one/)]);
 });

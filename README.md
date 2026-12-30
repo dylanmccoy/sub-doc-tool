@@ -22,8 +22,8 @@ underlining, small caps, all caps, strikethrough, superscript and subscript.
 
 Each sub doc also stores what a later round needs, where people don't see it: the text the tool read from the draft, an
 ID for every footnote and source that stays the same in every round, who was assigned, the settings, the round, the tool's
-version, a fingerprint of each screenshot the tool put in, and what each comment from the article or the tool said, with its
-author and time. Sub docs made before version 0.8.0 don't have this, so a later round can't match anything in them.
+version, a fingerprint of each screenshot the tool put in, and what each comment that it wrote or carried over said, with
+its author and time. Sub docs made before version 0.8.0 don't have this, so a later round can't match anything in them.
 
 Tracked changes are read as if they were all accepted, including the footnote numbers.
 
