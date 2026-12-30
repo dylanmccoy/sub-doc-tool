@@ -1,54 +1,278 @@
 import { expect, test } from "@playwright/test";
 import { strFromU8, unzipSync } from "fflate";
 import { createSubDoc } from "../src/create-sub-doc";
-import { buildDraft, fn, p, t } from "./fixtures/draft";
-import { gone, tracked } from "./fixtures/tracked-shapes";
-import { addComments, commentEnd, commentStart } from "./known-answer/comments";
+import { readSubDoc } from "../src/sub-doc-reader";
+import { buildDraft, customFn, fn, p, t, type DraftParts } from "./fixtures/draft";
+import { gone, parMark, tracked } from "./fixtures/tracked-shapes";
+import { addComments, commentEnd, commentStart, editParts, type CommentToWrite } from "./known-answer/comments";
 import { invented } from "./known-answer/invented";
 import { buildPair } from "./known-answer/markup";
 import { readBack } from "./support/read-back";
+import { readShownComments, type ShownComment } from "./support/read-comments";
 
-const comment = (id: number, text: string, replyTo?: string) => ({
+const comment = (id: number, text: string, more: Partial<CommentToWrite> = {}): CommentToWrite => ({
   id,
   durableId: `1000000${id}`,
   author: "Editor A",
   date: "2026-01-05T10:00:00Z",
   text,
-  ...(replyTo && { replyTo }),
   resolved: false,
+  ...more,
 });
+/** Words with a comment on them. */
+const on = (id: number, ...content: string[]) => commentStart(id) + content.join("") + commentEnd(id);
+const NOTE = "<w:r><w:footnoteRef/></w:r>";
 
-test("article comments on the text, on a mark, on tracked changes and in a footnote stay out of the sub doc", () => {
-  const words = ["Check the date.", "Checked it.", "Why this word?", "Which page?"];
-  const body = p(
-    t("Lamps "),
-    commentStart(1) + commentStart(2),
-    t("glow"),
-    commentEnd(1) + commentEnd(2),
-    commentStart(3),
-    tracked("ins", t(" often")),
-    tracked("del", gone(" never")),
-    fn(1),
-    commentEnd(3),
-    t(" at night."),
+/** Makes a draft where every comment that has a range says "Comment 1" and so on. */
+function draftWith(body: string, footnotes: Record<number, string> = { 1: "One.", 2: "Two.", 3: "Three." }, comments?: CommentToWrite[], more: Partial<DraftParts> = {}) {
+  const ids = [...new Set([...(body + Object.values(footnotes).join("")).matchAll(/commentReference w:id="(\d+)"/g)].map(([, id]) => Number(id)))];
+  return addComments(buildDraft({ body, footnotes, ...more }), comments ?? ids.map((id) => comment(id, `Comment ${id}`)));
+}
+const make = (draft: Uint8Array) => {
+  const { subDoc, warnings } = createSubDoc({ draft });
+  return { subDoc, warnings, shown: readShownComments(subDoc) };
+};
+/** Where each comment is, such as "FN 1 ATL: glow", and what it says. */
+const brief = (shown: ShownComment[]) => shown.map(({ entry, field, on, text }) => [`${entry} ${field}: ${on}`, ...text]);
+const NO_ROOM = "in the sub doc, because this version of the tool can only copy a comment on the ATL or BTL of one footnote.";
+
+test("a comment is on the same words of the ATL or BTL, in the first row only", () => {
+  const { shown, warnings } = make(
+    draftWith(
+      p(t("Lamps "), on(1, t("gl"), t("ow")), t(" at night"), fn(1), t(" and "), on(2, t("oil burns.")), fn(2)),
+      { 1: p(NOTE, t(" See Lamp v. Oil, 12 U.S. 34 (1804); "), on(3, t("Wick v. Glass")), t(", 13 U.S. 5 (1805).")), 2: p(NOTE, t(" First.")) + p(t("Second "), on(4, t("line")), t(".")) },
+    ),
   );
-  const footnotes = { 1: p("<w:r><w:footnoteRef/></w:r>", t(" See "), commentStart(4), t("Lamp"), commentEnd(4), t(" 9.")) };
-  const comments = words.map((text, i) => comment(i + 1, text, i === 1 ? "10000001" : undefined));
-  const { subDoc } = createSubDoc({ draft: addComments(buildDraft({ body, footnotes }), comments) });
-  expect(readBack(subDoc)[0]!.fields).toMatchObject({
-    ATL: ["Lamps glow often"],
-    BTL: ["See Lamp 9."],
-    "Full sentence": ["Lamps glow often at night."],
-  });
-  const everything = Object.values(unzipSync(subDoc)).map((part) => strFromU8(part)).join();
-  for (const text of words) expect(everything).not.toContain(text);
+  expect(brief(shown)).toEqual([
+    ["FN 1 ATL: glow", "Comment 1"],
+    ["FN 1 BTL: Wick v. Glass", "Comment 3"],
+    ["FN 2 ATL: oil burns.", "Comment 2"],
+    ["FN 2 BTL: line", "Comment 4"],
+  ]);
+  expect(warnings).toEqual([]);
 });
 
-test("no article comment from the invented drafts is in their sub docs", () => {
+test("a comment can cover several lines, part of a link and words that other comments are on", () => {
+  const { shown } = make(
+    draftWith(p(on(1, on(2, t("Lamps")), t(" glow")), on(3, t(".")), fn(1)) + p(t("Oil."), fn(2)), {
+      1: p(NOTE, t(" See "), on(4, t("Doe, "), "<w:r><w:rPr><w:i/></w:rPr><w:t>supra</w:t></w:r>", t(" no")), t("te 2.")) + p(on(5, t("One"))) + p(t("Two.")),
+      2: p(NOTE, t(" "), commentStart(6), t("First.")) + p(t("Second"), commentEnd(6), t(".")),
+    }),
+  );
+  expect(brief(shown).sort()).toEqual([
+    ["FN 1 ATL: .", "Comment 3"],
+    ["FN 1 ATL: Lamps glow", "Comment 1"],
+    ["FN 1 ATL: Lamps", "Comment 2"],
+    ["FN 1 BTL: Doe, supra no", "Comment 4"],
+    ["FN 1 BTL: One", "Comment 5"],
+    ["FN 2 BTL: First.\nSecond", "Comment 6"],
+  ]);
+});
+
+test("authors, dates, replies and resolved status are kept", () => {
+  const thread = [
+    comment(1, "Check & <fix>", { author: 'Ana "A" Ruiz', resolved: true }),
+    comment(2, "Fixed.", { author: "Editor B", date: "2026-02-06T08:30:00Z", replyTo: "10000001", resolved: true }),
+    comment(3, "Thanks.", { author: "Editor C", date: "2026-02-07T08:30:00Z", replyTo: "10000001", resolved: true }),
+    comment(4, "Another", { author: "Editor B" }),
+  ];
+  const draft = draftWith(p(t("Lamps "), on(1, on(2, on(3, t("glow")))), t(" "), on(4, t("often.")), fn(1)), undefined, thread);
+  const extensible = editParts(draft, {
+    "[Content_Types].xml": (xml) => xml.replace("</Types>", '<Override PartName="/word/commentsExtensible.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtensible+xml"/></Types>'),
+    "word/_rels/document.xml.rels": (xml) => xml.replace("</Relationships>", '<Relationship Id="utc" Type="http://schemas.microsoft.com/office/2018/08/relationships/commentsExtensible" Target="commentsExtensible.xml"/></Relationships>'),
+    "word/commentsExtensible.xml": () =>
+      '<w16cex:commentsExtensible xmlns:w16cex="http://schemas.microsoft.com/office/word/2018/wordml/cex"><w16cex:commentExtensible w16cex:durableId="10000002" w16cex:dateUtc="2026-02-06T13:30:00Z"/></w16cex:commentsExtensible>',
+  });
+  const place = { entry: "FN 1", field: "ATL", on: "glow", links: [], resolved: true };
+  expect(make(extensible).shown).toEqual([
+    { ...place, author: 'Ana "A" Ruiz', text: ["Check & <fix>"], date: "2026-01-05T10:00:00Z", durableId: "10000001" },
+    { ...place, author: "Editor B", text: ["Fixed."], date: "2026-02-06T08:30:00Z", dateUtc: "2026-02-06T13:30:00Z", durableId: "10000002", replyTo: "Check & <fix>" },
+    { ...place, author: "Editor C", text: ["Thanks."], date: "2026-02-07T08:30:00Z", durableId: "10000003", replyTo: "Check & <fix>" },
+    { ...place, on: "often.", author: "Editor B", text: ["Another"], date: "2026-01-05T10:00:00Z", durableId: "10000004", resolved: false },
+  ]);
+});
+
+test("a comment keeps its lines, formatting and links, and one from an old version of Word has no replies", () => {
+  const draft = draftWith(p(on(1, t("Lamps")), t(" "), on(2, t("glow.")), fn(1)));
+  const old = editParts(draft, {
+    "word/comments.xml": (xml) =>
+      xml
+        .replace("<w:comments ", '<w:comments xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ')
+        .replace(/ w14:paraId="[^"]*"/g, "")
+        .replace(/<w:t [^>]*>Comment 1<\/w:t><\/w:r><\/w:p>/, '<w:rPr><w:strike/></w:rPr><w:t>First</w:t><w:br/><w:t>line</w:t></w:r></w:p><w:p/><w:p><w:hyperlink r:id="web"><w:r><w:t>here</w:t></w:r></w:hyperlink></w:p>'),
+    "word/_rels/comments.xml.rels": () =>
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="web" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/?a=1&amp;b=2" TargetMode="External"/></Relationships>',
+  });
+  const { subDoc, shown } = make(old);
+  expect(shown.map(({ text, links }) => ({ text, links }))).toEqual([
+    { text: ["~~Firstline~~", "", "here"], links: ["https://example.com/?a=1&b=2"] },
+    { text: ["Comment 2"], links: [] },
+  ]);
+  expect(strFromU8(unzipSync(subDoc)["word/comments.xml"]!)).toContain("<w:br/>");
+});
+
+/** What tracked changes do to a comment. Each has the text of the article, and where the comment ends up with the tool's note. */
+const EDITED: [name: string, body: string, expected: string[][], warned?: string][] = [
+  ["some words deleted", p(t("Lamps "), on(1, tracked("del", gone("almost ")), t("always")), t(" glow."), fn(1)), [["always", '~~almost ~~always', 'deleted "almost"']]],
+  ["the end deleted", p(on(1, t("Lamps glow"), tracked("del", gone(" at night"))), t("."), fn(1)), [["Lamps glow", "Lamps glow~~ at night~~", 'deleted "at night"']]],
+  ["words inserted", p(t("Lamps "), on(1, t("glow"), tracked("ins", t(" often"))), t("."), fn(1)), [["glow often", "glow__ often__", 'inserted "often"']]],
+  ["words replaced", p(t("Lamps "), on(1, tracked("del", gone("never")), tracked("ins", t("often"))), t(" glow."), fn(1)), [["often", "~~never~~__often__", 'deleted "never" and inserted "often"']]],
+  ["all deleted, with a word after", p(t("Lamps "), on(1, tracked("del", gone("never "))), t("glow, at night."), fn(1)), [["glow", "~~never~~", 'deleted "never"']]],
+  ["all deleted at the end of the ATL", p(t("Lamps glow"), on(1, tracked("del", gone(" often"))), fn(1), t(" at night"), fn(2)), [["glow", "~~often~~", 'deleted "often"']]],
+  ["all deleted at the start of the ATL after a mark", p(t("Lamps glow"), fn(1), on(1, tracked("del", gone(" only"))), t(" at night"), fn(2)), [["at", "~~only~~", 'deleted "only"', "FN 2"]]],
+  ["all deleted, with only a period after", p(t("Lamps glow "), on(1, tracked("del", gone("often"))), t("."), fn(1)), [["glow", "~~often~~", 'deleted "often"']]],
+  ["inserted, then deleted", p(t("Lamps "), on(1, tracked("ins", tracked("del", gone("never ")))), t("glow."), fn(1)), [["glow", "~~never~~", 'deleted "never"']]],
+  ["the whole ATL replaced", p(on(1, tracked("del", gone("Lamps glow."))), tracked("ins", t("Oil burns.")), fn(1)), [["Oil", "~~Lamps glow.~~", 'deleted "Lamps glow."']]],
+  ["the whole ATL deleted", p(on(1, tracked("del", gone("Lamps glow."))), fn(1)), [["(This footnote's paragraph has no visible text.)", "~~Lamps glow.~~", 'deleted "Lamps glow."']]],
+  ["a space deleted", p(t("Lamps glow "), on(1, t("to"), tracked("del", gone(" ")), t("day")), t("."), fn(1)), [["today", "to~~ ~~day", "deleted a space"]]],
+  ["a footnote deleted, but not its sentence", p(t("Lamps "), on(1, tracked("del", gone("never "))), t("glow"), tracked("del", fn(1)), t(" at night."), fn(2)), [["glow", "~~never~~", 'deleted "never"']]],
+  ["a sentence deleted with its footnote", p(on(1, tracked("del", gone("Lamps glow."))), tracked("del", fn(1)), t(" Oil burns."), fn(2)), [], "Lamps glow."],
+  ["a paragraph deleted with its footnote", p(parMark("del"), on(1, tracked("del", gone("Lamps glow."))), tracked("del", fn(1))) + p(t("Oil burns."), fn(2)), [], "Lamps glow."],
+  ["words deleted from two ATLs", p(t("Lamps "), on(1, tracked("del", gone("glow")), fn(1), tracked("del", gone(" at night"))), t(" still."), fn(2)), [], "glow at night"],
+];
+for (const [name, body, expected, warned] of EDITED) {
+  test(`a comment on edited words: ${name}`, () => {
+    const { shown, warnings } = make(draftWith(body));
+    expect(brief(shown)).toEqual(
+      expected.flatMap(([words, had, changes, entry = "FN 1"]) => [
+        [`${entry} ATL: ${words}`, "Comment 1"],
+        [`${entry} ATL: ${words}`, `In the article, this comment was on "${had}"`, `Tracked changes ${changes}.`],
+      ]),
+    );
+    const about = warnings.filter((warning) => warning.includes("article comment"));
+    expect(about).toEqual(warned ? [`1 article comment isn't ${NO_ROOM} Read it in the article: Editor A on “${warned}”.`] : []);
+  });
+}
+
+test("a comment on deleted words of a BTL is on the next word there, or the one before", () => {
+  const { shown } = make(
+    draftWith(p(t("Lamps."), fn(1)) + p(t("Oil."), fn(2)), {
+      1: p(NOTE, t(" See "), on(1, tracked("del", gone("also "))), t("Lamp 9.")),
+      2: p(NOTE, t(" See Oil 5"), on(2, tracked("del", gone(" and 6"))), t(".")),
+    }),
+  );
+  expect(brief(shown).map(([place]) => place)).toEqual(["FN 1 BTL: Lamp", "FN 1 BTL: Lamp", "FN 2 BTL: 5", "FN 2 BTL: 5"]);
+});
+
+const move = (tag: "moveFrom" | "moveTo", name: string, ...content: string[]) =>
+  `<w:${tag}RangeStart w:id="${name.length + 70}" w:author="Editor A" w:date="2026-01-01T00:00:00Z" w:name="${name}"/>${tracked(tag, ...content)}<w:${tag}RangeEnd w:id="${name.length + 70}"/>`;
+
+test("a comment follows moved words to another footnote's entry", () => {
+  const moved = [["FN 2 ATL: burns", "Comment 1"], ["FN 2 ATL: burns", 'In the article, this comment was on "==burns=="', 'Tracked changes moved "burns" here.']];
+  // Word copies the comment to the new place. Other programs may leave it in the old one.
+  for (const [there, comments] of [[t("burns"), 1], [on(2, t("burns")), 2]] as const) {
+    const body = p(move("moveFrom", "a", t("Oil "), on(1, t("burns")), t(" well. ")), t("Lamps glow."), fn(1)) + p(move("moveTo", "a", t("Oil "), there, t(" well. ")).replace(/ $/, ""), fn(2));
+    const both = [comment(1, "Comment 1"), comment(2, "Comment 1")].slice(0, comments);
+    const { subDoc, shown } = make(draftWith(body, undefined, both));
+    expect(brief(shown)).toEqual(moved);
+    expect(readSubDoc(subDoc).record.comments![0]).toEqual({ id: shown[0]!.durableId, from: "article", articleIds: comments === 2 ? ["10000002", "10000001"] : ["10000001"] });
+  }
+});
+
+test("a comment that Word stored in both places of a move keeps every reply once", () => {
+  const body =
+    p(move("moveFrom", "a", on(1, on(2, on(3, t("Oil burns. "))))), t("Lamps glow."), fn(1)) + p(move("moveTo", "a", on(4, on(5, t("Oil burns.")))), fn(2));
+  const { shown } = make(
+    draftWith(body, undefined, [
+      comment(1, "Why?"),
+      comment(2, "Because.", { replyTo: "10000001" }),
+      comment(3, "Added in the old place.", { replyTo: "10000001" }),
+      comment(4, "Why?"),
+      comment(5, "Because.", { replyTo: "10000004" }),
+    ]),
+  );
+  expect(brief(shown).map(([place, text]) => [place, text])).toEqual([
+    ["FN 2 ATL: Oil burns.", "Why?"],
+    ["FN 2 ATL: Oil burns.", "Because."],
+    ["FN 2 ATL: Oil burns.", "Added in the old place."],
+    ["FN 2 ATL: Oil burns.", expect.stringContaining("In the article")],
+  ]);
+});
+
+test("a comment stays on the words that weren't moved, and follows words that were changed after the move", () => {
+  const body =
+    p(t("Lamps "), on(1, t("glow"), move("moveFrom", "a", t(" at night"))), t("."), fn(1), move("moveFrom", "bb", t(" It is "), on(2, t("very")), t(" dark."))) +
+    p(t("Oil burns"), move("moveTo", "a", t(" at night")), t(". It is"), move("moveTo", "bb", tracked("del", gone(" It is ")), t("very"), tracked("ins", t(" nearly")), t(" dark.")), fn(2));
+  const { shown } = make(draftWith(body));
+  expect(brief(shown)).toEqual([
+    ["FN 1 ATL: glow", "Comment 1"],
+    ["FN 1 ATL: glow", 'In the article, this comment was on "glow~~ at night~~"', 'Tracked changes moved "at night" somewhere else.'],
+    ["FN 2 ATL: very", "Comment 2"],
+    ["FN 2 ATL: very", 'In the article, this comment was on "==very=="', 'Tracked changes moved "very" here.'],
+  ]);
+});
+
+test("a comment on a footnote's mark is on its whole ATL, in the entry of each footnote that shares it", () => {
+  const { shown, warnings } = make(draftWith(p(t("Lamps glow."), on(1, fn(1)), fn(2)) + p(on(2, fn(3)), t("Oil."))));
+  expect(brief(shown)).toEqual([
+    ["FN 1 ATL: Lamps glow.", "Comment 1"],
+    ["FN 3 ATL: (This footnote comes before all the text in its paragraph.)", "Comment 2"],
+  ]);
+  expect(warnings).toEqual([]);
+  const shared = make(draftWith(p(on(1, t("Lamps")), t(" glow."), fn(1), fn(2))));
+  expect(brief(shared.shown)).toEqual([["FN 1 ATL: Lamps", "Comment 1"], ["FN 2 ATL: Lamps", "Comment 1"]]);
+  expect(readSubDoc(shared.subDoc).record.comments!.map(({ articleIds }) => articleIds)).toEqual([["10000001"], ["10000001"]]);
+});
+
+test("the tool's note is a comment of its own, without a date, and is resolved with the article comment", () => {
+  const { subDoc, shown } = make(draftWith(p(on(1, tracked("del", gone("Dim ")), t("lamps")), t(" glow."), fn(1)), undefined, [comment(1, "Why?", { resolved: true })]));
+  expect(shown[0]).toMatchObject({ author: "Editor A", text: ["Why?"], date: "2026-01-05T10:00:00Z", resolved: true, durableId: "10000001" });
+  expect(shown[1]).toMatchObject({ author: "sub-doc-tool", date: null, resolved: true });
+  expect(shown[1]!.replyTo).toBeUndefined();
+  expect(readSubDoc(subDoc).record.comments).toEqual([
+    { id: "10000001", from: "article", articleIds: ["10000001"] },
+    { id: shown[1]!.durableId, from: "tool" },
+  ]);
+});
+
+test("the lead is told about every comment that isn't on one ATL or BTL", () => {
+  const body =
+    p(t("Lamps "), on(1, t("glow"), fn(1), t(" at")), t(" night"), fn(2), t(" in "), on(2, t("town")), t(".")) +
+    p(on(3, t("Nobody cites this."))) +
+    p(t("By Doe."), on(4, customFn(9))) +
+    p(t("Dim."), tracked("del", fn(8)));
+  const comments = [1, 2, 3, 4, 5, 6].map((id) => comment(id, `Comment ${id}`, id === 6 ? { replyTo: "10000003" } : { author: `Editor ${id}` }));
+  const { shown, warnings } = make(draftWith(body, { 1: "One.", 2: "Two.", 8: p(NOTE, on(5, t(" Deleted."))), 9: "Doe is a lamplighter." }, comments));
+  expect(shown).toEqual([]);
+  expect(warnings).toContain(
+    `6 article comments, counting replies, aren't ${NO_ROOM} Read them in the article: Editor 1 on “glow at”; Editor 2 on “town”; Editor 3 on “Nobody cites this.”; ` +
+      "Editor 4 on a place without words; Editor 5 on “Deleted.”.",
+  );
+});
+
+test("comments leave the text, the stored record of the article and the labels of the next round alone", () => {
+  const body = (...one: string[]) => p(t("Lamps "), ...one, tracked("ins", t(" often")), tracked("del", gone(" never")), fn(1), t(" at night."));
+  const plain = createSubDoc({ draft: draftWith(body(t("glow"))) });
+  const { subDoc } = make(draftWith(body(on(1, t("glow")))));
+  expect(readBack(subDoc)).toEqual(readBack(plain.subDoc));
+  expect(readBack(subDoc)[0]!.fields).toMatchObject({ ATL: ["Lamps glow often"], "Full sentence": ["Lamps glow often at night."] });
+  const { comments, ...record } = readSubDoc(subDoc).record;
+  expect(comments).toHaveLength(1);
+  expect(record).toEqual(readSubDoc(plain.subDoc).record);
+
+  const draft = draftWith(body(on(1, t("glow"))), undefined, [comment(1, "Comment 1"), comment(2, "New reply", { replyTo: "10000001" })]);
+  const next = createSubDoc({ draft, previousSubDoc: subDoc });
+  expect(next.labels).toEqual({ Unchanged: 1 });
+  expect(brief(readShownComments(next.subDoc)).map(([, text]) => text)).toEqual(["Comment 1", "New reply"]);
+});
+
+test("every article comment in the invented drafts is in its entries, or the lead is told", () => {
   const { round1, round2, key } = buildPair(invented);
   for (const [draft, { comments }] of [[round1, key.round1], [round2, key.round2]] as const) {
-    const seen = JSON.stringify(readBack(createSubDoc({ draft }).subDoc));
+    const { shown, warnings } = make(draft);
     expect(comments.length).toBeGreaterThan(0);
-    for (const { text } of comments) expect(seen).not.toContain(text);
+    let missing = 0;
+    for (const { durableId, author, date, text, resolved, words, footnotes } of comments) {
+      const found = shown.filter((one) => one.durableId === durableId);
+      if (found.length === 0) missing += 1;
+      for (const one of found) {
+        expect(one).toMatchObject({ author, date, text: [text], resolved });
+        if (words) expect(one.on).toBe(words);
+        expect(footnotes.map((number) => `FN ${number}`)).toContain(one.entry);
+      }
+    }
+    expect(shown.length).toBeGreaterThan(0);
+    const told = warnings.join().match(/(\d+) article comments?/)?.[1] ?? "0";
+    expect(Number(told)).toBe(missing);
   }
 });

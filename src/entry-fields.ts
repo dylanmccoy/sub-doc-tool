@@ -41,6 +41,8 @@ export function headingParts(footnote: Pick<RecordedFootnote, "number" | "change
 }
 
 export interface ToolField {
+  /** What kind of field it is, in every round and row. */
+  key: "ATL" | "BTL" | "Full sentence" | "BTL part";
   name: string;
   content: FormattedText;
   /** The style of its paragraphs, if it isn't the normal one. */
@@ -53,13 +55,13 @@ export function toolFields(footnote: Omit<RecordedFootnote, "id" | "sources">, s
   const orWhyNot = (content: FormattedText) => (content.text ? content : { text: "(This footnote has no visible text.)", formats: [] });
   return [
     // The number is on every row, because a tall screenshot can push a row to a page without the heading.
-    { name: `${nameOf(footnote)} ATL`, content: atlOrWhyNot(footnote), style: "ATL" },
-    ...(index === 0 ? [{ name: "BTL", content: orWhyNot({ text: btl, formats: formats.btl }) }] : []),
+    { key: "ATL", name: `${nameOf(footnote)} ATL`, content: atlOrWhyNot(footnote), style: "ATL" },
+    ...(index === 0 ? [{ key: "BTL" as const, name: "BTL", content: orWhyNot({ text: btl, formats: formats.btl }) }] : []),
     ...(showFullSentence && fullSentence !== atl
-      ? [{ name: "Full sentence", content: { text: fullSentence, formats: formats.fullSentence } }]
+      ? [{ key: "Full sentence" as const, name: "Full sentence", content: { text: fullSentence, formats: formats.fullSentence } }]
       : []),
     // A part can hold several sources, when it isn't certain where one ends, or none. So its name doesn't count sources.
-    { name: `BTL part ${index + 1} of ${sources.length}`, content: orWhyNot(trim(sources[index]!)), style: "BTLPart" },
+    { key: "BTL part", name: `BTL part ${index + 1} of ${sources.length}`, content: orWhyNot(trim(sources[index]!)), style: "BTLPart" },
   ];
 }
 

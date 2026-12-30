@@ -22,10 +22,16 @@ underlining, small caps, all caps, strikethrough, superscript and subscript.
 
 Each sub doc also stores what a later round needs, where people don't see it: the text the tool read from the draft, an
 ID for every footnote and source that stays the same in every round, who was assigned, the settings, the round, the tool's
-version, and a fingerprint of each screenshot the tool put in. Sub docs made before version 0.8.0 don't have this, so they
-can't be used for later rounds.
+version, a fingerprint of each screenshot the tool put in, and which comments came from the article. Sub docs made before
+version 0.8.0 don't have this, so they can't be used for later rounds.
 
-Tracked changes are read as if they were all accepted, including the footnote numbers. Article comments are left out.
+Tracked changes are read as if they were all accepted, including the footnote numbers.
+
+Article comments on an ATL or a BTL are copied into the entry as Word comments on the same words, with their authors, dates,
+replies and resolved status. A comment on a footnote's mark goes on the whole ATL. If a tracked change deleted all the commented
+words, the comment goes on the next word, and if they were moved, it follows them. A second comment, from "sub-doc-tool", then
+shows what the article had. Comments anywhere else, such as on several footnotes or on text without one, aren't copied yet. The
+page lists them after it makes the sub doc.
 
 ## Later rounds
 
@@ -46,7 +52,6 @@ already dated. Work counts as done when it has a name and nothing but a date, so
 
 Status: early version. Round 1 works. **Later rounds aren't ready for real use:** screenshots, notes and sub doc
 comments aren't carried over yet, and a footnote that was edited isn't recognized, so it is listed as Deleted and as New.
-Article comments are still to come.
 
 ## Use it
 

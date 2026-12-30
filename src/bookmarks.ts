@@ -4,6 +4,13 @@ import { lines, slice, type FormattedText } from "./formatted-text";
 import { isDeleted } from "./labels";
 import { bookmark, formattedRuns, link } from "./markup";
 
+/** The start or end of something that covers part of a text, as an offset into it. */
+export interface Anchor {
+  at: number;
+  isEnd: boolean;
+  xml: string;
+}
+
 /** The name of the bookmark on the index's heading. */
 export const INDEX = "Index";
 
@@ -32,13 +39,19 @@ export class Bookmarks {
 
   /**
    * The runs of each line of a text in an entry, with links where it refers to a footnote that has an entry. The text of a
-   * deleted footnote has none, because its numbers are the ones of an earlier round.
+   * deleted footnote has none, because its numbers are the ones of an earlier round. Anchors go in at their places.
    */
-  linkedLines(content: FormattedText, from: Entry): string[] {
+  linkedLines(content: FormattedText, from: Entry, anchors: Anchor[] = []): string[] {
     const references = (isDeleted(from) ? [] : findCrossReferences(content.text)).flatMap(({ start, end, footnote }) => {
       const [entry, another] = this.entries.filter((one) => one.number === footnote && !isDeleted(one));
       return entry && !another ? [{ start, end, entry }] : [];
     });
+    const runsOf = (start: number, end: number, style?: string) => {
+      const inside = anchors.filter((one) => (one.isEnd ? start < one.at && one.at <= end : start <= one.at && one.at < end)).sort((a, b) => a.at - b.at || Number(b.isEnd) - Number(a.isEnd));
+      let at = start;
+      const before = inside.map((one) => formattedRuns(slice(content, at, (at = one.at)), style) + one.xml).join("");
+      return before + formattedRuns(slice(content, at, end), style);
+    };
     let lineStart = 0;
     return lines(content).map((line) => {
       const lineEnd = lineStart + line.text.length;
@@ -47,10 +60,10 @@ export class Bookmarks {
       for (const { start, end, entry } of references) {
         const [from, to] = [Math.max(start, lineStart), Math.min(end, lineEnd)];
         if (from >= to) continue;
-        runs += formattedRuns(slice(content, at, from)) + this.linkToEntry(entry, formattedRuns(slice(content, from, to), "CrossReference"));
+        runs += runsOf(at, from) + this.linkToEntry(entry, runsOf(from, to, "CrossReference"));
         at = to;
       }
-      runs += formattedRuns(slice(content, at, lineEnd));
+      runs += runsOf(at, lineEnd);
       lineStart = lineEnd + 1;
       return runs;
     });

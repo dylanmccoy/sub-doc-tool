@@ -1,6 +1,7 @@
 import { strToU8, zipSync } from "fflate";
 import { version } from "../package.json";
 import { Bookmarks } from "./bookmarks";
+import { Comments } from "./comment-writer";
 import { signOffsOf, type Entry, type EntrySource } from "./entry";
 import { BACK_TO_INDEX, DELETED_ABOUT, DELETED_PROOF, DELETED_TITLE, EARLIER_PROOF, GAP, HEADING_GAP, headingParts, NAME_STYLE, NO_PROOF, NOTES, PROMPTS, SIGN_OFF_HEADER, toolFields } from "./entry-fields";
 import { writeIndex } from "./index-page";
@@ -129,18 +130,20 @@ interface Makers {
   controls: Controls;
   pictures: Pictures;
   bookmarks: Bookmarks;
+  comments: Comments;
 }
 
 /** What a source's row says until someone pastes a screenshot. */
 const noProof = (one: Entry) => (isDeleted(one) ? DELETED_PROOF : one.change?.previousNumber === undefined ? NO_PROOF : EARLIER_PROOF);
 
-function entry(one: Entry, round: number, { showFullSentence = true, customFields = [] }: SubDocSettings, { controls, pictures, bookmarks }: Makers): string {
+function entry(one: Entry, round: number, { showFullSentence = true, customFields = [] }: SubDocSettings, { controls, pictures, bookmarks, comments }: Makers): string {
   const rows = one.sources.map((source, i) => {
     const fields = toolFields(one, one.sources, i, showFullSentence);
     const marker = controls.marker({ footnoteId: one.id, sourceId: source.id });
     const left =
       fields
-        .map(({ name, content, style }, at) => field(name, bookmarks.linkedLines(content, one), style, at === fields.length - 1 ? marker : undefined))
+        // The ATL is in every row, but one copy of a comment is enough.
+        .map(({ key, name, content, style }, at) => field(name, bookmarks.linkedLines(content, one, i === 0 ? comments.anchorsIn(one, key, content.text.length) : []), style, at === fields.length - 1 ? marker : undefined))
         .join("") +
       signOffTable(signOffsOf(one, source, round), controls) +
       customFields.map((name, at) => field(name, source.customFields?.[at]?.split("\n").map((line) => run(line, {})), "ToFillIn")).join("") +
@@ -206,16 +209,23 @@ const footnoteRecord = (entry: Entry): RecordedFootnote => {
  */
 export function writeSubDoc(entries: Entry[], settings: SubDocSettings = {}, round = 1): Uint8Array {
   const { showFullSentence = true, customFields = [] } = settings;
-  const record = newRecord({ round, settings: { showFullSentence, customFields }, footnotes: entries.map(footnoteRecord) });
   const bookmarks = new Bookmarks(entries);
   const controls = new Controls(bookmarks);
   const pictures = new Pictures();
-  const write = (some: Entry[]) => some.map((one) => entry(one, round, settings, { controls, pictures, bookmarks })).join("");
+  const comments = new Comments(entries);
+  const write = (some: Entry[]) => some.map((one) => entry(one, round, settings, { controls, pictures, bookmarks, comments })).join("");
   const deleted = entries.filter(isDeleted);
   const body =
     writeIndex(entries, bookmarks, round) +
     write(entries.filter((one) => !isDeleted(one))) +
     (deleted.length > 0 ? paragraph(run(DELETED_TITLE, {}), "Heading2") + paragraph(run(DELETED_ABOUT, {})) + write(deleted) : "");
+  const record = newRecord({
+    round,
+    settings: { showFullSentence, customFields },
+    footnotes: entries.map(footnoteRecord),
+    ...(comments.record.length > 0 && { comments: comments.record }),
+  });
+  const commentParts = comments.parts();
   const parts: Record<string, string> = {
     "[Content_Types].xml": `<Types xmlns="${PACKAGE}/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
@@ -224,6 +234,7 @@ ${[...new Set(pictures.files.map(({ screenshot }) => screenshot.type))].map((typ
 <Override PartName="/word/document.xml" ContentType="${WORD_TYPE}.document.main+xml"/>
 <Override PartName="/word/styles.xml" ContentType="${WORD_TYPE}.styles+xml"/>
 <Override PartName="/word/settings.xml" ContentType="${WORD_TYPE}.settings+xml"/>
+${commentParts.map(({ name, type }) => `<Override PartName="/word/${name}.xml" ContentType="${WORD_TYPE}.${type}+xml"/>`).join("")}
 <Override PartName="/customXml/itemProps1.xml" ContentType="application/vnd.openxmlformats-officedocument.customXmlProperties+xml"/>
 <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
 </Types>`,
@@ -236,6 +247,7 @@ ${[...new Set(pictures.files.map(({ screenshot }) => screenshot.type))].map((typ
 <Relationship Id="rId2" Type="${OFFICE}/relationships/settings" Target="settings.xml"/>
 <Relationship Id="rId3" Type="${OFFICE}/relationships/customXml" Target="../customXml/item1.xml"/>
 ${pictures.files.map(({ name, linkId }) => `<Relationship Id="${linkId}" Type="${OFFICE}/relationships/image" Target="media/${name}"/>`).join("")}
+${commentParts.map(({ name, relationship }) => `<Relationship Id="rId_${name}" Type="${relationship}" Target="${name}.xml"/>`).join("")}
 </Relationships>`,
     "customXml/item1.xml": recordToXml(record),
     "customXml/itemProps1.xml": `<ds:datastoreItem ds:itemID="{6F1B7C52-3D0A-4E5B-9C55-0A4D5E1F2B34}" xmlns:ds="${OFFICE}/customXml"><ds:schemaRefs><ds:schemaRef ds:uri="${RECORD_NAMESPACE}"/></ds:schemaRefs></ds:datastoreItem>`,
@@ -243,6 +255,10 @@ ${pictures.files.map(({ name, linkId }) => `<Relationship Id="${linkId}" Type="$
 <Relationship Id="rId1" Type="${OFFICE}/relationships/customXmlProps" Target="itemProps1.xml"/>
 </Relationships>`,
     "word/document.xml": `<w:document xmlns:w="${W}" xmlns:w15="${W15}" xmlns:mc="${MC}" xmlns:r="${OFFICE}/relationships" xmlns:wp="${DRAWING}/wordprocessingDrawing" xmlns:a="${DRAWING}/main" xmlns:pic="${DRAWING}/picture" mc:Ignorable="w15"><w:body>${body}<w:sectPr><w:pgSz w:w="${PAGE.width}" w:h="${PAGE.height}" w:orient="landscape"/><w:pgMar w:top="${PAGE.margin}" w:right="${PAGE.margin}" w:bottom="${PAGE.margin}" w:left="${PAGE.margin}" w:header="${PAGE.margin}" w:footer="${PAGE.margin}" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+    ...Object.fromEntries(commentParts.map(({ name, xml }) => [`word/${name}.xml`, xml])),
+    ...(comments.links.length > 0 && {
+      "word/_rels/comments.xml.rels": `<Relationships xmlns="${PACKAGE}/relationships">${comments.links.map(({ id, address }) => `<Relationship Id="${id}" Type="${OFFICE}/relationships/hyperlink" Target="${escape(address)}" TargetMode="External"/>`).join("")}</Relationships>`,
+    }),
     "word/styles.xml": styles,
     // Without the first setting, Word opens the file in Compatibility Mode. The second is Word's
     // option “Do not compress images in file”: a compressed screenshot would no longer match its fingerprint.
