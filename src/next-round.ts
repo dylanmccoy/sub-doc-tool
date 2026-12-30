@@ -26,7 +26,10 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
     ...signOffs,
     ...(isChanged ? JOBS.filter((job) => isWorkedOn(signOffs, job)) : []).flatMap((job) => toSignOff(round, job, [])),
   ];
-  const carryRows = (rows: AddedRow[], isChanged: boolean) => rows.map((row) => ({ ...row, signOffs: askAgain(row.signOffs, isChanged) }));
+  const changedSources = new Set(compared.flatMap(({ change, previous }) => (previous !== undefined && change.label === "Changed" ? before[previous]!.sources.map(({ id }) => id) : [])));
+  /** A row that was copied to another entry still shows its own footnote's text. */
+  const carryRows = (rows: AddedRow[], isEntryChanged: boolean) =>
+    rows.map((row) => ({ ...row, signOffs: askAgain(row.signOffs, row.shown.length > 0 ? row.shown.some(({ sourceId }) => changedSources.has(sourceId)) : isEntryChanged) }));
   const carry = (source: RecordedSource, text: FormattedText, isChanged: boolean): EntrySource => {
     const { signOffs, content, added } = carryOver.contentOf(source);
     return { ...text, id: source.id, content, signOffs: askAgain(signOffs, isChanged), added: carryRows(added, isChanged) };

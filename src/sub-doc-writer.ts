@@ -4,7 +4,7 @@ import { version } from "../package.json";
 import { Bookmarks } from "./bookmarks";
 import { CarriedFile } from "./carried-file";
 import type { Previous } from "./carry-over";
-import { addedRowsOf, NO_CONTENT, signOffsOf, type AddedRow, type Entry, type EntrySource, type RowContent } from "./entry";
+import { addedRowsOf, NO_CONTENT, signOffsOf, type AddedRow, type Entry, type EntrySource, type PartOfBtl, type RowContent } from "./entry";
 import { BACK_TO_INDEX, DELETED, deletedPrompt, GAP, HEADING_GAP, headingParts, NAME_STYLE, NEW_PROOF, NO_PROOF, NOTES, PROMPTS, SIGN_OFF_HEADER, toolFields, UNPLACED } from "./entry-fields";
 import { slice, type FormattedText } from "./formatted-text";
 import { writeIndex } from "./index-page";
@@ -144,10 +144,11 @@ interface Makers {
 /** Every row of an entry, with what people put in it and around it. */
 function entry(one: Entry, round: number, { showFullSentence = true, customFields = [] }: SubDocSettings, { controls, pictures, bookmarks, carried, entries }: Makers): string {
   const copy = (elements: Element[] = []) => (elements.length > 0 ? carried!.blocks(elements) : "");
-  const toolFieldsOf = (from: Entry, i: number, { marks, part }: RowContent, marker?: Marker, only?: string[]) => {
+  const toolFieldsOf = (from: Entry, i: number, { marks, parts }: RowContent, marker?: Marker, only?: string[]) => {
+    const part = parts.find(({ sourceId }) => sourceId === from.sources[i]!.id);
     const fields = toolFields(from, from.sources, i, showFullSentence).filter(({ key }) => !only || only.includes(key));
     const shorten = (key: string, content: FormattedText) =>
-      key === "BTL part" && part && content.text.startsWith(part.words, part.start) ? slice(content, part.start, part.start + part.words.length) : content;
+      key === "BTL part" && part && content.text.startsWith(part.words, part.start) ? shortened(content, part) : content;
     return fields.map(({ key, name, content, style }, at) => field(name, bookmarks.linkedLines(shorten(key, addMarks(content, marks.filter((mark) => mark.field === key))), from), style, at === fields.length - 1 ? marker : undefined)).join("");
   };
   /** Rows that people added only have the fields they had before. */
@@ -165,7 +166,7 @@ function entry(one: Entry, round: number, { showFullSentence = true, customField
       (signOffs.length > 0 || oddLines ? signOffTable(signOffs, controls, oddLines) : "") +
       copy(content.belowSignOffs) +
       [...customFields, NOTES].map((name) => peoplesField(name, content, isAdded)).join("");
-    const prompt = content.prompt && (isDeleted(one) ? deletedPrompt(content.prompt) : content.prompt);
+    const prompt = content.prompt && (isDeleted(one) ? deletedPrompt(content.prompt, content.hasObjectOnLeft) : content.prompt);
     const right = (prompt ? paragraph(run(prompt, {}), "NoProof") : "") + screenshots + copy(content.rightSide);
     const cells = [left, right].map((side, i) => cell(widths[i]!, endWithParagraph(side), carried?.background(content.backgrounds[i])));
     return `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cells.join("")}</w:tr>`;
@@ -174,7 +175,7 @@ function entry(one: Entry, round: number, { showFullSentence = true, customField
     const toolPart = shown.map(({ sourceId, fields }) => {
       for (const from of entries) {
         const i = from.sources.findIndex(({ id }) => id === sourceId);
-        if (i >= 0) return toolFieldsOf(from, i, content, undefined, content.part?.sourceId === sourceId ? [...fields, "BTL part"] : fields);
+        if (i >= 0) return toolFieldsOf(from, i, content, undefined, fields);
       }
       return "";
     });
@@ -194,6 +195,12 @@ function entry(one: Entry, round: number, { showFullSentence = true, customField
   return heading(one, bookmarks) + above + table(widths, [...(one.added ?? []).map(addedRow), ...rows]) + gap + below;
 }
 
+/** A part of the BTL with only the words that people left in the row, and the marks they typed around those. */
+function shortened(content: FormattedText, { start, words, first, after = "" }: PartOfBtl): FormattedText {
+  const { text, formats } = slice(content, start, start + words.length);
+  return { text: (first ?? text.slice(0, 1)) + text.slice(1) + after, formats };
+}
+
 /** People can make a side wider, such as for a big screenshot, which Word would cut off in a narrow one. The page has no more room. */
 function sideWidths({ sources }: Entry): number[] {
   const total = SIDE_WIDTHS[0]! + SIDE_WIDTHS[1]!;
@@ -210,6 +217,10 @@ const endWithParagraph = (content: string) => (content.endsWith("</w:p>") || con
 
 /** The start of the document, without its last character. */
 const ROOT = `<w:document xmlns:w="${W}" xmlns:w15="${W15}" xmlns:mc="${MC}" xmlns:r="${OFFICE}/relationships" xmlns:wp="${DRAWING}/wordprocessingDrawing" xmlns:a="${DRAWING}/main" xmlns:pic="${DRAWING}/picture" mc:Ignorable="w15"`;
+
+/** The same with the names that carried things use. */
+const rootWith = (carried: CarriedFile | undefined) =>
+  ROOT.replace(/ mc:Ignorable="([^"]*)"$/, (_, own) => `${carried?.declarations ?? ""} mc:Ignorable="${[own, ...(carried?.ignorable ?? [])].join(" ")}"`);
 
 const styles = `<w:styles xmlns:w="${W}">
 <w:docDefaults>
@@ -312,8 +323,8 @@ ${carriedLinks}
     "customXml/_rels/item1.xml.rels": `<Relationships xmlns="${PACKAGE}/relationships">
 <Relationship Id="rId1" Type="${OFFICE}/relationships/customXmlProps" Target="itemProps1.xml"/>
 </Relationships>`,
-    "word/document.xml": `${ROOT.replace(/ mc:Ignorable="([^"]*)"$/, (_, own) => `${carried?.declarations ?? ""} mc:Ignorable="${[own, ...(carried?.ignorable ?? [])].join(" ")}"`)}><w:body>${carried?.withLinks(body) ?? body}<w:sectPr><w:pgSz w:w="${PAGE.width}" w:h="${PAGE.height}" w:orient="landscape"/><w:pgMar w:top="${PAGE.margin}" w:right="${PAGE.margin}" w:bottom="${PAGE.margin}" w:left="${PAGE.margin}" w:header="${PAGE.margin}" w:footer="${PAGE.margin}" w:gutter="0"/></w:sectPr></w:body></w:document>`,
-    "word/styles.xml": styles.replace("</w:styles>", () => `${carried?.styles ?? ""}</w:styles>`).replace(/^<w:styles xmlns:w="[^"]*"/, () => ROOT.replace("<w:document", "<w:styles").replace(/ mc:Ignorable="([^"]*)"$/, (_, own) => `${carried?.declarations ?? ""} mc:Ignorable="${[own, ...(carried?.ignorable ?? [])].join(" ")}"`)),
+    "word/document.xml": `${rootWith(carried)}><w:body>${carried?.withLinks(body) ?? body}<w:sectPr><w:pgSz w:w="${PAGE.width}" w:h="${PAGE.height}" w:orient="landscape"/><w:pgMar w:top="${PAGE.margin}" w:right="${PAGE.margin}" w:bottom="${PAGE.margin}" w:left="${PAGE.margin}" w:header="${PAGE.margin}" w:footer="${PAGE.margin}" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+    "word/styles.xml": styles.replace("</w:styles>", () => `${carried?.styles ?? ""}</w:styles>`).replace(/^<w:styles xmlns:w="[^"]*"/, () => rootWith(carried).replace("<w:document", "<w:styles")),
     // Without the first setting, Word opens the file in Compatibility Mode. The second is Word's
     // option “Do not compress images in file”: a compressed screenshot would no longer match its fingerprint.
     "word/settings.xml": `<w:settings xmlns:w="${W}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat><w:doNotAutoCompressPictures/></w:settings>`,

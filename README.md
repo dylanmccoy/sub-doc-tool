@@ -53,7 +53,8 @@ sourcing. Tracked changes in the sub doc are accepted.
   under "Unplaced" at the end, and the lead is told.
 - Something added to the draft's own text, such as "(check the year)", moves below that text with a word on where it was.
 
-The formatting of a name or date in a sign-off isn't kept.
+The formatting of a name or date in a sign-off isn't kept, but a date that
+someone struck out doesn't count as done.
 
 Status: early version. Round 1 works. **Later rounds aren't ready for real use:** sub doc comments aren't carried over yet, and
 a footnote that was edited isn't recognized, so it is listed as Deleted, with its sourcing, and as New. Article comments are
@@ -132,7 +133,8 @@ in `private/worked-in/`, which Git ignores. Without any, those tests are skipped
   row to its source, and each heading to its footnote. Later versions of the tool must still be able to read both.
 - `src/sub-doc-reader.ts`: reads a sub doc back, with what people added. Later rounds start from it.
 - `src/carry-over.ts`: finds which entry and row everything people added belongs to. `src/sourcing.ts` tells it from what the
-  tool wrote in a row, and `src/marks.ts` finds highlights on the draft's words.
+  tool wrote in a row, `src/edited-lines.ts` works out what people changed in the tool's lines, and `src/marks.ts` finds
+  highlights on the draft's words. `src/words.ts` finds whole words in a text.
 - `src/carried-file.ts`: copies that to the new sub doc with the files, styles and lists it needs.
 - `src/accept-changes.ts` and `src/edit-paragraph.ts`: accept tracked changes, and take words out of a paragraph.
 - `src/screenshots.ts`: a screenshot and its fingerprint.

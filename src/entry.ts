@@ -1,5 +1,6 @@
 import type { Element } from "@xmldom/xmldom";
 import type { Footnote } from "./draft-reader";
+import type { ToolField } from "./entry-fields";
 import type { FormattedText } from "./formatted-text";
 import type { Mark } from "./marks";
 import type { RecordedFootnote, RecordedSource } from "./record";
@@ -50,20 +51,26 @@ export interface RowContent {
   widths?: [left: number, right: number];
   /** What people marked in the fields from the draft. */
   marks: Mark[];
-  /** What it says of the part of the BTL, if people left only some of it. */
-  part?: PartOfBtl;
+  /** What it says of each part of the BTL that people left only some of. */
+  parts: PartOfBtl[];
+  /** Whether a screenshot or something like it is on the left side, such as in the notes. */
+  hasObjectOnLeft?: boolean;
 }
 
 /** People split a row by leaving some of its part of the BTL in each new row. */
 export interface PartOfBtl {
   sourceId: string;
+  /** The words they left, as they are in the draft, and where those start in the part. */
   start: number;
   words: string;
-  /** The whole line as people left it. */
-  line?: Element;
+  /** What someone typed in place of the first letter, and after the last one. */
+  first?: string;
+  after?: string;
+  /** The whole lines as people left them. */
+  lines: Element[];
 }
 
-export const NO_CONTENT: RowContent = { aboveSignOffs: [], oddLines: [], belowSignOffs: [], fields: new Map(), rightSide: [], backgrounds: [], screenshots: [], marks: [] };
+export const NO_CONTENT: RowContent = { aboveSignOffs: [], oddLines: [], belowSignOffs: [], fields: new Map(), rightSide: [], backgrounds: [], screenshots: [], marks: [], parts: [] };
 
 /** A row that people added, copied or split off. It has no source of its own. */
 export interface AddedRow {
@@ -71,7 +78,7 @@ export interface AddedRow {
   /** Empty if it has none. */
   signOffs: SignOff[];
   /** The fields from the draft that it shows, because it was copied from the row of this source. */
-  shown: { sourceId: string; fields: string[] }[];
+  shown: { sourceId: string; fields: ToolField["key"][] }[];
 }
 
 export const addedRowsOf = ({ added = [], sources }: Pick<Entry, "added" | "sources">) => [...added, ...sources.flatMap((source) => source.added ?? [])];

@@ -22,9 +22,10 @@ const EARLIER_PROOF = "Screenshots and notes from earlier rounds aren't in this 
 const EARLIER_DELETED_PROOF = "Screenshots and notes from earlier rounds aren't in this file. If there were any, they are in the earlier sub docs.";
 /** What a source's row says until someone pastes a screenshot. */
 export const PROOF_PROMPTS = [NO_PROOF, NEW_PROOF, MISSING_PROOF, DELETED_PROOF, EARLIER_PROOF, EARLIER_DELETED_PROOF];
-/** What a row says once its footnote is deleted, because nobody has to paste anything there now. */
-export function deletedPrompt(prompt: string): string {
+/** What a row says once its footnote is deleted, because nobody has to paste anything there now. A screenshot can be beside its notes. */
+export function deletedPrompt(prompt: string, hasObjectOnLeft = false): string | undefined {
   if (prompt === MISSING_PROOF) return prompt;
+  if (hasObjectOnLeft) return undefined;
   return [EARLIER_PROOF, EARLIER_DELETED_PROOF].includes(prompt) ? EARLIER_DELETED_PROOF : DELETED_PROOF;
 }
 export const SIGN_OFF_HEADER = ["Round", "Job", "Who", "Date done"];
@@ -63,6 +64,9 @@ export const BACK_TO_INDEX = "Back to index";
 /** A footnote's name in its entry. A deleted one can have the same number as another footnote has now. */
 const nameOf = (footnote: Pick<RecordedFootnote, "number" | "change">) => `${isDeleted(footnote) ? "Old FN" : "FN"} ${footnote.number}`;
 
+/** The name of the ATL in each of its rows. */
+export const atlName = (footnote: Pick<RecordedFootnote, "number" | "change">) => `${nameOf(footnote)} ATL`;
+
 /** An entry's heading: its number, then what happened to it and why, if this isn't round 1. */
 export function headingParts(footnote: Pick<RecordedFootnote, "number" | "change">): [title: string, label?: string, reason?: string] {
   const { number, change } = footnote;
@@ -86,7 +90,7 @@ export function toolFields(footnote: Omit<RecordedFootnote, "id" | "sources" | "
   const orWhyNot = (content: FormattedText) => (content.text ? content : { text: "(This footnote has no visible text.)", formats: [] });
   return [
     // The number is on every row, because a tall screenshot can push a row to a page without the heading.
-    { key: "ATL", name: `${nameOf(footnote)} ATL`, content: atlOrWhyNot(footnote), style: "ATL" },
+    { key: "ATL", name: atlName(footnote), content: atlOrWhyNot(footnote), style: "ATL" },
     ...(index === 0 ? [{ key: "BTL" as const, name: "BTL", content: orWhyNot({ text: btl, formats: formats.btl }) }] : []),
     ...(showFullSentence && fullSentence !== atl
       ? [{ key: "Full sentence" as const, name: "Full sentence", content: { text: fullSentence, formats: formats.fullSentence } }]

@@ -1,14 +1,15 @@
 import type { Element } from "@xmldom/xmldom";
 import { ENTRY_BOOKMARK } from "./bookmarks";
-import { cutWords, isBlank, wordsOf } from "./edit-paragraph";
+import { cutWords, explain, isBlank, trimWords, wordsOf } from "./edit-paragraph";
 import { NO_CONTENT, type AddedRow, type Entry, type EntrySource, type PartOfBtl } from "./entry";
 import { BACK_TO_INDEX, HEADING_GAP, headingParts, MISSING_PROOF, NOTES } from "./entry-fields";
 import { NONE } from "./index-page";
 import type { RecordedFootnote, RecordedSource } from "./record";
 import { JOBS, toSignOff } from "./sign-offs";
-import { explain, takeContent, trimBlanks } from "./sourcing";
+import { takeContent, trimBlanks } from "./sourcing";
 import { DRAWING, type Content, type StoredRow, type SubDoc } from "./sub-doc-reader";
 import { attr, childElements, elements, findW, isW, type WordFile } from "./word-file";
+import { wordsIn } from "./words";
 
 /** What people put in the previous sub doc outside its entries, and what it takes to copy anything from it. */
 export interface Previous {
@@ -145,7 +146,11 @@ export class CarryOver {
   }
 
   private take([element, stored]: [Element, StoredRow]): AddedRow {
-    return { content: takeContent(element, stored, this.subDoc.record.round), signOffs: stored.row.signOffs, shown: stored.shown };
+    const isOwnRow = [...this.own.values()].some(([own]) => own === element);
+    const { content, changedFields } = takeContent(element, stored, this.subDoc.record.round, isOwnRow);
+    const shown = new Map(stored.shown.map(({ sourceId, fields }) => [sourceId, fields]));
+    for (const { sourceId, field } of changedFields) shown.set(sourceId, [...new Set([...(shown.get(sourceId) ?? []), field])]);
+    return { content, signOffs: stored.row.signOffs, shown: [...shown].map(([sourceId, fields]) => ({ sourceId, fields })) };
   }
 
   private addRow(row: AddedRow, footnoteId: string | undefined, sourceAbove: string | undefined, element: Element): void {
@@ -196,10 +201,8 @@ export class CarryOver {
     const { footnoteId } = stored.starts.get(start)!;
     const footnote = record.footnotes.find(({ id }) => id === footnoteId);
     const isFound = footnote && cut(headingParts(footnote).filter(Boolean).join(HEADING_GAP));
-    const words = wordsOf(copy);
-    cutWords(copy, words.trimEnd().length, words.length);
-    cutWords(copy, 0, words.length - words.trimStart().length);
-    return isFound || !words.trim() ? copy : explain(copy, `Someone changed this heading in round ${record.round}: `);
+    trimWords(copy);
+    return isFound || !wordsOf(copy) ? copy : explain(copy, `Someone changed this heading in round ${record.round}: `);
   }
 
   /** Something in a table of the index goes to the entry that its row links to. */
@@ -222,24 +225,39 @@ export class CarryOver {
     const own = this.own.get(id);
     const { signOffs, content } = own ? this.take(own) : { signOffs: [], content: { ...NO_CONTENT, prompt: MISSING_PROOF } };
     const { round } = this.subDoc.record;
-    if (content.part && !this.isSplit(id, content.part)) {
-      if (content.part.line) content.aboveSignOffs.unshift(content.part.line);
-      delete content.part;
+    const [part] = content.parts;
+    if (part && !this.isSplit(part)) {
+      content.aboveSignOffs.unshift(...part.lines);
+      content.parts = [];
     }
     const original = written ?? [...toSignOff(round, "CC", cc), ...toSignOff(round, "QC", qc)];
     return { signOffs: [...signOffs, ...original.filter(({ job }) => !signOffs.some((one) => one.job === job))], content, added: this.addedBelow.get(id) ?? [] };
   }
 
-  /** Whether the rows that people added below a source have the rest of its part of the BTL, so that none of it is lost. */
-  private isSplit(id: string, { start, words }: PartOfBtl): boolean {
-    const source = this.subDoc.record.footnotes.flatMap(({ sources }) => sources).find((one) => one.id === id)!;
-    const text = source.text.trim();
-    // People leave out the "and" or the mark between two citations.
-    const plain = (some: string) => (some.match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => word !== "and").join(" ");
-    const contents = (this.addedBelow.get(id) ?? []).map(({ content }) => content);
-    const typed = contents.flatMap(({ aboveSignOffs }) => aboveSignOffs.flatMap((block) => (isW(block, "p") ? [block] : elements(block, "p"))));
-    const places = [contents.map(({ part }) => part?.words ?? "").join(" "), typed.map(wordsOf).join(" ")].map((some) => ` ${plain(some)} `);
-    return [text.slice(0, start), text.slice(start + words.length)].every((rest) => !plain(rest) || places.some((place) => place.includes(` ${plain(rest)} `)));
+  /** Whether the rows that people added to an entry have the rest of a source's part of the BTL, so that none of it is lost. */
+  private isSplit({ sourceId, start, words }: PartOfBtl): boolean {
+    const { id, sources } = this.subDoc.record.footnotes.find((one) => one.sources.some((source) => source.id === sourceId))!;
+    const all = wordsIn(sources.find((source) => source.id === sourceId)!.text.trim());
+    const isCovered = all.map((word) => start <= word.start && word.end <= start + words.length);
+    /** Covers the first place with these words that no other row has. */
+    const cover = (some: string) => {
+      const looked = wordsIn(some);
+      const at = all.findIndex((_, i) => looked.length > 0 && looked.every(({ word }, k) => all[i + k]?.word === word) && isCovered.slice(i, i + looked.length).includes(false));
+      if (at >= 0) isCovered.fill(true, at, at + looked.length);
+    };
+    const rows = [...this.aroundOf(id).added, ...sources.flatMap((source) => this.addedBelow.get(source.id) ?? [])];
+    const typed: string[] = [];
+    for (const { content, shown } of rows) {
+      const part = content.parts.find((one) => one.sourceId === sourceId);
+      if (part) cover(part.words);
+      else if (shown.some((one) => one.sourceId === sourceId && one.fields.includes("BTL part"))) return true;
+      typed.push(...[...content.aboveSignOffs, ...content.belowSignOffs].flatMap((block) => (isW(block, "p") ? [block] : elements(block, "p"))).map(wordsOf));
+    }
+    typed.forEach(cover);
+    // Someone can also type more beside the rest of it. A single word could be there by chance.
+    const lines = typed.map((line) => ` ${wordsIn(line).map(({ word }) => word).join(" ")} `);
+    const gaps = all.map(({ word }, i) => (isCovered[i] ? "|" : word)).join(" ").split("|").map((gap) => gap.trim()).filter(Boolean);
+    return gaps.every((gap) => gap.includes(" ") && lines.some((line) => line.includes(` ${gap} `)));
   }
 
   aroundRows(footnote: RecordedFootnote): Around {
@@ -263,6 +281,9 @@ export class CarryOver {
     }
     if (this.previous.unplaced.length > 0) {
       warnings.push("Some things that people put outside the entries are under “Unplaced” at the end of the new sub doc. Someone has to move them to their entries.");
+    }
+    if (stored.pageWords.length > 0) {
+      warnings.push(`Words in the header or footer of the round ${record.round} sub doc's pages aren't carried over: ${stored.pageWords.map((words) => `“${words}”`).join(", ")}.`);
     }
     if (stored.commentedHeadings.length > 0) {
       warnings.push(`Sub doc comments aren't carried over. Look at the ones in the round ${record.round} sub doc: ${inOrder(new Set(stored.commentedHeadings.map(nameIn)))}.`);

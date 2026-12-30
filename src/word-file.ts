@@ -1,5 +1,5 @@
 import { DOMParser, onErrorStopParsing, type Document, type Element } from "@xmldom/xmldom";
-import { strFromU8, unzipSync } from "fflate";
+import { strFromU8, strToU8, unzipSync } from "fflate";
 import { LeadError } from "./lead-error";
 
 export const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -63,6 +63,9 @@ export class WordFile {
     return path === undefined ? undefined : this.parse(path);
   }
 
+  /** Every part of a kind, such as each "header". */
+  allRelated = (kind: string): Document[] => this.targets(this.documentPath, kind).filter((path) => this.files[path]).map((path) => this.parse(path));
+
   /** The part of a kind that has these words in it. The others aren't read, because Word files can hold anyone's data. */
   relatedWith(kind: string, words: string): Document | undefined {
     const path = this.targets(this.documentPath, kind).find((one) => this.files[one] && strFromU8(this.files[one]).includes(words));
@@ -79,10 +82,12 @@ export class WordFile {
   /** Every link of the main document, or of another part. */
   linksOf = (path = this.documentPath): Link[] => this.links(path);
 
-  /** A part as it is stored, with its type. */
+  /** A part as it is stored, with its type. Only one in the "Strict" format changes, because the names in it have to fit the new file. */
   partAt(path: string): { bytes: Uint8Array; type?: string } | undefined {
-    const bytes = this.files[path];
-    if (!bytes) return undefined;
+    const stored = this.files[path];
+    if (!stored) return undefined;
+    const xml = /\.xml$/i.test(path) ? strFromU8(stored) : "";
+    const bytes = xml.includes("http://purl.oclc.org/ooxml/") ? strToU8(withUsualNames(xml)) : stored;
     this.contentTypes ??= this.files["[Content_Types].xml"] ? childElements(this.parse("[Content_Types].xml").documentElement!) : [];
     const types = this.contentTypes;
     const own = types.find((el) => el.getAttribute("PartName")?.toLowerCase() === `/${path}`.toLowerCase());

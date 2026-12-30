@@ -1,5 +1,5 @@
 import type { Element } from "@xmldom/xmldom";
-import { childElements, isW } from "./word-file";
+import { childElements, findW, isW, W } from "./word-file";
 
 /** Characters that aren't stored as text. */
 const CHARACTERS: Record<string, string> = { tab: " ", ptab: " ", br: "\n", cr: "\n", noBreakHyphen: "\u2011" };
@@ -56,4 +56,26 @@ function removeWithEmptyParents(el: Element, root: Element): void {
   parent.removeChild(el);
   const isEmpty = childElements(parent).every((child) => /^(?:rPr|sdtPr|sdtEndPr|sdtContent)$/.test(child.localName!) && childElements(child).every((one) => !isW(one, "r")));
   if (parent !== root && isEmpty) removeWithEmptyParents(parent, root);
+}
+
+/** Takes out the spaces at the start and end of a paragraph. */
+export function trimWords(paragraph: Element): void {
+  const words = wordsOf(paragraph);
+  cutWords(paragraph, words.trimEnd().length, words.length);
+  cutWords(paragraph, 0, words.length - words.trimStart().length);
+}
+
+/** Puts words in italics at the start of a paragraph. */
+export function explain(paragraph: Element, words: string): Element {
+  const make = (name: string, ...children: Element[]) => {
+    const el = paragraph.ownerDocument!.createElementNS(W, `w:${name}`);
+    children.forEach((child) => el.appendChild(child));
+    return el;
+  };
+  const text = make("t");
+  text.textContent = words;
+  text.setAttribute("xml:space", "preserve");
+  const settings = findW(paragraph, "pPr");
+  paragraph.insertBefore(make("r", make("rPr", make("i")), text), settings ? settings.nextSibling : paragraph.firstChild);
+  return paragraph;
 }

@@ -36,6 +36,9 @@ const prove = (xml: string) => (row: string) => row.replace(/<w:p><w:pPr><w:pSty
 /** Types right after the name of a field. */
 const type = (field: string, runs: string, more = "") => (row: string) =>
   row.replace(new RegExp(`(>${field}</w:t></w:r><w:r><w:t xml:space="preserve"> {2}</w:t></w:r>)</w:p>`), (_, start: string) => `${start}${runs}</w:p>${more}`);
+/** Fills in every name and date of a row. */
+const sign = (name: string, date: string) => (row: string) =>
+  row.replace(/<w:sdt><w:sdtPr><w:id w:val="\d+"\/>(?:<w:showingPlcHdr\/>)?(<w:text\/>|<w:date>).*?<\/w:sdt>/gs, (_, kind: string) => t(kind === "<w:text/>" ? name : date));
 const both = (...edits: ((row: string) => string)[]) => (row: string) => edits.reduce((left, edit) => edit(left), row);
 
 interface Shown {
@@ -477,4 +480,135 @@ test("a source whose row is gone says where its proof may be", () => {
   const { subDoc, warnings } = next(editRow(round1(), 1, () => ""), LAMPS, OILS, ICE);
   expect(warnings).toEqual([expect.stringMatching(/some may be missing or out of date: FN 1\.$/)]);
   expect(sourcesOf(subDoc, "FN 1")[1]!.proof).toEqual([expect.stringMatching(/^The tool couldn't find this source's own row in the earlier sub doc\./)]);
+});
+
+test.describe("a copied row that someone edited", () => {
+  const withoutBookmarks = (row: string) => row.replace(/<w:bookmark(?:Start|End)[^>]*>/g, "");
+  const partWith = (words: (text: string) => string) => (row: string) => row.replace(/(BTL part 1 of 1.*?)(<w:r><w:t xml:space="preserve">Moss, Tar 7 \(1805\)\.<\/w:t><\/w:r>)/s, (_, before: string, text: string) => before + words(text));
+  const edits: Record<string, (row: string) => string> = {
+    "a note after its part of the BTL": partWith((text) => text + t(" second scan")),
+    "its part of the BTL in other words": partWith(() => t("The ledger, page 4")),
+    "nothing left of its part of the BTL": partWith(() => ""),
+    "a note after its ATL": (row) => row.replace(t("Oils burn."), (text) => text + t(" (check)")),
+    "its ATL in other words": (row) => row.replace(t("Oils burn."), t("Oil burns.")),
+  };
+  for (const [name, edit] of Object.entries(edits)) {
+    test(`shows its footnote's current text in every round: ${name}`, () => {
+      const second = next(editRow(round1(), 2, (row) => row + edit(withoutBookmarks(row))), ICE, LAMPS, OILS).subDoc;
+      // The same edit again, now that the row has no marker of its own.
+      const third = next(editRow(second, 4, edit), ICE, LAMPS, OILS).subDoc;
+      const fourth = next(third, WAX, ICE, LAMPS, "Oils never burn. | Moss, Tar 7 (1805).").subDoc;
+      for (const [subDoc, footnote, atl] of [[second, "FN 3", "Oils burn."], [third, "FN 3", "Oils burn."], [fourth, "FN 4", "Oils never burn."]] as const) {
+        const sources = sourcesOf(subDoc, footnote);
+        expect(sources.map((source) => source.footnote)).toEqual([footnote, footnote]);
+        expect(sources.map(({ fields }) => fields.ATL![0])).toEqual([atl, atl]);
+        expect(sources.map(({ fields }) => fields["BTL part 1 of 1"]![0])).toEqual(["Moss, Tar 7 (1805).", "Moss, Tar 7 (1805)."]);
+        expect(readWords(subDoc).filter((line) => /^FN \d+ ATL/.test(line) && line.includes("Oil") && !line.includes(atl))).toEqual([]);
+      }
+    });
+  }
+
+  test("asks for new sign-offs when the footnote it shows changed, whichever entry it is in", () => {
+    let copy = "";
+    const noted = editRow(round1(), 2, (row) => {
+      copy = withoutBookmarks(sign("Di Reed", "Oct 6, 2026")(row));
+      return type("Notes", t("Copied"))(row);
+    });
+    const { subDoc } = next(editRow(noted, 1, (row) => row + copy), LAMPS, "Most oils never burn. | Moss, Tar 7 (1805).");
+    const row = sourcesOf(subDoc, "FN 1").at(-1)!;
+    expect(row.fields.ATL).toEqual(["Most oils never burn."]);
+    expect(row.signOffs.map(({ round, job, date }) => `${round} ${job} ${date}`)).toEqual(["1 CC Oct 6, 2026", "1 QC Oct 6, 2026", expect.stringMatching(/^2 CC/), expect.stringMatching(/^2 QC/)]);
+  });
+});
+
+test.describe("other ways to split a row", () => {
+  const HARBOR = "Lamps glow. | Compare the harbor oil records with the guild wick ledger.";
+  const LIST_OF_3 = "Lamps glow. | Compare the harbor oil records, the guild wick ledger, and the wax tariff rolls.";
+  const [ONE, TWO, THREE] = ["Compare the harbor oil records", "the guild wick ledger", "the wax tariff rolls."] as const;
+  const only = (words: string) => (row: string) => row.replace(/(BTL part 1 of 1.*?)Compare the harbor[^<]*/s, `$1${words}`);
+  const copy = (words: string) => (row: string) => only(words)(row).replace(/<w:bookmark(?:Start|End)[^>]*>/g, "");
+  const typed = (words: string) => () => `<w:tr><w:tc>${p(t(words))}</w:tc><w:tc>${p()}</w:tc></w:tr>`;
+  const partsOf = (subDoc: Uint8Array, number: number) => sourcesOf(subDoc, `FN ${number} (was`).map(({ fields }) => (fields["BTL part 1 of 1"] ?? Object.values(fields)[0]!).join(" / "));
+
+  const ways: [string, string, ((row: string) => string)[], string[]][] = [
+    ["with the copy above the first row", HARBOR, [copy(ONE), only("with the guild wick ledger.")], [ONE, "with the guild wick ledger."]],
+    ["with a period typed at the end of the first half", HARBOR, [only(`${ONE}.`), copy("with the guild wick ledger.")], [`${ONE}.`, "with the guild wick ledger."]],
+    ["with a capital typed at the start of the second half", HARBOR, [only(ONE), copy("With the guild wick ledger.")], [ONE, "With the guild wick ledger."]],
+    ["in three, in another order", LIST_OF_3, [only(ONE), copy(THREE), copy(TWO)], [ONE, THREE, TWO]],
+    ["in three, one of them typed", LIST_OF_3, [only(ONE), copy(TWO), typed(THREE)], [ONE, TWO, THREE]],
+    ["with the whole part left in the copy", HARBOR, [only(ONE), copy(HARBOR.split(" | ")[1]!)], [ONE, HARBOR.split(" | ")[1]!]],
+  ];
+  for (const [name, footnote, rows, parts] of ways) {
+    test(`it stays split ${name}`, () => {
+      const second = next(editRow(round1(footnote, ICE), 0, (row) => rows.map((make) => make(row)).join("")), ICE, footnote).subDoc;
+      expect(partsOf(second, 2)).toEqual(parts);
+      expect(partsOf(next(second, WAX, ICE, footnote).subDoc, 3)).toEqual(parts);
+    });
+  }
+
+  test("it stays split between two paragraphs", () => {
+    const draft = (sentence: string) => buildDraft({ body: p(t(sentence), fn(1)) + p(t("Ice cracks."), fn(2)), footnotes: { 1: p("<w:r><w:footnoteRef/></w:r>", t(" Compare harbor records")) + p(t("with guild ledgers.")), 2: "Hale, Ice 9 (1807)." } });
+    const first = createSubDoc({ draft: draft("Lamps glow.") }).subDoc;
+    const withoutLast = (row: string) => {
+      const start = row.lastIndexOf("<w:p>", row.lastIndexOf("with guild ledgers."));
+      return row.slice(0, start) + row.slice(row.indexOf("</w:p>", start) + "</w:p>".length);
+    };
+    const secondOnly = (row: string) => row.replace(/<w:bookmark(?:Start|End)[^>]*>/g, "").replace(/(BTL part 1 of 1.*?)Compare harbor records/s, "$1");
+    let subDoc = editRow(first, 0, (row) => withoutLast(row) + secondOnly(row));
+    for (const sentence of ["Lamps never glow.", "Lamps hardly glow."]) {
+      subDoc = createSubDoc({ draft: draft(sentence), previousSubDoc: subDoc }).subDoc;
+      expect(readBack(subDoc, { hasSourcing: true })[0]!.sources.map(({ fields }) => fields["BTL part 1 of 1"])).toEqual([["Compare harbor records"], ["with guild ledgers."]]);
+    }
+  });
+});
+
+test("a deleted row doesn't say that it had no screenshot when there is one beside its notes or in its sign-offs", () => {
+  const line = `<w:tr>${["1", "CC (2nd)", "Dana"].map((words) => `<w:tc>${p(t(words))}</w:tc>`).join("")}<w:tc>${p(picture("rIdShot1", 914400, 457200))}</w:tc></w:tr>`;
+  const inSignOffs = (row: string) => row.replace(/<w:tr>(?:(?!<w:tr>).)*?>QC<.*?<\/w:tr>/s, (all) => all + line);
+  for (const edit of [type("Notes", picture("rIdShot1", 914400, 457200)), inSignOffs]) {
+    const second = next(editRow(screenshots(round1(), 1), 2, edit), LAMPS, ICE).subDoc;
+    for (const subDoc of [second, next(second, LAMPS, ICE).subDoc]) {
+      expect(readPictures(subDoc)).toHaveLength(1);
+      expect(sourcesOf(subDoc, "Old FN 2")[0]!.proof.filter(Boolean)).toEqual([]);
+    }
+  }
+});
+
+test("a mark isn't put on part of another word or number", () => {
+  const cases: [string, string, string, string][] = [
+    ["In 7 states lamps glow.", "7", "In 17 states lamps glow.", "In 7.5 states lamps glow."],
+    ["It is not legal.", "not", "It is nothing legal.", "It is a knot legal."],
+  ];
+  for (const [sentence, words, ...changed] of cases) {
+    const [before, after] = sentence.split(words) as [string, string];
+    const marked = editRow(round1(`${sentence} | Moss, Tar 7 (1805).`, ICE), 0, (row) => row.replace(t(sentence), t(before) + styled('<w:highlight w:val="green"/>', words) + t(after)));
+    for (const one of changed) expect(xmlOf(next(marked, `${one} | Moss, Tar 7 (1805).`, ICE).subDoc)).not.toContain('w:val="green"');
+    expect(xmlOf(next(marked, `Now ${sentence} | Moss, Tar 7 (1805).`, ICE).subDoc)).toMatch(new RegExp(`<w:highlight w:val="green"/></w:rPr><w:t xml:space="preserve">${words}<`));
+  }
+});
+
+test("a row that someone added for a remark doesn't ask for a screenshot", () => {
+  const remark = `<w:tr><w:tc>${p(t("Ask the library first"))}</w:tc><w:tc>${p()}</w:tc></w:tr>`;
+  expect(sourcesOf(next(editRow(round1(), 2, (row) => row + remark), ICE, LAMPS, OILS).subDoc, "FN 3")[1]!.proof.filter(Boolean)).toEqual([]);
+});
+
+test("a date that someone struck out doesn't count as done", () => {
+  const struck = (row: string) => sign("Di Reed", "Oct 6, 2026")(row).replaceAll(t("Oct 6, 2026"), styled("<w:strike/>", "Oct 6, 2026"));
+  const { subDoc } = next(editRow(round1(), 2, struck), ICE, LAMPS, OILS);
+  expect(sourcesOf(subDoc, "FN 3")[0]!.signOffs.map(({ date }) => date)).toEqual(["Oct 6, 2026 (struck out)", "Oct 6, 2026 (struck out)"]);
+});
+
+test("the lead is told that words in a page header aren't carried over", () => {
+  const header = `<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${p(t("QC due Friday"))}</w:hdr>`;
+  const before = addFiles(round1(), { rIdTop: { type: "header", target: "header1.xml", contents: strToU8(header), contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml" } });
+  const { warnings } = next(editBody(before, (xml) => xml.replace("<w:sectPr>", '<w:sectPr><w:headerReference w:type="default" r:id="rIdTop"/>')), ICE, LAMPS, OILS);
+  expect(warnings).toEqual(["Words in the header or footer of the round 1 sub doc's pages aren't carried over: “QC due Friday”."]);
+});
+
+test("lists from a sub doc in Word's Strict format get the names that the new file uses", () => {
+  const strict = NUMBERING.replace("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "http://purl.oclc.org/ooxml/wordprocessingml/main");
+  const files = addFiles(round1(), {
+    rIdList: { type: "numbering", target: "numbering.xml", contents: strToU8(strict), contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml" },
+  });
+  expect(xmlOf(next(editRow(files, 0, type("Notes", t("Two"), LIST("One"))), ICE, LAMPS, OILS).subDoc, "word/numbering.xml")).toBe(NUMBERING);
 });
