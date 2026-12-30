@@ -1,11 +1,12 @@
 import { mentionedFootnotes, mentionedNeighbors } from "./cross-references";
 import type { Footnote } from "./draft-reader";
-import { numberless, stillCites, withoutPages } from "./likeness";
+import { numberless, stillCites, withoutExplanation, withoutPages } from "./likeness";
 import { hasPlaceholder } from "./placeholders";
-import { citesItself, FIRST_SIGNAL, PREVIOUS_SOURCE, splitSources } from "./sources";
+import { citesItself, FIRST_SIGNAL, PREVIOUS_SOURCE, splitAtSemicolons, splitSources } from "./sources";
+import { findWords } from "./words";
 
 /** What a source means, with everything that it refers to. */
-interface Meaning {
+export interface Meaning {
   /** Its words, without its signal, pages and note numbers. */
   words: string;
   /** What "Id." in it means. */
@@ -39,18 +40,27 @@ export class Meanings {
 
   of = (place: number): Meaning[] => this.read(place).cited;
 
+  /** What each part of a footnote means, however its BTL was divided. */
+  ofParts = (place: number, parts: string[]): Meaning[] => this.cite(place, parts).cited;
+
   private read(place: number): { cited: Meaning[]; last: Last } {
     const known = this.known.get(place);
     if (known) return known;
     // Two footnotes can refer to each other. Then the words are all there is.
     if (this.started.has(place)) return { cited: [{ words: this.footnotes[place]!.btl, earlier: [], page: "", notes: [] }], last: NOTHING };
     this.started.add(place);
+    // People can divide the rows of a sub doc, so the parts have to come from the BTL itself.
+    const result = this.cite(place, splitSources({ text: this.footnotes[place]!.btl, formats: [] }).map(({ text }) => text));
+    this.known.set(place, result);
+    return result;
+  }
+
+  private cite(place: number, parts: string[]): { cited: Meaning[]; last: Last } {
     const cited: Meaning[] = [];
     let last: Last | undefined;
     // Only an "Id." needs what came before, and a footnote that names no source leaves it as it was.
     const lastSoFar = () => (last ??= place > 0 ? this.read(place - 1).last : NOTHING);
-    // People can divide the rows of a sub doc, so the parts have to come from the BTL itself.
-    for (const { text } of splitSources({ text: this.footnotes[place]!.btl, formats: [] })) {
+    for (const text of parts) {
       const isPrevious = PREVIOUS_SOURCE.test(text);
       const earlier = isPrevious ? lastSoFar() : NOTHING;
       const page = isPrevious && !ownPage(text) ? earlier.page : clean(numberless(text));
@@ -62,9 +72,7 @@ export class Meanings {
       // It isn't clear whether an "Id." after "See supra note 5" means that note or the source before it.
       else last = { meanings: [...lastSoFar().meanings, hasPlaceholder(text) ? this.unknown() : meaning], page: lastSoFar().page };
     }
-    const result = { cited, last: lastSoFar() };
-    this.known.set(place, result);
-    return result;
+    return { cited, last: lastSoFar() };
   }
 
   private byNumber(number: number): Meaning[] {
@@ -87,7 +95,8 @@ export const meanSame = (before: Meaning[], now: Meaning[]): boolean => before.l
  */
 const compared = new WeakMap<Meaning, Map<Meaning, boolean>>();
 
-function isSame(before: Meaning, now: Meaning): boolean {
+/** Whether two sources plainly mean the same one, apart from pages that are certainly pages. */
+export function isSame(before: Meaning, now: Meaning): boolean {
   if (!compared.has(before)) compared.set(before, new Map());
   const results = compared.get(before)!;
   if (!results.has(now)) results.set(now, workOutSame(before, now));
@@ -127,4 +136,24 @@ function inFull(meaning: Meaning): Meaning {
   const [note, ...others] = meaning.notes;
   const isShort = /^[^,;]+,\s+supra\s+note\s+#(?:,\s+at\s+#)?$/iu.test(meaning.words) && others.length === 0 && meaning.earlier.length === 0;
   return isShort && note?.length === 1 ? inFull(note[0]!) : meaning;
+}
+
+const PREVIOUS_ONE = /^(?:id|ibid|ibidem|idem)\.?(?:,?\s+at\s+#)?$/i;
+const NAMED_NOTE = /^(\p{Lu}[^,;(]*?)(?:,\s+supra\s+note\s+#(?:,\s+at\s+#)?|\s+\(n\s+#\)(?:\s+#)?)$/u;
+const REFERS = /(?<!\p{L})(?:id|ibid|ibidem|idem|supra|infra|(?:foot)?notes?)(?!\p{L})|\(nn?\s+#/iu;
+
+/**
+ * The words of the one full citation that a source stands for: its own, or the one that "Id." or "Doe, supra note 1" leads to. It gives
+ * nothing if that isn't certain, such as when the note has no source or several with that name.
+ */
+export function fullCitation({ words, earlier, notes, isUnknown }: Meaning): string | undefined {
+  const own = withoutExplanation(words);
+  if (isUnknown || splitAtSemicolons(own).length > 1) return undefined;
+  if (PREVIOUS_ONE.test(own)) return earlier.length === 1 ? fullCitation(earlier[0]!) : undefined;
+  const name = NAMED_NOTE.exec(own)?.[1];
+  if (name && notes.length === 1) {
+    const named = notes[0]!.filter((one) => findWords(one.words, name) >= 0);
+    return named.length === 1 && findWords(named[0]!.words.split(",")[0]!, name) >= 0 ? fullCitation(named[0]!) : undefined;
+  }
+  return earlier.length + notes.length > 0 || REFERS.test(own) || !/\d/.test(own) ? undefined : own;
 }

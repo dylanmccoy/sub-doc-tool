@@ -23,7 +23,7 @@ export interface Entry extends Omit<Footnote, "sources">, Pick<RecordedFootnote,
   screenshotsAround?: string[];
 }
 
-export interface EntrySource extends FormattedText, Pick<RecordedSource, "id" | "signOffs" | "oldPart"> {
+export interface EntrySource extends FormattedText, Pick<RecordedSource, "id" | "signOffs" | "oldPart" | "isRemoved" | "meant"> {
   /** What people put in its row in an earlier round. */
   content?: RowContent;
   /** Rows that people added or split off below it. */
@@ -56,6 +56,8 @@ export interface RowContent {
   parts: PartOfBtl[];
   /** Whether a screenshot or something like it is on the left side, such as in the notes. */
   hasObjectOnLeft?: boolean;
+  /** Whether the citation changed after the proof was added, and someone has to check that the proof still fits. */
+  mustCheckProof?: boolean;
 }
 
 /** People split a row by leaving some of its part of the BTL in each new row. */

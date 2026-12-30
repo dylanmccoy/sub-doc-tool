@@ -53,6 +53,10 @@ export interface RecordedSource extends FormattedText {
    * source, so this is no longer a part of it, but the entry still has its sourcing. These come after the sources that the BTL has now.
    */
   oldPart?: string;
+  /** Whether the BTL certainly doesn't cite this old part any more. Otherwise someone has to find out where its sourcing belongs. */
+  isRemoved?: true;
+  /** For an old part such as "Id." or "Doe, supra note 1": the full citation that it meant in its round. */
+  meant?: string;
   /**
    * The people assigned in round 1. In a later round, everyone named in the sign-offs it started with. The visible sign-offs
    * say who really did the work.

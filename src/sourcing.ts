@@ -2,7 +2,7 @@ import type { Document, Element } from "@xmldom/xmldom";
 import { ENTRY_BOOKMARK, INDEX } from "./bookmarks";
 import { cutWords, explain, isBlank, wordsOf } from "./edit-paragraph";
 import { EditedLines } from "./edited-lines";
-import { NO_PROOF, OLD_PROMPTS, PROOF_PROMPTS } from "./entry-fields";
+import { CHECK_PROOF, NO_PROOF, OLD_PROMPTS, PROOF_PROMPTS } from "./entry-fields";
 import type { RowContent } from "./entry";
 import { fieldStart, type StoredRow } from "./sub-doc-reader";
 import { attr, childElements, elements, findW, isW, RELATIONSHIPS, W } from "./word-file";
@@ -35,14 +35,16 @@ export function takeContent(element: Element, stored: StoredRow, round: number, 
     parts: [],
   };
   let prompt: string | undefined;
+  const notAsked = [...OLD_PROMPTS, CHECK_PROOF];
   /** A copy of what is left of a paragraph without the tool's words. */
   const cleaned = (block: Element): Element => {
     const copy = block.cloneNode(true) as Element;
     if (!isW(copy, "p")) return copy;
-    for (const words of [...OLD_PROMPTS, ...PROOF_PROMPTS]) {
+    for (const words of [...notAsked, ...PROOF_PROMPTS]) {
       const at = wordsOf(copy).indexOf(words);
       if (at < 0) continue;
-      if (!OLD_PROMPTS.includes(words)) prompt ??= words;
+      if (!notAsked.includes(words)) prompt ??= words;
+      if (words === CHECK_PROOF) content.mustCheckProof = true;
       cutWords(copy, at, at + words.length);
     }
     return copy;

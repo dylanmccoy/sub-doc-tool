@@ -13,8 +13,9 @@ const draftOf = (...footnotes: string[]) => {
   return buildDraft({ body: parts.map(([sentence], i) => p(t(sentence), fn(i + 1))).join(""), footnotes: Object.fromEntries(parts.map(([, btl], i) => [i + 1, btl])) });
 };
 const LAMPS = "Lamps glow. | See Doe, Oils 5 (1803); Roe, Wicks 6 (1804).";
-const EDITED = "Lamps glow. | See Doe, Oils 5 (1803); Roe, Wicks 66 (1804).";
-const AGAIN = "Lamps glow. | See Doe, Oils 55 (1803); Roe, Wicks 66 (1804).";
+/** Other titles, so that it isn't certain that these are the same sources. */
+const EDITED = "Lamps glow. | See Doe, Old Oils 5 (1803); Roe, New Wicks 6 (1804).";
+const AGAIN = "Lamps glow. | See Doe, Older Oils 5 (1803); Roe, Newer Wicks 6 (1804).";
 const OILS = "Oils burn. | Moss, Tar 7 (1805).";
 const ICE = "Ice cracks. | Hale, Ice 9 (1807).";
 
@@ -66,8 +67,8 @@ test("when the BTL changed, its sources have new rows, and the earlier sourcing 
   expect(readBack(subDoc)[1]!.heading).toBe("FN 2 (was 1)   Changed   The BTL changed");
   const sources = sourcesOf(subDoc, "FN 2 (was 1)");
   expect(sources.map(seen)).toEqual([
-    ["BTL part 1 of 2: See Doe, Oils 5 (1803);", "2 CC -, 2 QC -", "", "No proof yet"],
-    ["BTL part 2 of 2: Roe, Wicks 66 (1804).", "2 CC -, 2 QC -", "", "No proof yet"],
+    ["BTL part 1 of 2: See Doe, Old Oils 5 (1803);", "2 CC -, 2 QC -", "", "No proof yet"],
+    ["BTL part 2 of 2: Roe, New Wicks 6 (1804).", "2 CC -, 2 QC -", "", "No proof yet"],
     ["Old BTL part 1 of 2, round 1: See Doe, Oils 5 (1803);", DONE, "Ask Ana", "Someone has to place this / Page 5 says so"],
     // Nobody did anything for this one, but it still shows who has it.
     ["Old BTL part 2 of 2, round 1: Roe, Wicks 6 (1804).", "1 CC Ana Lark, 1 QC Ben Moss", "", "This row is for what this footnote cited in an earlier round"],
@@ -91,8 +92,8 @@ test("the people of a footnote that nobody has started keep it when its BTL is r
 test("a job that different people have for each source stays with the old sources", () => {
   const before = editRow(round1(), 1, (row) => row.replace("Ana Lark", "Di Reed"));
   expect(sourcesOf(next(before, EDITED, OILS).subDoc, "FN 1").map((source) => seen(source).slice(0, 2))).toEqual([
-    ["BTL part 1 of 2: See Doe, Oils 5 (1803);", "2 CC -, 1 QC Ben Moss"],
-    ["BTL part 2 of 2: Roe, Wicks 66 (1804).", "2 CC -, 1 QC Ben Moss"],
+    ["BTL part 1 of 2: See Doe, Old Oils 5 (1803);", "2 CC -, 1 QC Ben Moss"],
+    ["BTL part 2 of 2: Roe, New Wicks 6 (1804).", "2 CC -, 1 QC Ben Moss"],
     ["Old BTL part 1 of 2, round 1: See Doe, Oils 5 (1803);", "1 CC Ana Lark"],
     ["Old BTL part 2 of 2, round 1: Roe, Wicks 6 (1804).", "1 CC Di Reed"],
   ]);
@@ -113,12 +114,12 @@ test.describe("in later rounds", () => {
   });
 
   test("a BTL that changes again adds its own rows", () => {
-    const signed = editRow(second(), 1, both(sign("Di Reed", "Oct 7, 2026"), prove("Page 66 says so")));
+    const signed = editRow(second(), 1, both(sign("Di Reed", "Oct 7, 2026"), prove("Page 6 says so")));
     const { subDoc } = next(signed, AGAIN, OILS);
     expect(sourcesOf(subDoc, "FN 1").map(seen)).toEqual([
-      ["BTL part 1 of 2: See Doe, Oils 55 (1803);", "3 CC -, 3 QC -", "", "No proof yet"],
-      ["BTL part 2 of 2: Roe, Wicks 66 (1804).", "3 CC -, 3 QC -", "", "No proof yet"],
-      ["Old BTL part 2 of 2, round 2: Roe, Wicks 66 (1804).", "2 CC Di Reed: Oct 7, 2026, 2 QC Di Reed: Oct 7, 2026", "", "Someone has to place this / Page 66 says so"],
+      ["BTL part 1 of 2: See Doe, Older Oils 5 (1803);", "3 CC -, 3 QC -", "", "No proof yet"],
+      ["BTL part 2 of 2: Roe, Newer Wicks 6 (1804).", "3 CC -, 3 QC -", "", "No proof yet"],
+      ["Old BTL part 2 of 2, round 2: Roe, New Wicks 6 (1804).", "2 CC Di Reed: Oct 7, 2026, 2 QC Di Reed: Oct 7, 2026", "", "Someone has to place this / Page 6 says so"],
       old,
       ["Old BTL part 2 of 2, round 1: Roe, Wicks 6 (1804).", "1 CC Ana Lark, 1 QC Ben Moss", "", "This row is for what this footnote cited in an earlier round"],
     ]);
@@ -132,8 +133,8 @@ test.describe("in later rounds", () => {
     const { subDoc, warnings } = next(placed, EDITED, OILS, ICE);
     expect(warnings).toEqual([]);
     expect(sourcesOf(subDoc, "FN 1").map(seen)).toEqual([
-      ["BTL part 1 of 2: See Doe, Oils 5 (1803);", "2 CC -, 2 QC -", "", "No proof yet"],
-      ["BTL part 2 of 2: Roe, Wicks 66 (1804).", "2 CC -, 2 QC -", "", "No proof yet"],
+      ["BTL part 1 of 2: See Doe, Old Oils 5 (1803);", "2 CC -, 2 QC -", "", "No proof yet"],
+      ["BTL part 2 of 2: Roe, New Wicks 6 (1804).", "2 CC -, 2 QC -", "", "No proof yet"],
     ]);
     expect(sourcesOf(subDoc, "FN 1")[0]!.proof).toEqual(["No proof yet. Paste the screenshot over this line."]);
   });
@@ -156,8 +157,8 @@ test("rows that people added or split off stay below the old part they follow, a
     before = next(before, ...drafts).subDoc;
     const parts = sourcesOf(before, "FN 1").map(({ fields }) => Object.entries(fields).find(([name]) => /BTL part|^$/.test(name))!.flat().join(": "));
     expect(parts).toEqual([
-      "BTL part 1 of 2: See Doe, Oils 5 (1803);",
-      "BTL part 2 of 2: Roe, Wicks 66 (1804).",
+      "BTL part 1 of 2: See Doe, Old Oils 5 (1803);",
+      "BTL part 2 of 2: Roe, New Wicks 6 (1804).",
       "Old BTL part 1 of 2, round 1: See Doe, Oils 5 (1803);",
       ": And Oils 7",
     ]);
@@ -182,11 +183,11 @@ test("a row that people split stays split when its BTL changes, and highlights s
 });
 
 test("the numbers in an old part of the BTL are from an earlier round, so they have no links", () => {
-  const before = round1(OILS, "Lamps glow. | Moss, supra note 1, at 9.");
+  const before = round1(OILS, "Lamps glow. | See supra note 1.");
   const signed = editRow(before, 1, sign("Ana Lark", "Oct 6, 2026"));
-  const [now, old] = sourcesOf(next(signed, ICE, OILS, "Lamps glow. | Moss, supra note 2, at 9.").subDoc, "FN 3 (was 2)", { showLinks: true });
+  const [now, old] = sourcesOf(next(signed, ICE, OILS, "Lamps glow. | See supra note 2 and Reed, Wax 8 (1806).").subDoc, "FN 3 (was 2)", { showLinks: true });
   expect(now!.fields["BTL part 1 of 1"]![0]).toContain("[note 2 → FN 2");
-  expect(old!.fields["Old BTL part 1 of 1, round 1"]).toEqual(["Moss, supra note 1, at 9."]);
+  expect(old!.fields["Old BTL part 1 of 1, round 1"]).toEqual(["See supra note 1."]);
 });
 
 test("an uncertain match keeps the old sourcing under the deleted footnotes, and both entries name the other", () => {
@@ -253,7 +254,7 @@ test("a highlight on the whole BTL stays on words that it still has, or goes wit
   });
   const partsWith = (words: string) =>
     sourcesOf(next(editRow(round1(), 0, marked(words)), EDITED, OILS).subDoc, "FN 1", { showFormatting: true }).flatMap(({ fields }) => Object.entries(fields).filter(([, lines]) => lines.join().includes("{highlight")).map(([name, lines]) => `${name}: ${lines}`));
-  expect(partsWith("Doe, Oils")).toEqual(["BTL: See {highlight=yellow:Doe, Oils} 5 (1803); Roe, Wicks 66 (1804)."]);
+  expect(partsWith("5 (1803)")).toEqual(["BTL: See Doe, Old Oils {highlight=yellow:5 (1803)}; Roe, New Wicks 6 (1804)."]);
   expect(partsWith("(1803); Roe, Wicks 6 (1804)")).toEqual([
     "Old BTL part 1 of 2, round 1: See Doe, Oils 5 {highlight=yellow:(1803);}",
     "Old BTL part 2 of 2, round 1: {highlight=yellow:Roe, Wicks 6 (1804)}.",

@@ -6,6 +6,7 @@ import { BACK_TO_INDEX, HEADING_GAP, headingParts, MISSING_PROOF, NOTES } from "
 import { NONE } from "./index-page";
 import { currentSources, type RecordedFootnote, type RecordedSource } from "./record";
 import { JOBS, toSignOff } from "./sign-offs";
+import { splitAtSemicolons } from "./sources";
 import { takeContent, trimBlanks } from "./sourcing";
 import { DRAWING, type Content, type StoredRow, type SubDoc } from "./sub-doc-reader";
 import { attr, childElements, elements, findW, isW, type WordFile } from "./word-file";
@@ -229,6 +230,48 @@ export class CarryOver {
     const { round } = this.subDoc.record;
     const original = written ?? [...toSignOff(round, "CC", cc), ...toSignOff(round, "QC", qc)];
     return { signOffs: [...signOffs, ...original.filter(({ job }) => !signOffs.some((one) => one.job === job))], content, added: this.addedBelow.get(id) ?? [] };
+  }
+
+  /**
+   * The rows of a source that people split, as if each were a source: what it has of the BTL part, and where that starts there. It gives
+   * nothing if the rows don't have the whole part between them, cut only between citations, or if another row shows the source too.
+   */
+  splitRows(source: RecordedSource): (Pick<Required<EntrySource>, "signOffs" | "content" | "added"> & { start: number; end: number; isOwn: boolean })[] | undefined {
+    const { signOffs, content, added } = this.contentOf(source);
+    const partOf = (row: Pick<AddedRow, "content">) => row.content.parts.find(({ sourceId }) => sourceId === source.id);
+    if (!partOf({ content })) return undefined;
+    const everyRow = [...[...this.around.values()].flatMap((around) => around.added), ...[...this.addedBelow.values()].flat()];
+    if (everyRow.some((row) => row.shown.some(({ sourceId }) => sourceId === source.id) && !(added.includes(row) && partOf(row)))) return undefined;
+
+    const rows = [{ signOffs, content, added: [] as AddedRow[], isOwn: true }];
+    for (const row of added) {
+      if (partOf(row)) rows.push({ signOffs: row.signOffs, content: row.content, added: [], isOwn: false });
+      else rows.at(-1)!.added.push(row);
+    }
+    let end = 0;
+    const units = splitAtSemicolons(source.text).map((text) => ({ start: end, end: (end += text.length) }));
+    const words = wordsIn(source.text);
+    const found = rows.map((row) => {
+      const { start, words: left } = partOf(row)!;
+      const own = units.filter((unit) => words.some((word) => unit.start <= word.start && word.end <= unit.end && start <= word.start && word.end <= start + left.length));
+      return { ...row, units: own, start: own[0]?.start ?? 0, end: own.at(-1)?.end ?? 0, from: start, to: start + left.length };
+    });
+    const isWhole = found.every(({ start, end, from, to, units: own }) => own.length > 0 && words.every((word) => word.start < start || word.end > end || (from <= word.start && word.end <= to)));
+    if (!isWhole || found.flatMap((one) => one.units).length !== units.length || !units.every((unit) => found.filter((one) => one.units.includes(unit)).length === 1)) return undefined;
+    return found
+      .sort((a, b) => a.start - b.start)
+      .map(({ signOffs, content, added, start, end, isOwn }) => ({
+        signOffs,
+        added,
+        start,
+        end,
+        isOwn,
+        content: {
+          ...content,
+          parts: content.parts.filter(({ sourceId }) => sourceId !== source.id),
+          marks: content.marks.map((mark) => (mark.field === "BTL part" ? { ...mark, start: mark.start - start } : mark)),
+        },
+      }));
   }
 
   /** Whether a source has a row of its own. */
