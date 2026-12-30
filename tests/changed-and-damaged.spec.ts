@@ -4,7 +4,7 @@ import { checkSettings, createSubDoc } from "../src/create-sub-doc";
 import { currentSources } from "../src/record";
 import { readSubDoc } from "../src/sub-doc-reader";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
-import { pasteAtRandom, readFinished, readOwnRows } from "./support/damage-at-random";
+import { pasteAtRandom, PLACING, readFinished, readOwnRows } from "./support/damage-at-random";
 import { both, prove, ROW } from "./support/edit-rows";
 import { editEntries } from "./support/edit-word";
 import { everyWorkIn, worksIn } from "./support/placed-sources";
@@ -32,10 +32,17 @@ const notesIn = (subDoc: Uint8Array) => readWords(subDoc).flatMap((line) => line
 const NOTE_ONLY = /^note \d{4,}$/;
 const sourcesIn = (subDoc: Uint8Array) => readSubDoc(subDoc).record.footnotes.flatMap(({ id, sources }) => sources.map((source) => ({ ...source, tag: `sd:${id}.${source.id}` })));
 
-/** Three rounds after the first one, with people's work and damage in each. It gives everything that went wrong. */
-function run(seed: number, damageCount: number): string[] {
+interface Run {
+  wrong: string[];
+  /** In each round, what was done, how many finished sign-offs each row has, and what the lead is told. No name is in it. */
+  outcome: string[][];
+}
+
+/** Three rounds after the first one, with people's work and damage in each. Everyone signs one row a round, or one person signs them all. */
+function run(seed: number, damageCount: number, { isOnePerson = false, kinds = undefined as string[] | undefined } = {}): Run {
   const pair = makeRandomPair(seed, 10, true);
   const wrong: string[] = [];
+  const outcome: string[][] = [];
   const rounds = [[pair.before, pair.cited.before], [pair.now, pair.cited.now], [pair.before, pair.cited.before], [pair.now, pair.cited.now]] as const;
   let subDoc = createSubDoc({ draft: draftOf(rounds[0]![0]) }).subDoc;
   /** Which works each source that the BTL has now cites. */
@@ -51,11 +58,13 @@ function run(seed: number, damageCount: number): string[] {
     const round = i + 2;
     // About a third of the rows is left open.
     let nth = 0;
-    const worked = editEntries(subDoc, (xml) => xml.replace(ROW, (row) => (nth++, (nth * 7 + seed + round) % 3 === 0 ? row : both(signBlanks(`Round${round} N${nth}`), prove(p(t(`note ${round * 1000 + nth}`))))(row))));
-    const { damaged, done, deleted } = damageCount === 0 ? { damaged: worked, done: `${seed}`, deleted: [] } : pasteAtRandom(worked, seed * 10 + round, damageCount);
+    const worked = editEntries(subDoc, (xml) => xml.replace(ROW, (row) => (nth++, (nth * 7 + seed + round) % 3 === 0 ? row : both(signBlanks(isOnePerson ? "Ana Lark" : `Round${round} N${nth}`), prove(p(t(`note ${round * 1000 + nth}`))))(row))));
+    const { damaged, done, deleted } = damageCount === 0 ? { damaged: worked, done: `${seed}`, deleted: [] } : pasteAtRandom(worked, seed * 10 + round, damageCount, kinds);
     const say = (some: unknown[], words: string) => some.length > 0 && wrong.push(`${done}, round ${round}: ${words} ${some.join()}`);
     const draft = draftOf(footnotes);
-    const { previousWarnings } = checkSettings({ draft, previousSubDoc: damaged });
+    // When one person fills in a line that someone else had finished in another row that day, it looks pasted.
+    const isAskedAnyway = (warning: string) => kinds !== undefined && warning.startsWith("These finished sign-offs were added");
+    const previousWarnings = checkSettings({ draft, previousSubDoc: damaged }).previousWarnings.filter((one) => !isAskedAnyway(one));
     if (/^\d+(?:: place an old part's sign-offs(, then place an old part's sign-offs)*)?$/.test(done)) say(previousWarnings, "called damage:");
     const later = createSubDoc({ draft, previousSubDoc: damaged }).subDoc;
     say(findDamage(later), "not a good file");
@@ -63,6 +72,7 @@ function run(seed: number, damageCount: number): string[] {
     say(missing(notesIn(damaged), notesIn(later)), "lost");
     say(missing(readFinished(damaged), finished), "lost the sign-offs of");
     const recorded = sourcesIn(subDoc);
+    // With one person, the names show nothing here. Only comparing with many people does.
     // What was finished before this round comes back when it is gone, or the lead is told.
     for (const { tag, oldPart, signOffs = [] } of recorded) {
       const gone = signOffs.filter(({ name, date }) => /2026$/.test(date) && !finished.some((line) => line.startsWith(name)));
@@ -78,6 +88,8 @@ function run(seed: number, damageCount: number): string[] {
       say(people.filter((who) => !allowed.includes(who)), `${tag} has the sign-offs of`);
       say(notes.filter((note) => NOTE_ONLY.test(note) && !before.some((one) => one.notes.includes(note))), `${tag} has`);
     }
+    const inAnyName = (words: string) => words.replace(/Ana Lark|Round\d+ N\d+/g, "someone");
+    outcome.push([done, ...[...after].map(([tag, { people }]) => `${tag}: ${people.length}`), ...previousWarnings.map(inAnyName)]);
     const now = readWorks(later, cited);
     for (const [tag, some] of now) say([...(works.get(tag) ?? [])].filter((work) => !some.has(work)), `${tag} is beside another source, not`);
     readSubDoc(later).record.footnotes.slice(0, cited.length).forEach(({ id, sources }, k) => {
@@ -89,15 +101,24 @@ function run(seed: number, damageCount: number): string[] {
     works = new Map([...works, ...now]);
     subDoc = later;
   }
-  return wrong;
+  return { wrong, outcome };
 }
 
 test("nobody is told about damage when sources only change, in three rounds", () => {
   test.setTimeout(240_000);
-  expect(Array.from({ length: 3 }, (_, i) => run(i + 1, 0)).flat()).toEqual([]);
+  expect(Array.from({ length: 3 }, (_, i) => run(i + 1, 0).wrong).flat()).toEqual([]);
 });
 
 test("whatever people paste, move or delete in rounds where sources change too, nothing is lost and it counts for the right source", () => {
   test.setTimeout(240_000);
-  expect(Array.from({ length: 9 }, (_, i) => run(i + 1, 1 + (i % 3))).flat()).toEqual([]);
+  expect(Array.from({ length: 9 }, (_, i) => run(i + 1, 1 + (i % 3)).wrong).flat()).toEqual([]);
+});
+
+test("one person who signs everything on one day gets the same as many people when old rows are placed and deleted", () => {
+  test.setTimeout(240_000);
+  for (let seed = 1; seed <= 8; seed++) {
+    const [many, one] = [false, true].map((isOnePerson) => run(seed, 3, { isOnePerson, kinds: PLACING })) as [Run, Run];
+    expect([...many.wrong, ...one.wrong]).toEqual([]);
+    expect(one.outcome).toEqual(many.outcome);
+  }
 });

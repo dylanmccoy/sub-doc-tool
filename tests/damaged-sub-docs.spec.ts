@@ -12,7 +12,7 @@ import { both, editRow, picture, prove, ROW, screenshots, sign, type } from "./s
 import { editBody, editEntries, editPart } from "./support/edit-word";
 import { readShownComments } from "./support/read-comments";
 import { NOBODY, readBack, readIndexTable } from "./support/read-back";
-import { pasteAtRandom, readFinished, readOwnRows } from "./support/damage-at-random";
+import { pasteAtRandom, PLACING, readFinished, readOwnRows } from "./support/damage-at-random";
 import { findDamage, readPictures, readWords } from "./support/sourcing";
 
 const draftOf = (...footnotes: string[]) => {
@@ -62,6 +62,12 @@ const AFTER_KEPT_ROWS = [
   [MOSS, "Lamps glow. | See Doe, Oils 5 (1803); Roe, Wicks 6 (1804).", "Wax melts. | See Reed, Wax 8 (1806).", TAR],
 ];
 const DRAFTS = [[LAMPS, OILS, WAX, TAR, "Air cools. | Hale, Air 3 (1809)."], [OILS, LAMPS, TAR]];
+
+/** The same sub doc if Ana Lark had signed everything on one day. */
+const byOnePerson = (subDoc: Uint8Array) => {
+  const byAna = (xml: string) => WHO.concat("Gus Pine", "Hal Rowe", "Ida Swan").reduce((left, who) => left.replaceAll(who, "Ana Lark"), xml).replace(/Oct \d+, 2026/g, "Oct 1, 2026");
+  return editPart(editEntries(subDoc, byAna), "customXml/item1.xml", byAna);
+};
 
 const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const closestCell = (el: Element): Element => (el.localName === "tc" ? el : closestCell(el.parentNode as Element));
@@ -418,6 +424,7 @@ test.describe("what someone pasted from one row inside another stays, and counts
 
   test("whatever people paste, everything is kept and counts for the right source", () => {
     test.setTimeout(240_000);
+    const ONE_PERSON = [WITH_OLD_PARTS, WITH_KEPT_ROWS].map(byOnePerson);
     expect([...readOwnRows(WORKED).values()].map(({ people }) => people[0])).toEqual(WHO.slice(0, 4).concat("Flo Hart", "Eli Voss"));
     const everything = (subDoc: Uint8Array) => [...readPictures(subDoc).map((one) => JSON.stringify(one)), ...notesIn(subDoc), ...readFinished(subDoc)];
     const wrong: string[] = [];
@@ -427,6 +434,8 @@ test.describe("what someone pasted from one row inside another stays, and counts
     const runs = seeds.map((seed) => (seed % 2 === 0 ? ([seed, WORKED, DRAFTS] as const) : ([seed, WITH_OLD_PARTS, AFTER_OLD_PARTS] as const)));
     // In these, some sources keep their rows while the BTL changes, in half of them in the round that the damage is in too.
     runs.push(...Array.from({ length: 40 }, (_, i) => [i + 1, WITH_KEPT_ROWS, AFTER_KEPT_ROWS.slice(i % 2)] as const));
+    // One person can have signed everything on one day.
+    runs.push(...Array.from({ length: 20 }, (_, i) => [i + 1, ONE_PERSON[i % 2]!, [AFTER_OLD_PARTS, AFTER_KEPT_ROWS][i % 2]!] as const));
     for (const [seed, subDoc, drafts] of runs) {
       const before = readOwnRows(subDoc);
       const { footnotes } = readSubDoc(subDoc).record;
@@ -445,7 +454,7 @@ test.describe("what someone pasted from one row inside another stays, and counts
       say(Object.keys(told(fourth.warnings)).filter((kind) => kind !== "unplaced" && kind !== "toPlace"), "told in the round after");
       const damage = told(third.warnings.filter((one) => !WARNINGS.toPlace.test(one)));
       if (/^\d+: place an old part's sign-offs(, then place an old part's sign-offs)*$/.test(done)) say(Object.keys(damage), "placing was called damage:");
-      for (const [tag, name] of oldParts) {
+      for (const [tag, name] of ONE_PERSON.includes(subDoc) ? [] : oldParts) {
         const { notes, people } = before.get(tag)!;
         // When a copy of the row is left, that is the row now, or the row comes back.
         const isGone = deleted.includes(tag) && !readOwnRows(third.subDoc).has(tag) && [...notes.filter((note) => !notesIn(damaged).includes(note)), ...people.filter((who) => !readFinished(damaged).some((one) => one.startsWith(who)))].length > 0;
@@ -470,6 +479,21 @@ test.describe("what someone pasted from one row inside another stays, and counts
       }
     }
     expect(wrong).toEqual([]);
+  });
+
+  test("one person who signed everything on one day gets the same as many people when old rows are placed and deleted", () => {
+    test.setTimeout(240_000);
+    for (const [subDoc, drafts] of [[WITH_OLD_PARTS, AFTER_OLD_PARTS[0]!], [WITH_KEPT_ROWS, AFTER_KEPT_ROWS[0]!]] as const) {
+      const outcomes = [subDoc, byOnePerson(subDoc)].map((one) =>
+        Array.from({ length: 30 }, (_, i) => {
+          const { damaged, done } = pasteAtRandom(one, i + 1, 1 + (i % 4), PLACING);
+          const { subDoc: later, warnings } = next(damaged, ...drafts);
+          const names = /(?:Ana Lark|Ben Moss|Cy Fenn|Di Reed|Eli Voss|Flo Hart|Gus Pine|Hal Rowe|Ida Swan)/g;
+          return [done, ...[...readOwnRows(later)].map(([tag, { people }]) => `${tag}: ${people.length}`), ...warnings.map((words) => words.replace(names, "someone"))];
+        }),
+      );
+      expect(outcomes[1]).toEqual(outcomes[0]);
+    }
   });
 
   test.describe("sign-offs that were pasted without the names of the columns don't count, and the entry is named", () => {
@@ -730,8 +754,7 @@ test.describe("placing what an old part's row has, as the row asks, is no damage
   });
 
   test("when one person has signed everything on one day", () => {
-    const byAna = (xml: string) => WHO.concat("Gus Pine", "Hal Rowe", "Ida Swan").reduce((left, who) => left.replaceAll(who, "Ana Lark"), xml).replace(/Oct \d+, 2026/g, "Oct 1, 2026");
-    const later = editPart(editEntries(WITH_OLD_PARTS, byAna), "customXml/item1.xml", byAna);
+    const later = byOnePerson(WITH_OLD_PARTS);
     const ana = (count: number) => Array<string>(count).fill("Ana Lark");
     for (const job of ["CC", "QC"] as const) place(later, move(5, 4, [job]), { [NEW]: ana(3), [OLD]: ana(1) });
     place(later, move(5, 4, ["CC", "QC"]), { [NEW]: ana(4) });
