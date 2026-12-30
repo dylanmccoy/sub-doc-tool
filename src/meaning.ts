@@ -14,6 +14,7 @@ interface Meaning {
   page: string;
   /** For each footnote that it refers to: what that one cites. */
   notes: Meaning[][];
+  isUnknown?: boolean;
 }
 
 /** What an "Id." means at some place in the article. */
@@ -74,21 +75,27 @@ export class Meanings {
   private byPlace = (place: number): Meaning[] => (this.footnotes[place] ? this.of(place) : [{ words: "no such note", earlier: [], page: "", notes: [] }]);
 
   /** Something that is never the same as anything else. */
-  private unknown = (): Meaning => ({ words: "", earlier: [], page: "", notes: [[{ words: `unknown ${this.unclear++} ${this.footnotes.length}`, earlier: [], page: "", notes: [] }]] });
+  private unknown = (): Meaning => ({ words: `unknown ${this.unclear++}`, isUnknown: true, earlier: [], page: "", notes: [] });
 }
 
 /** Whether two lists of sources plainly mean the same ones, one by one. */
 export const meanSame = (before: Meaning[], now: Meaning[]): boolean => before.length === now.length && before.every((one, i) => isSame(one, now[i]!));
 
 function isSame(before: Meaning, now: Meaning): boolean {
-  if (before === now) return true;
+  if (before.isUnknown || now.isUnknown) return false;
   if (before.words === now.words) {
     return (
       before.page === now.page &&
       meanSame(before.earlier, now.earlier) &&
       before.notes.length === now.notes.length &&
-      // A note can cite more than it did.
-      before.notes.every((note, i) => note.every((one) => now.notes[i]!.some((other) => isSame(one, other) || isPartOf(one, other))))
+      before.notes.every((note, i) => {
+        const [name, noteNow] = [nameIn(before), now.notes[i]!];
+        const withName = name === undefined ? [] : note.filter(({ words }) => words.includes(name));
+        const mentions = (all: Meaning[]) => all.reduce((sum, { words }) => sum + words.split(name!).length - 1, 0);
+        // A note can cite more than it did, but not more that has the name.
+        if (withName.length > 0 && mentions(note) !== mentions(noteNow)) return false;
+        return (withName.length > 0 ? withName : note).every((one) => noteNow.some((other) => isSame(one, other) || isPartOf(one, other)));
+      })
     );
   }
   // "Doe, supra note 1" is the full citation in note 1, if that is the only one there.
@@ -96,11 +103,15 @@ function isSame(before: Meaning, now: Meaning): boolean {
   return (fullBefore !== before || fullNow !== now) && isSame(fullBefore, fullNow);
 }
 
+/** The name in "Doe, supra note 1" or "Doe (n 1)", which tells which source of that note it means. */
+const nameIn = ({ words, notes }: Meaning) => (notes.length === 1 ? /^(\p{Lu}[^,;(]*?)(?:,\s+supra\s|\s+\()/u.exec(words)?.[1] : undefined);
+
 /** Whether a citation that refers to nothing else is one of several that couldn't be cut up. */
 const isPartOf = (one: Meaning, several: Meaning) => one.earlier.length === 0 && one.notes.length === 0 && stillCites(one.words, several.words);
 
 /** The full citation that a short one such as "Doe, supra note 1" stands for, where only one is there. */
 function inFull(meaning: Meaning): Meaning {
   const [note, ...others] = meaning.notes;
-  return note?.length === 1 && others.length === 0 && meaning.earlier.length === 0 && /^[^,;]+,\s+supra\s+note\s+#(?:,\s+at\s+#)?$/iu.test(meaning.words) ? inFull(note[0]!) : meaning;
+  const isShort = /^[^,;]+,\s+supra\s+note\s+#(?:,\s+at\s+#)?$/iu.test(meaning.words) && others.length === 0 && meaning.earlier.length === 0;
+  return isShort && note?.length === 1 ? inFull(note[0]!) : meaning;
 }

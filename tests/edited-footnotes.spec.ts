@@ -330,6 +330,7 @@ test.describe("a BTL with the same words that may mean another source", () => {
     ["a note number", [DOE, "Oils burn in shops. | See supra note 1.", WAX], [ROE, "Oils burn in shops. | See supra note 1.", WAX], "See supra note 1.", 2],
     ["a note number that nobody updated", [DOE, "Oils burn in shops. | See supra note 1.", WAX], [ICE, DOE, "Oils burn in shops. | See supra note 1.", WAX], "See supra note 1.", 3],
     ["the preceding note", [DOE, "Oils burn in shops. | See the preceding note.", WAX], [ROE, "Oils burn in shops. | See the preceding note.", WAX], "See the preceding note.", 2],
+    ["a name in a note that has another source with that name now", ["Lamps glow. | Jane Doe, Lamps 5 (1801).", "Oils burn in shops. | Doe, supra note 1, at 9.", WAX], ["Lamps glow. | Jane Doe, Lamps 5 (1801); Carl Doe, Oils 6 (1802).", "Oils burn in shops. | Doe, supra note 1, at 9.", WAX], "Doe, supra note 1, at 9.", 2],
   ];
   for (const [name, before, now, btl, at] of CASES) {
     test(`${name}: the earlier sourcing is marked for someone to place, in every later round`, () => {
@@ -348,16 +349,17 @@ test.describe("a BTL with the same words that may mean another source", () => {
     });
   }
 
-  const SAME: [name: string, before: string[], now: string[], at: number][] = [
+  const SAME: [name: string, before: string[], now: string[], at: number, row?: number][] = [
     ["a footnote was added far before an Id.", [DOE, "Oils burn in shops. | Id. at 7.", WAX], [ICE, DOE, "Oils burn in shops. | Id. at 7.", WAX], 3],
     ["only the sentence of the source changed", [DOE, "Oils burn in shops. | Id. at 7.", WAX], ["Most lamps glow. | Jane Doe, Lamps 5 (1801).", "Oils burn in shops. | Id. at 7.", WAX], 2],
     ["only the page of the source changed", ["Lamps glow. | Doe, Lamps, 5 Inv. L. Rev. 4, 9 (1801).", "Oils burn in shops. | Id. at 7.", WAX], ["Lamps glow. | Doe, Lamps, 5 Inv. L. Rev. 4, 10 (1801).", "Oils burn in shops. | Id. at 7.", WAX], 2],
     ["a footnote was added after the note it refers to", [DOE, "Oils burn in shops. | See supra note 1.", WAX], [DOE, ICE, "Oils burn in shops. | See supra note 1.", WAX], 3],
+    ["another source of the note it names was deleted", ["Lamps glow. | Smith v. Jones, 12 F.3d 45 (2d Cir. 1999); Hale, Ice 9 (1807).", "Oils burn in shops. | Hale, supra note 1, at 9.", WAX], ["Lamps glow. | Hale, Ice 9 (1807).", "Oils burn in shops. | Hale, supra note 1, at 9.", WAX], 2, 2],
     ["it refers to nothing", [DOE, "Oils burn in shops. | Emphasis added.", WAX], [ROE, "Oils burn in shops. | Emphasis added.", WAX], 2],
   ];
-  for (const [name, before, now, at] of SAME) {
+  for (const [name, before, now, at, row = 1] of SAME) {
     test(`the sourcing stays in its row when ${name}`, () => {
-      const { subDoc, warnings } = next(editRow(round1(...before), 1, worked), ...now);
+      const { subDoc, warnings } = next(editRow(round1(...before), row, worked), ...now);
       expect(sourcesOf(subDoc, `FN ${at}`).map((one) => seen(one).slice(2))).toEqual([["Ask Ana", "Page 7 says so"]]);
       expect(warnings).toEqual([]);
     });
