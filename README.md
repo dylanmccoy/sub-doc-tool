@@ -67,8 +67,9 @@ or cancel. The same list is on the page afterwards. Damage never makes the tool 
   could belong to either goes under "Unplaced", with a word on where it was.
 - When a source's row was deleted, emptied, merged or copied over, the source gets a new row, with the sign-offs from the start
   of the round. What is left of the old row stays in the entry.
-- When a line of the sign-offs is gone, it comes back as it was at the start of the round, and the lead is told whose it was. The
-  sign-offs in a row that someone added and that was deleted later don't come back, but the lead is told about them too.
+- When a line of the sign-offs is gone from a source's own row, it comes back there as it was at the start of the round, and the lead is
+  told whose it was. If someone moved it to another row or table, it is there too. `src/sign-off-lines.ts` looks for each line in the
+  whole sub doc. The sign-offs in a row that someone added and that was deleted later don't come back, but the lead is told about them.
 - In a copied row, only one of the two hidden markers is there. The row with both is the original.
 - The lead is told about screenshots the tool put in that are missing or were replaced, but not about ones that someone added and lost in
   the same round, because nothing shows that they were there.

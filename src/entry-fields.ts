@@ -16,6 +16,9 @@ export const NEW_PROOF = "No proof yet. If this footnote was edited, look for it
 export const DELETED_PROOF = "This row had no screenshot when the footnote was deleted.";
 /** For a source whose row was deleted, or merged with another. */
 export const MISSING_PROOF =
+  "The tool couldn't find this source's own row in the earlier sub doc. Look for its proof there, in the other rows of this sub doc, and under “Unplaced” if that is at the end. If there is none, paste the screenshot over this line.";
+/** Version 0.10.0 wrote this. */
+const EARLIER_MISSING_PROOF =
   "The tool couldn't find this source's own row in the earlier sub doc. Look for its proof there, and in the other rows here. If there is none, paste the screenshot over this line.";
 /** For a footnote of a round whose sub doc had lost what the tool stored in it. */
 export const LOST_PROOF =
@@ -24,10 +27,10 @@ export const LOST_PROOF =
 const EARLIER_PROOF = "Screenshots and notes from earlier rounds aren't in this file. Look in the earlier sub docs first. If there is no proof there, paste the screenshot over this line.";
 const EARLIER_DELETED_PROOF = "Screenshots and notes from earlier rounds aren't in this file. If there were any, they are in the earlier sub docs.";
 /** What a source's row says until someone pastes a screenshot. */
-export const PROOF_PROMPTS = [NO_PROOF, NEW_PROOF, MISSING_PROOF, LOST_PROOF, DELETED_PROOF, EARLIER_PROOF, EARLIER_DELETED_PROOF];
+export const PROOF_PROMPTS = [NO_PROOF, NEW_PROOF, MISSING_PROOF, EARLIER_MISSING_PROOF, LOST_PROOF, DELETED_PROOF, EARLIER_PROOF, EARLIER_DELETED_PROOF];
 /** What a row says once its footnote is deleted, because nobody has to paste anything there now. A screenshot can be beside its notes. */
 export function deletedPrompt(prompt: string, hasObjectOnLeft = false): string | undefined {
-  if ([MISSING_PROOF, LOST_PROOF].includes(prompt)) return prompt;
+  if ([MISSING_PROOF, EARLIER_MISSING_PROOF, LOST_PROOF].includes(prompt)) return prompt;
   if (hasObjectOnLeft) return undefined;
   return [EARLIER_PROOF, EARLIER_DELETED_PROOF].includes(prompt) ? EARLIER_DELETED_PROOF : DELETED_PROOF;
 }

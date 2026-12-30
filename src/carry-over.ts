@@ -10,6 +10,7 @@ import { isDeleted } from "./labels";
 import type { SourceIds } from "./markers";
 import type { RecordedFootnote, RecordedSource } from "./record";
 import { isDone, toSignOff, type SignOff } from "./sign-offs";
+import { findGoneSignOffs, type GoneSignOffs } from "./sign-off-lines";
 import { blocksIn, cellsIn, isToolLink, takeContent, trimBlanks } from "./sourcing";
 import { DRAWING, type Content, type StoredRow, type SubDoc, type SubDocRow } from "./sub-doc-reader";
 import { attr, childElements, elements, findW, isW, valOf, W, type WordFile } from "./word-file";
@@ -66,6 +67,9 @@ export class CarryOver {
   private readonly damage: Damage = {};
   /** What the lead knows each row by: the name of its entry, or of each that it can be for. */
   private readonly rowNames = new Map<SubDocRow, string>();
+  /** Where each row goes in the new sub doc: to the entry of a footnote, as a row or as it is, or under "Unplaced". */
+  private readonly placeOf = new Map<SubDocRow, { footnoteId?: string; isRow: boolean }>();
+  private readonly gone?: GoneSignOffs;
   /** The footnotes that a row without any marker can be for. */
   private readonly unidentified = new Set<string>();
   /** The footnotes that still have a heading, and whether there are rows below it. */
@@ -92,7 +96,8 @@ export class CarryOver {
       const isMissing = [...record.settings.customFields, NOTES].some((name) => !fields.has(name));
       if (isMissing && stored.row.otherText.some((line) => line !== DRAWING)) this.addUnclear(stored.row);
     }
-    for (const footnote of record.footnotes) this.findGoneSignOffs(footnote);
+    this.gone = this.readGoneSignOffs();
+    for (const footnote of record.footnotes) this.describeGoneSignOffs(footnote);
   }
 
   /**
@@ -143,8 +148,8 @@ export class CarryOver {
   /** Where the rows of a source without an own row are, if that isn't its own entry. */
   private whereElse(sourceId: string, ownName: string): string {
     const rows = [...this.subDoc.stored.rows.values()].filter(({ row, shown }) => [...row.markers, ...shown].some((one) => one.sourceId === sourceId));
-    const names = new Set(rows.map(({ row }) => this.nameOfRow(row)));
-    return names.size > 0 && !names.has(ownName) ? ` (now in ${[...names].filter(Boolean).join(" and ") || "“Unplaced”"})` : "";
+    const names = new Set(rows.map(({ row }) => this.placeOf.get(row)?.footnoteId).map((id) => (id ? this.nameOf(id) : "“Unplaced”")));
+    return names.size > 0 && !names.has(ownName) ? ` (now in ${[...names].join(" and ")})` : "";
   }
 
   /** The sign-offs the tool wrote in a source's row. */
@@ -153,18 +158,32 @@ export class CarryOver {
     return signOffs ?? [...toSignOff(round, "CC", cc), ...toSignOff(round, "QC", qc)];
   }
 
-  private findGoneSignOffs(footnote: RecordedFootnote): void {
-    const describe = (name: string, some: SignOff[]) => `${name}: ${some.map((one) => `${one.job} of round ${one.round} by ${one.name || "nobody yet"}`).join(" and ")}`;
-    footnote.sources.forEach((source, i) => {
-      const own = this.own.get(source.id)?.[1].row;
-      const gone = own ? goneLines(this.writtenIn(source), own.signOffs) : [];
-      if (gone.length > 0) addDamage(this.damage, "restored", describe(sourceName(footnote, i), gone));
+  /** Only after every row has its place, because it can have moved. */
+  private readGoneSignOffs(): GoneSignOffs {
+    const { record, rows, stored } = this.subDoc;
+    const lines = [...rows.flatMap((row) => row.signOffs.map((signOff) => ({ signOff, row }))), ...stored.looseSignOffs.map((signOff) => ({ signOff }))];
+    return findGoneSignOffs(lines, {
+      footnotes: record.footnotes,
+      writtenIn: (source) => this.writtenIn(source),
+      ownRow: (sourceId) => this.own.get(sourceId)?.[1].row,
+      entryOf: (row) => this.placeOf.get(row)?.footnoteId,
     });
-    const rows = [...(this.around.get(footnote.id)?.added ?? []), ...footnote.sources.flatMap(({ id }) => this.addedBelow.get(id) ?? [])];
-    // Someone can delete a row that they copied, and the original still has the same ones.
-    const others = footnote.sources.flatMap(({ id }) => this.own.get(id)?.[1].row.signOffs ?? []);
-    const lost = goneLines(footnote.added?.signOffs ?? [], rows.flatMap(({ signOffs }) => signOffs)).filter((one) => !others.some((other) => isSameLine(one, other)));
-    if (lost.length > 0) addDamage(this.damage, "lostSignOffs", describe(headingParts(footnote)[0], lost));
+  }
+
+  private describeGoneSignOffs(footnote: RecordedFootnote): void {
+    const say = (kind: keyof Damage, name: string, some: { signOff: SignOff }[]) => {
+      const words = some.map(({ signOff: { job, round, name: who } }) => `${job} of round ${round} by ${who || "nobody yet"}`);
+      if (some.length > 0) addDamage(this.damage, kind, `${name}: ${words.join(" and ")}`);
+    };
+    footnote.sources.forEach(({ id }, i) => {
+      const restored = this.gone!.restored.get(id) ?? [];
+      say("restored", sourceName(footnote, i), restored.filter(({ isElsewhere }) => !isElsewhere));
+      say("restoredTwice", sourceName(footnote, i), restored.filter(({ isElsewhere }) => isElsewhere));
+    });
+    const added = this.gone!.added.get(footnote.id) ?? [];
+    for (const [kind, fate] of [["lostSignOffs", "gone"], ["lostCopies", "copyGone"], ["unsureSignOffs", "unsure"]] as const) {
+      say(kind, headingParts(footnote)[0], added.filter((one) => one.fate === fate));
+    }
   }
 
   private findOwnRows(): void {
@@ -251,6 +270,7 @@ export class CarryOver {
         above = row.own;
         copiedFrom = undefined;
         this.rowNames.set(row.stored.row, this.nameOf(above.footnoteId));
+        this.placeOf.set(row.stored.row, { footnoteId: above.footnoteId, isRow: true });
         if (above.footnoteId !== footnoteId && this.headings.has(above.footnoteId)) addDamage(this.damage, "movedRows", this.nameOf(above.footnoteId));
         return;
       }
@@ -263,6 +283,7 @@ export class CarryOver {
         const belongsTo = shown ?? owner.footnoteId;
         const names = belongsTo ? [this.nameOf(belongsTo)] : (owner.candidates ?? []).map((id) => this.nameOf(id));
         if (names.length > 0) this.rowNames.set(row.stored.row, names.join(" or "));
+        if (belongsTo) this.placeOf.set(row.stored.row, { footnoteId: belongsTo, isRow: true });
         if (belongsTo) this.addRow(taken, belongsTo, copiedFrom ?? (above?.footnoteId === belongsTo ? above.sourceId : undefined));
         else {
           const inCells = childElements(row.element).flatMap(cellsIn).flatMap(blocksIn);
@@ -351,6 +372,8 @@ export class CarryOver {
   /** Puts blocks in the entry of a footnote, or with the unplaced things. */
   private place(blocks: Element[], footnoteId: string | undefined, isBelow: boolean, storedIn = blocks): void {
     if (blocks.every(isBlank)) return;
+    const { rows } = this.subDoc.stored;
+    for (const el of storedIn.flatMap((block) => [block, ...elements(block, "tr")])) if (rows.has(el)) this.placeOf.set(rows.get(el)!.row, { footnoteId, isRow: false });
     const screenshots = this.fingerprintsIn(storedIn);
     if (!footnoteId) {
       this.previous.unplaced.push(...blocks);
@@ -405,8 +428,9 @@ export class CarryOver {
 
   /** Where a sign-off is gone, it has the one the tool wrote, so that no finished work, assignment or new check is lost. */
   contentOf(source: RecordedSource): Required<Pick<EntrySource, "signOffs" | "content" | "added">> {
+    // Without a row of its own, it starts again with all of them.
+    const gone = this.gone?.restored.get(source.id)?.map(({ signOff }) => signOff) ?? this.writtenIn(source);
     const { signOffs, content } = this.ownContent.get(source.id) ?? { signOffs: [], content: { ...NO_CONTENT, prompt: MISSING_PROOF } };
-    const gone = goneLines(this.writtenIn(source), signOffs);
     return { signOffs: [...gone.filter(isDone), ...signOffs, ...gone.filter((one) => !isDone(one))], content, added: this.addedBelow.get(source.id) ?? [] };
   }
 
@@ -459,7 +483,7 @@ export class CarryOver {
       const known = record.footnotes.map((footnote) => headingParts(footnote)[0]).filter((name) => names.has(name));
       return [...new Set([...known, ...names])].join(", ");
     };
-    const warnings = describeDamage(this.subDoc, this.damage, this.nameOfRow);
+    const warnings = describeDamage(this.subDoc, this.damage, this.nameOfRow, (row) => this.placeOf.get(row)?.isRow === true);
     if (this.unclear.size > 0) {
       warnings.push(
         `The tool wasn't certain about every sign-off and custom field in the round ${record.round} sub doc. Compare these entries with it, because ` +
@@ -477,24 +501,6 @@ export class CarryOver {
     }
     return warnings;
   }
-}
-
-const isSameLine = (a: SignOff, b: SignOff) => a.round === b.round && a.job === b.job && a.name === b.name && a.date === b.date;
-
-/** The sign-offs that were there when the round started and whose lines are gone. Someone can have filled in or corrected the others. */
-function goneLines(before: SignOff[], now: SignOff[]): SignOff[] {
-  let left = before;
-  let rest = now;
-  // The closest one first: the same line, then the same person's, then one that someone took over.
-  for (const isFor of [isSameLine, (a: SignOff, b: SignOff) => a.name === b.name, (a: SignOff) => a.name === "", (a: SignOff) => !isDone(a), () => true]) {
-    for (const one of rest) {
-      const match = left.find((other) => other.round === one.round && other.job === one.job && isFor(other, one));
-      if (!match) continue;
-      left = left.filter((other) => other !== match);
-      rest = rest.filter((other) => other !== one);
-    }
-  }
-  return left;
 }
 
 const nameIn = (heading: string) => nameInHeading(heading) || "text outside the entries";

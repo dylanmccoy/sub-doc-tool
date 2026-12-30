@@ -291,7 +291,7 @@ test.describe("when it isn't certain which source a sign-off belongs to, the lea
 
   test("the line of one job was deleted", () => {
     const { subDoc, warnings } = next(editEntries(round1(), (xml) => xml.replace(/<w:tr>(?:(?!<w:tr>).)*?>QC<.*?<\/w:tr>/s, "")), LAMPS, OILS, WAX, ICE);
-    expect(warnings).toEqual([expect.stringMatching(/^Lines .* are gone\. FN 1 \(BTL part 1 of 2\): QC of round 1 by Ben Moss\. The new/)]);
+    expect(warnings).toEqual([expect.stringMatching(/^These .* no longer in their sources' rows\. FN 1 \(BTL part 1 of 2\): QC of round 1 by Ben Moss\. The new/)]);
     expect(signOffs(subDoc)[0]![1]).toEqual(["1 CC Ana Lark", "1 QC Ben Moss"]);
   });
 });
@@ -411,7 +411,7 @@ test("a sub doc that people edited in desktop Word can start a new round", () =>
     expect.stringMatching(/^The tool can't tell which row .*: FN 3 \(BTL part 3 of 3\), FN 5\. /),
     expect.stringMatching(/^Screenshots .* missing or were replaced: FN 3 \(BTL part 3 of 3\)\. /),
     expect.stringMatching(/^Someone changed the ATL, BTL .*: FN 3, FN 6\. /),
-    expect.stringMatching(/^Lines .* are gone\. FN 6 \(BTL part 1 of 2\): CC of .* and QC of .*, FN 6 \(BTL part 2 of 2\): CC of .* and QC of /),
+    expect.stringMatching(/^These .* no longer in their sources' rows\. FN 6 \(BTL part 1 of 2\): CC of .* and QC of .*, FN 6 \(BTL part 2 of 2\): CC of .* and QC of /),
   ]);
   const [first] = readBack(subDoc, { hasSourcing: true }).find(({ heading }) => heading.startsWith("FN 6 (was 1)"))!.sources;
   // Its ATL changed.

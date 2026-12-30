@@ -39,6 +39,8 @@ export interface Stored {
   starts: Map<Element, { heading?: string; footnoteId?: string; title?: string; isEmptied?: boolean }>;
   /** The paragraphs outside the rows that people added or changed, with what they put there. */
   added: Map<Element, Content>;
+  /** The sign-offs in tables that people moved out of the rows. */
+  looseSignOffs: SignOff[];
   /** The headings that a sub doc comment is under, once each. It is empty for one outside the entries. */
   commentedHeadings: string[];
   /** The lines that people put at the top or bottom of every page. */
@@ -273,7 +275,7 @@ class BodyReader {
         outside(paragraph, at >= 0 ? [] : paragraph.text.split("\n"));
       }
     }
-    return { rows: rows.map(([, { row }]) => row), outsideRows, stored: { file: this.file, body, rows: new Map(rows), starts, added, commentedHeadings: [...commentedHeadings], pageWords: this.pageWords() } };
+    return { rows: rows.map(([, { row }]) => row), outsideRows, stored: { file: this.file, body, rows: new Map(rows), starts, added, looseSignOffs: this.looseSignOffs(body, new Map(rows)), commentedHeadings: [...commentedHeadings], pageWords: this.pageWords() } };
   }
 
   /**
@@ -442,6 +444,15 @@ class BodyReader {
     return second && compareRanks(best.rank, second.rank) === 0 ? best.toolLines.filter(({ field }) => field !== "BTL part") : best.toolLines;
   }
 
+  private looseSignOffs(body: Element, rows: Map<Element, StoredRow>): SignOff[] {
+    const isInRow = (line: Element) => {
+      let above = line.parentNode as Element | null;
+      while (above && !rows.has(above)) above = above.parentNode as Element | null;
+      return above !== null;
+    };
+    return visible(body).filter((el) => isW(el, "tr") && !isInRow(el)).flatMap((line) => this.readSignOff(line) ?? []);
+  }
+
   /** The lines of a row's sign-off table. The line with the names of the columns has no sign-off. */
   private readSignOffs(row: Element): { signOffs: Map<Element, SignOff | undefined>; tables: Element[]; oddLines: Element[] } {
     const found = new Map<Element, SignOff | undefined>();
@@ -452,31 +463,36 @@ class BodyReader {
     const withHeader = new Set(lines.filter(isHeader).map(tableOf));
     for (const line of lines) {
       if (withHeader.size > 0 && !withHeader.has(tableOf(line))) continue;
-      const cells = outermost(line, "tc");
-      const [round, job, name, date] = cells.map((cell) => this.cellText(cell));
-      if (cells.length !== SIGN_OFF_HEADER.length) continue;
-      if ([round, job, name, date].join() === SIGN_OFF_HEADER.join()) found.set(line, undefined);
-      if (!/^(CC|QC)$/i.test(job!)) continue;
-      // A date that Word keeps changing doesn't say when the work was done. The words keep the next round from trusting it.
-      const updates = date && UPDATING_FIELD.test(visible(cells[3]!).map((el) => (isW(el, "instrText") ? el.textContent : isW(el, "fldSimple") ? attr(el, "instr") : "")).join(""));
-      const storedDate = visible(cells[3]!).flatMap((el) => (isW(el, "date") ? (attr(el, "fullDate") ?? "") : [])).find(Boolean);
-      const backgrounds = cells.flatMap((cell, i): [number, string][] => {
-        const fill = attr(findW(findW(cell, "tcPr"), "shd") ?? cell, "fill")?.toUpperCase();
-        return fill && !["AUTO", DONE, NOT_DONE].includes(fill) ? [[i, fill]] : [];
-      });
-      found.set(line, {
-        round: round!,
-        job: job!.toUpperCase() as Job,
-        name: name!,
-        date: updates ? `${date} ${UPDATED}` : date && isStruckOut(cells[3]!) ? `${date} ${STRUCK_OUT}` : date!,
-        // Word can keep the date of a sign-off that someone cleared.
-        ...(date && storedDate && { storedDate: storedDate.slice(0, 10) }),
-        ...(backgrounds.length > 0 && { backgrounds: Object.fromEntries(backgrounds) }),
-      });
+      const signOff = this.readSignOff(line);
+      if (signOff || isHeader(line)) found.set(line, signOff);
     }
     const tables = [...new Set([...found.keys()].map(tableOf))];
     const oddLines = lines.filter((line) => !found.has(line) && tables.includes(tableOf(line)) && !childElements(line).flatMap((cell) => childElements(cell)).every((el) => isW(el, "tcPr") || isBlank(el)));
     return { signOffs: found, tables, oddLines };
+  }
+
+  /** One line of four cells, if it is a sign-off. */
+  private readSignOff(line: Element): SignOff | undefined {
+    const cells = outermost(line, "tc");
+    if (cells.length !== SIGN_OFF_HEADER.length) return undefined;
+    const [round, job, name, date] = cells.map((cell) => this.cellText(cell));
+    if (!/^(CC|QC)$/i.test(job!)) return undefined;
+    // A date that Word keeps changing doesn't say when the work was done. The words keep the next round from trusting it.
+    const updates = date && UPDATING_FIELD.test(visible(cells[3]!).map((el) => (isW(el, "instrText") ? el.textContent : isW(el, "fldSimple") ? attr(el, "instr") : "")).join(""));
+    const storedDate = visible(cells[3]!).flatMap((el) => (isW(el, "date") ? (attr(el, "fullDate") ?? "") : [])).find(Boolean);
+    const backgrounds = cells.flatMap((cell, i): [number, string][] => {
+      const fill = attr(findW(findW(cell, "tcPr"), "shd") ?? cell, "fill")?.toUpperCase();
+      return fill && !["AUTO", DONE, NOT_DONE].includes(fill) ? [[i, fill]] : [];
+    });
+    return {
+      round: round!,
+      job: job!.toUpperCase() as Job,
+      name: name!,
+      date: updates ? `${date} ${UPDATED}` : date && isStruckOut(cells[3]!) ? `${date} ${STRUCK_OUT}` : date!,
+      // Word can keep the date of a sign-off that someone cleared.
+      ...(date && storedDate && { storedDate: storedDate.slice(0, 10) }),
+      ...(backgrounds.length > 0 && { backgrounds: Object.fromEntries(backgrounds) }),
+    };
   }
 
   private cellText(cell: Element): string {

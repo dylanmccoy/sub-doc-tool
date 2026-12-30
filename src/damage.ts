@@ -5,7 +5,7 @@ import { whyNotDone } from "./sign-offs";
 import type { SubDoc, SubDocRow } from "./sub-doc-reader";
 
 /** What is wrong with a sub doc, each with the names of the entries where it is. */
-export type Damage = Partial<Record<"entries" | "headings" | "missingRows" | "unclearRows" | "unplacedRows" | "movedRows" | "copies" | "edits" | "restored" | "lostSignOffs", string[]>>;
+export type Damage = Partial<Record<"entries" | "headings" | "missingRows" | "unclearRows" | "unplacedRows" | "movedRows" | "copies" | "edits" | "restored" | "restoredTwice" | "lostSignOffs" | "lostCopies" | "unsureSignOffs", string[]>>;
 
 /** Names each entry once. */
 export function addDamage(damage: Damage, kind: keyof Damage, name: string): void {
@@ -14,7 +14,7 @@ export function addDamage(damage: Damage, kind: keyof Damage, name: string): voi
 }
 
 /** Says it all in plain words, for the lead to decide whether to go on. */
-export function describeDamage(subDoc: SubDoc, damage: Damage, nameOf: (row: SubDocRow) => string): string[] {
+export function describeDamage(subDoc: SubDoc, damage: Damage, nameOf: (row: SubDocRow) => string, isMadeAgain: (row: SubDocRow) => boolean): string[] {
   const { record, isRecordLost } = subDoc;
   const { round } = record;
   const list = (names: string[]) => names.join(", ");
@@ -39,17 +39,25 @@ export function describeDamage(subDoc: SubDoc, damage: Damage, nameOf: (row: Sub
     damage.unclearRows,
     (names) =>
       `The tool can't tell which row belongs to these sources, because rows were merged or copied, or lost what ties them to a source: ${names}. Everything in those rows is ` +
-      "kept, but someone has to move it to the source's new row.",
+      "kept, but someone has to move it to the source's new row. That row also has the sign-offs from the start of the round, so some can be there twice.",
   );
   say(damage.unplacedRows, (names) => `Some rows can't be matched to an entry: ${names}.`);
   say(damage.movedRows, (names) => `Rows of these footnotes were outside their own entries: ${names}. In the new sub doc they are back in them.`);
   say(damage.copies, (names) => `Someone copied these entries: ${names}. The rows of the copy are below the entry's own rows.`);
   say(missingScreenshots(subDoc), (names) => `Screenshots that were in the sub doc at the start of round ${round} are missing or were replaced: ${names}. Look for them in an earlier sub doc.`);
   say(damage.edits, (names) => `Someone changed the ATL, BTL or other text from the draft in these entries: ${names}. That doesn't affect the comparison. The new sub doc shows the draft's text, with anything they typed below it.`);
-  say(damage.restored, (names) => `Lines in the sign-offs of these sources are gone. ${names}. The new sub doc has them again, as they were at the start of round ${round}.`);
+  say(damage.restored, (names) => `These sign-offs are no longer in their sources' rows. ${names}. The new sub doc has them there again, as they were at the start of round ${round}.`);
+  say(
+    damage.restoredTwice,
+    (names) =>
+      `These sign-offs are no longer in their sources' rows, but may have been moved. ${names}. The new sub doc has them there again, as they were at the start of round ${round}. ` +
+      "If they are in another row or table too, delete the ones that you don't need.",
+  );
   say(damage.lostSignOffs, (names) => `These sign-offs were in rows that someone added, and are gone. ${names}. They won't be in the new sub doc.`);
+  say(damage.lostCopies, (names) => `Rows that someone added are gone, or no longer have these sign-offs. ${names}. Another row still has the same ones.`);
+  say(damage.unsureSignOffs, (names) => `These sign-offs were in rows that someone added, and were changed, moved or deleted. ${names}. Compare them with an earlier sub doc.`);
   say(datesToCheck(subDoc, nameOf), (names) => `These sign-offs have a date but count as unfinished: ${names}. They are kept as they are.`);
-  say(doubledSignOffs(subDoc, nameOf), (names) => `Rows in these entries have more than one table of sign-offs: ${names}. The new sub doc has them in one table. Check that each one belongs there.`);
+  say(doubledSignOffs(subDoc, nameOf, isMadeAgain), (names) => `Rows in these entries have more than one table of sign-offs: ${names}. The new sub doc has them in one table. Check that each one belongs there.`);
   return messages;
 }
 
@@ -99,6 +107,7 @@ function datesToCheck({ record, rows }: SubDoc, nameOf: (row: SubDocRow) => stri
   });
 }
 
-const doubledSignOffs = ({ stored }: SubDoc, nameOf: (row: SubDocRow) => string) => [
-  ...new Set([...stored.rows.values()].flatMap(({ row, signOffTables }) => (signOffTables.length > 1 && row.markers.length < 2 && nameOf(row) ? [nameOf(row)] : []))),
+/** Rows that go under "Unplaced" keep their tables as they are. */
+const doubledSignOffs = ({ stored }: SubDoc, nameOf: (row: SubDocRow) => string, isMadeAgain: (row: SubDocRow) => boolean) => [
+  ...new Set([...stored.rows.values()].flatMap(({ row, signOffTables }) => (signOffTables.length > 1 && isMadeAgain(row) && row.markers.length < 2 && nameOf(row) ? [nameOf(row)] : []))),
 ];
