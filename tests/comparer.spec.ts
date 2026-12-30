@@ -19,15 +19,6 @@ function footnotes(...all: string[]): Footnote[] {
   });
 }
 
-/** The pairs that may be the same footnote, as "old number ? new number". */
-function unsure(before: Footnote[], now: Footnote[]): string[] {
-  return compare(before, now, 1).footnotes.flatMap(({ previous, possible, change }, i) => {
-    if (possible === undefined) return [];
-    expect([previous, change.label]).toEqual([undefined, "New"]);
-    return [`${before[possible]!.number} ? ${now[i]!.number}`];
-  });
-}
-
 /** Each footnote as "old number > new number label", with "-" for none. The deleted ones come last. */
 function seen(before: Footnote[], now: Footnote[]): string[] {
   const { footnotes, deleted } = compare(before, now, 1);
@@ -93,7 +84,7 @@ const cases: [name: string, before: string[], now: string[], expected: string[]]
     "it isn't certain which of two identical footnotes is left",
     ["Lamps glow. | Doe 5.", "See below. | Id.", "See below. | Id.", "Oils burn. | Roe 6."],
     ["Lamps glow. | Doe 5.", "See below. | Id.", "Oils burn. | Roe 6."],
-    ["1 > 1 Unchanged", "- > 2 New", "4 > 3 Renumbered", "2 > - Deleted", "3 > - Deleted"],
+    ["1 > 1 Unchanged", "2 > 2 Unsure", "4 > 3 Renumbered", "3 > - Deleted"],
   ],
   [
     "a repeated footnote whose sentence changed is matched by its position",
@@ -108,10 +99,10 @@ const cases: [name: string, before: string[], now: string[], expected: string[]]
     ["1 > 1 Unchanged", "3 > 2 Renumbered", "4 > 3 Renumbered", "- > 4 New", "2 > - Deleted"],
   ],
   [
-    "two repeated footnotes whose sentences both changed aren't guessed at",
+    "two repeated footnotes whose sentences both changed and only one has a word in common",
     ["Lamps glow. | Doe 5.", "Oils burn. | Id.", "Tar sticks. | Id.", "Wax melts. | Roe 6."],
     ["Lamps glow. | Doe 5.", "Tar is sticky. | Id.", "Glass breaks. | Id.", "Wax melts. | Roe 6."],
-    ["1 > 1 Unchanged", "- > 2 New", "- > 3 New", "4 > 4 Unchanged", "2 > - Deleted", "3 > - Deleted"],
+    ["1 > 1 Unchanged", "3 > 2 Unsure", "- > 3 New", "4 > 4 Unchanged", "2 > - Deleted"],
   ],
   ["the same citation on a changed sentence that moved", ["Lamps glow. | Doe 5.", "Oils burn. | Roe 6."], ["Most oils burn. | Roe 6.", "Lamps glow. | Doe 5."], ["2 > 1 Changed", "1 > 2 Renumbered"]],
   [
@@ -258,8 +249,8 @@ for (const [name, before, now, expected] of cases) test(name, () => expect(seen(
 
 const GLASS = "Ruth Roe, Glass and Its Many Uses in the Harbor, 5 Inv. L. Rev. 4, 9 (1801).";
 const SMITH = "Smith v. Jones, 12 F.3d 45, 47 (2d Cir. 1999).";
-/** Edits, moves and look-alikes. The last list has the pairs that are too uncertain to match. */
-const edits: [name: string, before: string[], now: string[], expected: string[], unsure?: string[]][] = [
+/** Edits, moves and look-alikes. */
+const edits: [name: string, before: string[], now: string[], expected: string[]][] = [
   ["a completely rewritten BTL on the same sentence", ["Lamps glow. | Doe, Lamps 5 (1801).", "Oils burn. | Roe 6."], ["Lamps glow. | Moss, Wicks 77.", "Oils burn. | Roe 6."], ["1 > 1 Changed", "2 > 2 Unchanged"]],
   [
     "a completely rewritten BTL on the same sentence, which moved",
@@ -271,8 +262,7 @@ const edits: [name: string, before: string[], now: string[], expected: string[],
     "a completely rewritten BTL on a short sentence in another place",
     ["This is so. | Doe, Lamps 5 (1801).", "Oils burn. | Roe 6."],
     ["Oils burn. | Roe 6.", "This is so. | Hale, Wicks 77."],
-    ["2 > 1 Renumbered", "- > 2 New", "1 > - Deleted"],
-    ["1 ? 2"],
+    ["2 > 1 Renumbered", "1 > 2 Unsure"],
   ],
   [
     "both the sentence and the BTL replaced, in the same place",
@@ -284,29 +274,25 @@ const edits: [name: string, before: string[], now: string[], expected: string[],
     "a few words of the sentence changed, and a number that may be a page or a part of the title",
     ["Most lamps in town glow at night. | Doe, Lamps 5 (1801)."],
     ["Many lamps in town glow at night. | Doe, Lamps 9 (1801)."],
-    ["- > 1 New", "1 > - Deleted"],
-    ["1 ? 1"],
+    ["1 > 1 Unsure"],
   ],
   [
     "the same source with another page, on another sentence",
     ["Lamps glow. | Doe, Lamps 5 (1801).", "Oils burn. | Roe 6."],
     ["Oils burn. | Roe 6.", "Wax melts slowly. | Doe, Lamps 9 (1801)."],
-    ["2 > 1 Renumbered", "- > 2 New", "1 > - Deleted"],
-    ["1 ? 2"],
+    ["2 > 1 Renumbered", "1 > 2 Unsure"],
   ],
   [
     "a similar sentence and BTL in another place",
     ["Section 5 of the act bars oil lamps. | Lamp Act § 5.", "Oils burn. | Roe 6.", "Wax melts. | Moss 7."],
     ["Oils burn. | Roe 6.", "Wax melts. | Moss 7.", "Section 8 of the act bars oil lamps. | Lamp Act § 8."],
-    ["2 > 1 Renumbered", "3 > 2 Renumbered", "- > 3 New", "1 > - Deleted"],
-    ["1 ? 3"],
+    ["2 > 1 Renumbered", "3 > 2 Renumbered", "1 > 3 Unsure"],
   ],
   [
     "a lightly edited sentence with a completely different BTL",
     ["Most lamps in town glow at night. | Doe, Lamps 5 (1801)."],
     ["Many lamps in town glow at night. | Hale, Ice 88."],
-    ["- > 1 New", "1 > - Deleted"],
-    ["1 ? 1"],
+    ["1 > 1 Unsure"],
   ],
   [
     "two edited footnotes in one sentence are told apart by their ATLs",
@@ -318,36 +304,31 @@ const edits: [name: string, before: string[], now: string[], expected: string[],
     "two edited footnotes in one sentence that seem to have changed places",
     ["Lamps glow, | Lamps glow, but oils burn. | Doe, Lamps 5.", "but oils burn. | Lamps glow, but oils burn. | Roe, Oils 6."],
     ["Lamps glow, | Lamps glow, but oils burn. | Roe, Oils 7.", "but oils burn. | Lamps glow, but oils burn. | Doe, Lamps 8."],
-    ["- > 1 New", "- > 2 New", "1 > - Deleted", "2 > - Deleted"],
-    ["1 ? 1", "2 ? 2"],
+    ["1 > 1 Unsure", "2 > 2 Unsure"],
   ],
   [
     "one of two footnotes on the same words is left, with a new BTL",
     ["Lamps glow. | Doe, Lamps 5.", "Lamps glow. | Roe, Oils 6."],
     ["Lamps glow. | Hale, Ice 88."],
-    ["- > 1 New", "1 > - Deleted", "2 > - Deleted"],
-    ["1 ? 1"],
+    ["1 > 1 Unsure", "2 > - Deleted"],
   ],
   [
     "the first mark of a sentence is gone, and the BTL at its end is different",
     ["Lamps glow, | Lamps glow, but oils burn. | Doe, Lamps 5.", "but oils burn. | Lamps glow, but oils burn. | Roe, Oils 6."],
     ["Lamps glow, but oils burn. | Hale, Ice 88."],
-    ["- > 1 New", "1 > - Deleted", "2 > - Deleted"],
-    ["2 ? 1"],
+    ["2 > 1 Unsure", "1 > - Deleted"],
   ],
   [
     "a BTL that moved to a sentence whose own footnote is gone",
     ["Lamps in every town glow. | Doe, Lamps 5 (1801).", "Oils in every shop burn. | Roe, Oils 6 (1802)."],
     ["Lamps in every town glow. | Roe, Oils 6 (1802)."],
-    ["- > 1 New", "1 > - Deleted", "2 > - Deleted"],
-    ["1 ? 1"],
+    ["1 > 1 Unsure", "2 > - Deleted"],
   ],
   [
     "a BTL that moved with a small edit, and a new one on its old sentence",
     ["Lamps in every town glow. | Doe, Lamps of the Harbor 5 (1801)."],
     ["Lamps in every town glow. | Hale, Ice 88.", "Oils burn in every shop. | Doe, Lamps of the Harbor 9 (1801)."],
-    ["- > 1 New", "- > 2 New", "1 > - Deleted"],
-    ["1 ? 1"],
+    ["1 > 1 Unsure", "- > 2 New"],
   ],
   [
     "a cross-reference that was renumbered on an edited sentence",
@@ -359,15 +340,13 @@ const edits: [name: string, before: string[], now: string[], expected: string[],
     "cross-references alone don't show which footnote it is",
     ["Lamps in every town glow at night. | See supra note 9.", "Oils burn. | Roe 6."],
     ["Oils burn. | Roe 6.", "Lamps in every town glow by day. | See supra note 12."],
-    ["2 > 1 Renumbered", "- > 2 New", "1 > - Deleted"],
-    ["1 ? 2"],
+    ["2 > 1 Renumbered", "1 > 2 Unsure"],
   ],
   [
     "a split: each part has one of the sources",
     ["Lamps glow and oils burn. | Doe, Lamps 5 (1801); Roe, Oils 6 (1802)."],
     ["Lamps glow | Lamps glow and oils burn. | Doe, Lamps 5 (1801).", "and oils burn. | Lamps glow and oils burn. | Roe, Oils 6 (1802)."],
-    ["- > 1 New", "- > 2 New", "1 > - Deleted"],
-    ["1 ? 2"],
+    ["- > 1 New", "1 > 2 Unsure"],
   ],
   [
     "footnotes around an edited one were also edited",
@@ -394,8 +373,7 @@ const edits: [name: string, before: string[], now: string[], expected: string[],
     `other sources that only have the form of a citation in common: ${now}`,
     ["Lamps glow. | Doe 5.", before!, "Wax melts. | Moss 7."],
     ["Lamps glow. | Doe 5.", now!, "Wax melts. | Moss 7."],
-    ["1 > 1 Unchanged", "- > 2 New", "3 > 3 Unchanged", "2 > - Deleted"],
-    ["2 ? 2"],
+    ["1 > 1 Unchanged", "2 > 2 Unsure", "3 > 3 Unchanged"],
   ]),
   [
     "one of the sources behind a cross-reference is gone",
@@ -429,8 +407,7 @@ const edits: [name: string, before: string[], now: string[], expected: string[],
     `a short sentence that is also somewhere else: ${now}`,
     ["Lamps glow. | Doe 5.", `The court agreed. | ${before}`, "Oils burn. | Roe 6.", "Wax melts. | Moss 7."],
     ["Lamps glow. | Doe 5.", "Oils burn. | Roe 6.", `The court agreed. | ${now}`, "Wax melts. | Moss 7."],
-    ["1 > 1 Unchanged", "3 > 2 Renumbered", "- > 3 New", "4 > 4 Unchanged", "2 > - Deleted"],
-    ["2 ? 3"],
+    ["1 > 1 Unchanged", "3 > 2 Renumbered", "2 > 3 Unsure", "4 > 4 Unchanged"],
   ]),
   [
     "one of two sources replaced, on a short sentence that moved",
@@ -442,8 +419,7 @@ const edits: [name: string, before: string[], now: string[], expected: string[],
     "an Id. on a sentence that only has the form of the old one",
     ["Lamps glow. | Doe 5.", "The court of appeals held that the search of the car was lawful. | Id.", "Wax melts. | Moss 7."],
     ["Lamps glow. | Doe 5.", "Ice cracks. | Hale 9.", "The court of appeals held that the sale of the farm was void. | Id.", "Wax melts. | Moss 7."],
-    ["1 > 1 Unchanged", "- > 2 New", "- > 3 New", "3 > 4 Renumbered", "2 > - Deleted"],
-    ["2 ? 3"],
+    ["1 > 1 Unchanged", "- > 2 New", "2 > 3 Unsure", "3 > 4 Renumbered"],
   ],
   ...[
     ["See United States v. Jones, 12 F.3d 45 (2d Cir. 1999).", "See United States v. Brown, 88 F.3d 21 (2d Cir. 1999)."],
@@ -457,30 +433,26 @@ const edits: [name: string, before: string[], now: string[], expected: string[],
       `another source that shares a name or a form, on a short sentence that moved: ${before} ${now}`,
       ["Lamps glow. | Doe 5.", `The court agreed. | ${before}`, "Oils burn. | Roe 6.", "Wax melts. | Moss 7."],
       ["Lamps glow. | Doe 5.", "Oils burn. | Roe 6.", `The court agreed. | ${now}`, "Wax melts. | Moss 7."],
-      ["1 > 1 Unchanged", "3 > 2 Renumbered", "- > 3 New", "4 > 4 Unchanged", "2 > - Deleted"],
-      ["2 ? 3"],
+      ["1 > 1 Unchanged", "3 > 2 Renumbered", "2 > 3 Unsure", "4 > 4 Unchanged"],
     ],
     [
       `another source that shares a name or a form, on a similar sentence in the same place: ${before} ${now}`,
       ["Lamps glow. | Doe 5.", `The court of appeals held that the search of the car was lawful. | ${before}`, "Wax melts. | Moss 7."],
       ["Lamps glow. | Doe 5.", `The court of appeals held that the sale of the farm was void. | ${now}`, "Wax melts. | Moss 7."],
-      ["1 > 1 Unchanged", "- > 2 New", "3 > 3 Unchanged", "2 > - Deleted"],
-      ["2 ? 2"],
+      ["1 > 1 Unchanged", "2 > 2 Unsure", "3 > 3 Unchanged"],
     ],
   ]),
   [
     "a citation in common that other footnotes also have",
     ["Lamps glow. | 42 U.S.C. § 1983.", "The court agreed. | See 42 U.S.C. § 1983; Smith v. Jones, 12 F.3d 45 (2d Cir. 1999).", "Oils burn. | Roe 6."],
     ["Lamps glow. | 42 U.S.C. § 1983.", "Oils burn. | Roe 6.", "The court agreed. | See 42 U.S.C. § 1983; Brown v. Green, 88 F.3d 21 (2d Cir. 1999)."],
-    ["1 > 1 Unchanged", "3 > 2 Renumbered", "- > 3 New", "2 > - Deleted"],
-    ["2 ? 3"],
+    ["1 > 1 Unchanged", "3 > 2 Renumbered", "2 > 3 Unsure"],
   ],
   ...["Doe, supra note 2.", "Doe, supra note 2, at 9."].map((now): (typeof edits)[number] => [
     `another work by the same author, behind a cross-reference: ${now}`,
     ["Lamps glow. | Jane Doe, Lamps 5 (1801).", "Oils burn. | Jane Doe, Oils 6 (1802).", `The court of appeals held that the search of the car was lawful. | ${now.replace("2", "1").replace("9", "5")}`],
     ["Lamps glow. | Jane Doe, Lamps 5 (1801).", "Oils burn. | Jane Doe, Oils 6 (1802).", `The court of appeals held that the sale of the farm was void. | ${now}`],
-    ["1 > 1 Unchanged", "2 > 2 Unchanged", "- > 3 New", "3 > - Deleted"],
-    ["3 ? 3"],
+    ["1 > 1 Unchanged", "2 > 2 Unchanged", "3 > 3 Unsure"],
   ]),
   ...[
     ["Smith v. Jones, 12 F.3d 45, 47 (2d Cir. 1999).", "Smith v. Jones, 12 F.3d 45, 49–50 (2d Cir. 1999)."],
@@ -497,8 +469,7 @@ const edits: [name: string, before: string[], now: string[], expected: string[],
     "an ATL that grew, and another source that shares a name",
     ["Lamps glow, | Lamps glow, but oils burn. | See United States v. Jones, 12 F.3d 45 (2d Cir. 1999)."],
     ["Lamps glow, but oils burn. | See United States v. Brown, 12 F.3d 99 (2d Cir. 1999)."],
-    ["- > 1 New", "1 > - Deleted"],
-    ["1 ? 1"],
+    ["1 > 1 Unsure"],
   ],
   [
     "an Id. with another page, on a longer ATL of the same sentence",
@@ -510,8 +481,7 @@ const edits: [name: string, before: string[], now: string[], expected: string[],
     "an Id. with another page, on a sentence that only has the form of the old one",
     ["Lamps glow. | Doe 5.", "The court of appeals held that the search of the car was lawful. | Id. at 5."],
     ["Lamps glow. | Doe 5.", "The court of appeals held that the sale of the farm was void. | Id. at 9."],
-    ["1 > 1 Unchanged", "- > 2 New", "2 > - Deleted"],
-    ["2 ? 2"],
+    ["1 > 1 Unchanged", "2 > 2 Unsure"],
   ],
   [
     "a note behind a cross-reference that refers to another note now",
@@ -530,8 +500,7 @@ const edits: [name: string, before: string[], now: string[], expected: string[],
       `a citation that only has another one's words in it: ${now}`,
       ["Lamps glow. | Doe 5.", `The court of appeals held that the search of the car was lawful. | ${before}`, "Wax melts. | Moss 7."],
       ["Lamps glow. | Doe 5.", `The court of appeals held that the sale of the farm was void. | ${now}`, "Wax melts. | Moss 7."],
-      ["1 > 1 Unchanged", "- > 2 New", "3 > 3 Unchanged", "2 > - Deleted"],
-      ["2 ? 2"],
+      ["1 > 1 Unchanged", "2 > 2 Unsure", "3 > 3 Unchanged"],
     ],
     [
       `a citation that only has another one's words in it, behind a cross-reference: ${now}`,
@@ -547,29 +516,25 @@ const edits: [name: string, before: string[], now: string[], expected: string[],
     `one of two cross-references leads to another note, and the old one was ${i === 0 ? "edited" : "deleted"}`,
     ["Lamps glow. | Jane Doe, Lamps 5 (1801).", "Oils burn. | Jane Doe, Oils 6 (1802).", ...(i === 0 ? notes.slice(2) : notes.slice(1, 2)), "The court of appeals held that the search of the car was lawful. | Doe, supra note 1; Doe, supra note 2, at 5."],
     [...notes, "The court of appeals held that the sale of the farm was void. | Doe, supra note 1; Doe, supra note 3, at 5."],
-    i === 0 ? ["1 > 1 Unchanged", "2 > 2 Changed", "3 > 3 Unchanged", "- > 4 New", "4 > - Deleted"] : ["1 > 1 Unchanged", "3 > 2 Renumbered", "- > 3 New", "- > 4 New", "2 > - Deleted", "4 > - Deleted"],
-    ["4 ? 4"],
+    i === 0 ? ["1 > 1 Unchanged", "2 > 2 Changed", "3 > 3 Unchanged", "4 > 4 Unsure"] : ["1 > 1 Unchanged", "3 > 2 Renumbered", "- > 3 New", "4 > 4 Unsure", "2 > - Deleted"],
   ]),
   [
     "the same numbers in another order, on a similar sentence",
     ["Lamps glow. | Doe 5.", "The court of appeals held that the search of the car was lawful. | Fed. R. Civ. P. 4.1."],
     ["Lamps glow. | Doe 5.", "The court of appeals held that the sale of the farm was void. | Fed. R. Civ. P. 1.4."],
-    ["1 > 1 Unchanged", "- > 2 New", "2 > - Deleted"],
-    ["2 ? 2"],
+    ["1 > 1 Unchanged", "2 > 2 Unsure"],
   ],
   [
     "the same numbers in another order, on a short sentence that moved",
     ["Lamps glow. | Doe 5.", "The court agreed. | Fed. R. Civ. P. 4.1.", "Oils burn. | Roe 6.", "Wax melts. | Moss 7."],
     ["Lamps glow. | Doe 5.", "Oils burn. | Roe 6.", "The court agreed. | Fed. R. Civ. P. 1.4.", "Wax melts. | Moss 7."],
-    ["1 > 1 Unchanged", "3 > 2 Renumbered", "- > 3 New", "4 > 4 Unchanged", "2 > - Deleted"],
-    ["2 ? 3"],
+    ["1 > 1 Unchanged", "3 > 2 Renumbered", "2 > 3 Unsure", "4 > 4 Unchanged"],
   ],
   [
     "another source on a short sentence that moved past footnotes that were also edited",
     ["The court agreed. | See United States v. Jones, 12 F.3d 45 (2d Cir. 1999).", "Oils in every town burn at night. | Jane Doe, Oils 5 (1801).", "Wax melts. | Moss 7."],
     ["Oils in every town burn at night. | Hale, Ice 88.", "The court agreed. | See United States v. Brown, 88 F.3d 21 (2d Cir. 1999).", "Wax melts. | Moss 7."],
-    ["2 > 1 Changed", "- > 2 New", "3 > 3 Unchanged", "1 > - Deleted"],
-    ["1 ? 2"],
+    ["2 > 1 Changed", "1 > 2 Unsure", "3 > 3 Unchanged"],
   ],
   ...["See the source in the preceding note, at 5.", "Doe, op. cit., at 5.", "Doe, above, at 5.", "Doe, ante, at 5.", "At 5.", "Section 5 of the same act."].map((btl): (typeof edits)[number] => [
     `words for a source somewhere else, on another sentence in another place: ${btl}`,
@@ -581,22 +546,19 @@ const edits: [name: string, before: string[], now: string[], expected: string[],
     "a number behind a comma that may not be a page",
     ["Lamps glow. | Doe 5.", "The court of appeals held that the search of the car was lawful. | Lamp Act, pt. 5, 7 (1801)."],
     ["Lamps glow. | Doe 5.", "The court of appeals held that the sale of the farm was void. | Lamp Act, pt. 5, 9 (1801)."],
-    ["1 > 1 Unchanged", "- > 2 New", "2 > - Deleted"],
-    ["2 ? 2"],
+    ["1 > 1 Unchanged", "2 > 2 Unsure"],
   ],
   [
     "only words that aren't a citation in common",
     ["Lamps glow. | Doe 5.", "The court of appeals held that the search of the car was lawful. | Smith v. Jones, 12 F.3d 45 (2d Cir. 1999); The rule took effect in May 1999."],
     ["Lamps glow. | Doe 5.", "The court of appeals held that the sale of the farm was void. | Brown v. Green, 88 F.3d 21 (2d Cir. 1999); The rule took effect in May 1999."],
-    ["1 > 1 Unchanged", "- > 2 New", "2 > - Deleted"],
-    ["2 ? 2"],
+    ["1 > 1 Unchanged", "2 > 2 Unsure"],
   ],
   [
     "the same cross-reference on a similar sentence in another place, where its number is another note",
     ["Lamps glow. | Jane Doe, Lamps 5 (1801).", "Most of the lamps in every town in the county glow at night. | Doe, supra note 1.", "Oils burn. | Roe 6.", "Wax melts. | Moss 7."],
     ["Tar sticks. | Jane Doe, Tar 9 (1803).", "Lamps glow. | Jane Doe, Lamps 5 (1801).", "Oils burn. | Roe 6.", "Wax melts. | Moss 7.", "Most of the lamps in every town in the county glow at dawn. | Doe, supra note 1."],
-    ["- > 1 New", "1 > 2 Renumbered", "3 > 3 Unchanged", "4 > 4 Unchanged", "- > 5 New", "2 > - Deleted"],
-    ["2 ? 5"],
+    ["- > 1 New", "1 > 2 Renumbered", "3 > 3 Unchanged", "4 > 4 Unchanged", "2 > 5 Unsure"],
   ],
   // Between the same two footnotes, words that name no source themselves show nothing about an unrelated sentence.
   ...[
@@ -617,7 +579,6 @@ const edits: [name: string, before: string[], now: string[], expected: string[],
         [first, `Oils burn in shops. | ${btl}`, now[1]!],
         [now[0]!, `The senate rejected a treaty. | ${btl}`, now[1]!],
         [`1 > 1 ${label}`, "- > 2 New", "3 > 3 Unchanged", "2 > - Deleted"],
-        ["2 ? 2"],
       ],
       [
         `${btl} on a sentence with one more word in the same place, ${other ? "behind another source" : "with nothing else changed"}`,
@@ -637,36 +598,31 @@ const edits: [name: string, before: string[], now: string[], expected: string[],
     "an Id. on a partly rewritten sentence, behind another source",
     ["Lamps glow. | Doe, Lamps 5 (1801).", "Oils burn in many shops. | Id. at 7.", "Wax melts. | Moss 7."],
     ["Lamps glow. | Roe, Glass 88 (1850).", "Oils often burn in the shops. | Id. at 7.", "Wax melts. | Moss 7."],
-    ["1 > 1 Changed", "- > 2 New", "3 > 3 Unchanged", "2 > - Deleted"],
-    ["2 ? 2"],
+    ["1 > 1 Changed", "2 > 2 Unsure", "3 > 3 Unchanged"],
   ],
   [
     "a full citation that moved to a new footnote, while its old footnote refers back to it",
     ["Lamps glow. | Jane Doe, Lamps 5 (1801).", "Wax melts. | Moss, Wax 7 (1805).", "Ice cracks. | Hale, Ice 9 (1807).", `Most courts reject this rule because it burdens small shops. | ${GLASS}`],
     ["Lamps glow. | Jane Doe, Lamps 5 (1801).", `Oils burn in shops. | ${GLASS}`, "Wax melts. | Moss, Wax 7 (1805).", "Ice cracks. | Hale, Ice 9 (1807).", "Many courts now reject the rule since it burdens every shop. | Roe, supra note 2, at 12."],
-    ["1 > 1 Unchanged", "- > 2 New", "2 > 3 Renumbered", "3 > 4 Renumbered", "- > 5 New", "4 > - Deleted"],
-    ["4 ? 5"],
+    ["1 > 1 Unchanged", "- > 2 New", "2 > 3 Renumbered", "3 > 4 Renumbered", "4 > 5 Unsure"],
   ],
   [
     "a full citation that moved to a later footnote, because the first one that had it is gone",
     ["Lamps glow. | Jane Doe, Lamps 5 (1801).", `Oils burn in shops. | ${GLASS}`, "Wax melts. | Moss, Wax 7 (1805).", "Ice cracks. | Hale, Ice 9 (1807).", "Most courts reject this rule because it burdens small shops. | Roe, supra note 2, at 12."],
     ["Lamps glow. | Jane Doe, Lamps 5 (1801).", "Wax melts. | Moss, Wax 7 (1805).", "Ice cracks. | Hale, Ice 9 (1807).", `Many courts now reject the rule since it burdens every shop. | ${GLASS}`],
-    ["1 > 1 Unchanged", "3 > 2 Renumbered", "4 > 3 Renumbered", "- > 4 New", "2 > - Deleted", "5 > - Deleted"],
-    ["5 ? 4"],
+    ["1 > 1 Unchanged", "3 > 2 Renumbered", "4 > 3 Renumbered", "5 > 4 Unsure", "2 > - Deleted"],
   ],
   [
     "a full citation in the place of its old footnote, which now comes later and refers back to it",
     ["Lamps glow. | Jane Doe, Lamps 5 (1801).", `Most courts reject this rule because it burdens small shops. | ${GLASS}`, "Wax melts. | Moss, Wax 7 (1805)."],
     ["Lamps glow. | Jane Doe, Lamps 5 (1801).", `Oils burn in shops. | ${GLASS}`, "Many courts now reject the rule since it burdens every shop. | Roe, supra note 2, at 12.", "Wax melts. | Moss, Wax 7 (1805)."],
-    ["1 > 1 Unchanged", "- > 2 New", "- > 3 New", "3 > 4 Renumbered", "2 > - Deleted"],
-    ["2 ? 3"],
+    ["1 > 1 Unchanged", "- > 2 New", "2 > 3 Unsure", "3 > 4 Renumbered"],
   ],
   [
     "a full citation on an unrelated sentence in another place, with nothing left of its old footnote",
     [`Oils burn in shops. | ${GLASS}`, "Wax melts. | Moss, Wax 7 (1805).", "Ice cracks. | Hale, Ice 9 (1807)."],
     ["Wax melts. | Moss, Wax 7 (1805).", "Ice cracks. | Hale, Ice 9 (1807).", `The senate rejected a treaty. | ${GLASS}`],
-    ["2 > 1 Renumbered", "3 > 2 Renumbered", "- > 3 New", "1 > - Deleted"],
-    ["1 ? 3"],
+    ["2 > 1 Renumbered", "3 > 2 Renumbered", "1 > 3 Unsure"],
   ],
   [
     "a full citation on a rewritten sentence in the same place",
@@ -678,37 +634,32 @@ const edits: [name: string, before: string[], now: string[], expected: string[],
     "a full citation on an unrelated sentence, beside an added footnote",
     ["Lamps glow. | Jane Doe, Lamps 5 (1801).", `Oils burn in shops. | ${GLASS}`, "Wax melts. | Moss, Wax 7 (1805)."],
     ["Lamps glow. | Jane Doe, Lamps 5 (1801).", `The senate rejected a treaty. | ${GLASS}`, "Ice cracks. | Hale, Ice 9 (1807).", "Wax melts. | Moss, Wax 7 (1805)."],
-    ["1 > 1 Unchanged", "- > 2 New", "- > 3 New", "3 > 4 Renumbered", "2 > - Deleted"],
-    ["2 ? 2"],
+    ["1 > 1 Unchanged", "2 > 2 Unsure", "- > 3 New", "3 > 4 Renumbered"],
   ],
   // Sentences of the same form are alike without being the same, so the words that differ have to tell.
   [
     "a full citation that moved to a new sentence of the same form, while its old footnote refers back to it",
     ["Lamps glow. | Jane Doe, Lamps 5 (1801).", "Wax melts. | Moss, Wax 7 (1805).", "Ice cracks. | Hale, Ice 9 (1807).", `The court held that the search of the car was lawful. | ${SMITH}`],
     ["Lamps glow. | Jane Doe, Lamps 5 (1801).", `The court held that the sale of the farm was void. | ${SMITH}`, "Wax melts. | Moss, Wax 7 (1805).", "Ice cracks. | Hale, Ice 9 (1807).", "The court held that a search of the car was lawful. | Smith, supra note 2, at 47."],
-    ["1 > 1 Unchanged", "- > 2 New", "2 > 3 Renumbered", "3 > 4 Renumbered", "- > 5 New", "4 > - Deleted"],
-    ["4 ? 5"],
+    ["1 > 1 Unchanged", "- > 2 New", "2 > 3 Renumbered", "3 > 4 Renumbered", "4 > 5 Unsure"],
   ],
   [
     "a full citation in the place of its old footnote, on a new sentence of the same form",
     ["Lamps glow. | Jane Doe, Lamps 5 (1801).", `The court held that the search of the car was lawful. | ${SMITH}`, "Wax melts. | Moss, Wax 7 (1805)."],
     ["Lamps glow. | Jane Doe, Lamps 5 (1801).", `The court held that the sale of the farm was void. | ${SMITH}`, "The court held that a search of the car was lawful. | Id. at 47.", "Wax melts. | Moss, Wax 7 (1805)."],
-    ["1 > 1 Unchanged", "- > 2 New", "- > 3 New", "3 > 4 Renumbered", "2 > - Deleted"],
-    ["2 ? 3"],
+    ["1 > 1 Unchanged", "- > 2 New", "2 > 3 Unsure", "3 > 4 Renumbered"],
   ],
   [
     "a full citation that moved to a later sentence of the same form, because the first one that had it is gone",
     ["Lamps glow. | Jane Doe, Lamps 5 (1801).", `The court held that the sale of the farm was void. | ${SMITH}`, "Wax melts. | Moss, Wax 7 (1805).", "Ice cracks. | Hale, Ice 9 (1807).", "The court held that the search of the car was lawful. | Smith, supra note 2, at 47."],
     ["Lamps glow. | Jane Doe, Lamps 5 (1801).", "Wax melts. | Moss, Wax 7 (1805).", "Ice cracks. | Hale, Ice 9 (1807).", `The court held that a search of the car was lawful. | ${SMITH}`],
-    ["1 > 1 Unchanged", "3 > 2 Renumbered", "4 > 3 Renumbered", "- > 4 New", "2 > - Deleted", "5 > - Deleted"],
-    ["5 ? 4"],
+    ["1 > 1 Unchanged", "3 > 2 Renumbered", "4 > 3 Renumbered", "5 > 4 Unsure", "2 > - Deleted"],
   ],
   [
     "a full citation that moved to a new sentence of the same form, while its old sentence lost that form",
     ["Lamps glow. | Jane Doe, Lamps 5 (1801).", `The court held that the search of the car was lawful. | ${SMITH}`, "Wax melts. | Moss, Wax 7 (1805)."],
     ["Lamps glow. | Jane Doe, Lamps 5 (1801).", `The court held that the sale of the farm was void. | ${SMITH}`, "The search of the car is lawful under the treaty. | Smith, supra note 2, at 47.", "Wax melts. | Moss, Wax 7 (1805)."],
-    ["1 > 1 Unchanged", "- > 2 New", "- > 3 New", "3 > 4 Renumbered", "2 > - Deleted"],
-    ["2 ? 3"],
+    ["1 > 1 Unchanged", "- > 2 New", "2 > 3 Unsure", "3 > 4 Renumbered"],
   ],
   [
     "a word changed in one of several sentences of the same form",
@@ -730,10 +681,9 @@ const edits: [name: string, before: string[], now: string[], expected: string[],
     ["1 > 1 Changed"],
   ],
 ];
-for (const [name, before, now, expected, pairs = []] of edits) {
+for (const [name, before, now, expected] of edits) {
   test(`edited: ${name}`, () => {
     expect(seen(footnotes(...before), footnotes(...now))).toEqual(expected);
-    expect(unsure(footnotes(...before), footnotes(...now))).toEqual(pairs);
   });
 }
 
@@ -775,9 +725,8 @@ test("the reasons for a match that isn't certain, and for what else changed", ()
     const { footnotes: compared, deleted } = compare(footnotes(...before), footnotes(...now), 1);
     return [...compared, ...deleted].map(({ change }) => `${change.label}: ${change.reason}`);
   };
-  expect(reasons(["Lamps glow. | Doe 5.", "Oils burn. | Id."], ["Lamps glow. | Doe 5.", "Wax melts. | Roe 6.", "Glass breaks. | Id."]).slice(2)).toEqual([
-    "New: Added, moved or edited in round 2. It may be old footnote 2, under “Deleted footnotes”",
-    "Deleted: Deleted, moved or edited in round 2. It may be footnote 3 of that round",
+  expect(reasons(["Lamps glow. | Doe 5.", "Most oils burn in shops. | Id."], ["Lamps glow. | Doe 5.", "Wax melts. | Roe 6.", "Some oils burn in stores. | Id."]).slice(2)).toEqual([
+    expect.stringContaining("Unsure: This may be old FN 2 rewritten or a new footnote"),
   ]);
   expect(reasons(["Lamps glow and dim. | Doe 5."], ["and dim. | Lamps glow and dim. | Doe 5."])).toEqual(["Changed: The ATL covers a different part of the sentence"]);
   expect(reasons(["Lamps glow. | Doe 5.", "Oils burn. | Id."], ["Lamps glow. | Roe 6.", "Oils burn. | Id."])[1]).toBe("Changed: “Id.” may refer to a different source now");
@@ -799,11 +748,13 @@ function checkAgainst({ before, now, key }: typeof invented) {
   footnotes.forEach(({ previous, change }, i) => {
     const answer = key.round2.footnotes[i]!;
     const at = `footnote ${answer.number}, ${change.label}: ${answer.change}`;
-    if (previous !== undefined) expect(answer.previous, at).toContain(before[previous]!.number);
+    const split = answer.splitFrom !== undefined || key.round2.footnotes.some(({ splitFrom }) => splitFrom === answer.previous[0] && splitFrom !== undefined);
+    if (change.label === "Unsure" && !split && answer.previous.length < 2) expect(answer.orUnsure?.previous ?? [], at).toContain(change.previousNumber);
+    if (previous !== undefined) expect(change.label === "Unsure" && answer.orUnsure ? answer.orUnsure.previous : answer.previous, at).toContain(before[previous]!.number);
     // Changed is the more cautious label. The others say that nothing has to be checked again.
     if (["Unchanged", "Renumbered", "Minor"].includes(change.label)) expect(change.label, at).toBe(answer.label);
     // One that was split or combined belongs to a later ticket.
-    const isOneToOne = answer.previous.length === 1 && !key.round2.footnotes.some(({ splitFrom }) => splitFrom === answer.previous[0]);
+    const isOneToOne = answer.previous.length === 1 && !split;
     if (isOneToOne && !answer.orUnsure && previous === undefined) missed.push(answer.number);
   });
   const found = deleted.map(({ previous }) => before[previous]!.number);
@@ -826,7 +777,7 @@ function checkSources({ before, now, key }: typeof invented) {
 }
 
 test("no source of the invented pair gets the proof of another one", () => {
-  expect(checkSources(invented)).toEqual({ all: 16, matched: 7, removed: 0, toPlace: 9, couldBePlaced: 5 });
+  expect(checkSources(invented)).toEqual({ all: 20, matched: 7, removed: 0, toPlace: 13, couldBePlaced: 7 });
 });
 
 test.describe("the full-length pair, made from the local article", () => {
@@ -839,7 +790,7 @@ test.describe("the full-length pair, made from the local article", () => {
   });
   test("no source gets the proof of another one", () => {
     const { round1, round2, key } = makeFullLengthPair(article!);
-    expect(checkSources({ before: readDraft(round1).footnotes, now: readDraft(round2).footnotes, key })).toEqual({ all: 516, matched: 496, removed: 0, toPlace: 20, couldBePlaced: 12 });
+    expect(checkSources({ before: readDraft(round1).footnotes, now: readDraft(round2).footnotes, key })).toEqual({ all: 518, matched: 496, removed: 0, toPlace: 22, couldBePlaced: 12 });
   });
 });
 
@@ -865,7 +816,8 @@ test("random edits give no wrong match, and most small edits are recognized", ()
   for (let seed = 1; seed <= 200; seed++) {
     const { before, now, truth } = makeRandomPair(seed);
     const { footnotes } = compare(before, now, 1);
-    const matches = footnotes.map(({ previous }) => previous);
+    // An Unsure entry is explicitly a guess, never a confident match.
+    const matches = footnotes.map(({ previous, change }) => change.label === "Unsure" ? undefined : previous);
     matches.forEach((b, n) => {
       const { previous, edit, isOnOtherSource } = truth[n]!;
       const count = (counts[edit] ??= { all: 0, matched: 0 });

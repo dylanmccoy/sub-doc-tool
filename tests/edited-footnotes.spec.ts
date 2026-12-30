@@ -192,17 +192,15 @@ test("the numbers in an old part of the BTL are from an earlier round, so they h
   expect(old!.fields["Old BTL part 1 of 1, round 1"]).toEqual(["See supra note 1."]);
 });
 
-test("an uncertain match keeps the old sourcing under the deleted footnotes, and both entries name the other", () => {
-  const before = editRow(round1("Most lamps in town glow at night. | Doe, Lamps 5 (1801).", OILS), 0, type("Notes", "Ask Ana"));
+test("Unsure keeps previous text, sourcing and finished sign-offs in the entry", () => {
+  const before = editRow(round1("Most lamps in town glow at night. | Doe, Lamps 5 (1801).", OILS), 0,
+    both(type("Notes", "Ask Ana"), prove("Page five"), sign("Ana Lark", "Oct 6, 2026")));
   const { subDoc } = next(before, "Many lamps in town glow at night. | Hale, Ice 88 (1807).", OILS);
-  const entries = readBack(subDoc);
-  expect(entries.map(({ heading }) => heading)).toEqual([
-    "FN 1   New   Added, moved or edited in round 2. It may be old footnote 1, under “Deleted footnotes”",
-    "FN 2   Unchanged   Nothing changed",
-    "Old FN 1   Deleted   Deleted, moved or edited in round 2. It may be footnote 1 of that round",
-  ]);
-  expect(entries[0]!.sources[0]!.proof[0]).toContain("look for its proof under “Deleted footnotes”");
-  expect(entries[2]!.fields.Notes).toEqual(["Ask Ana"]);
+  const entries = readBack(subDoc, { hasSourcing: true });
+  expect(entries.map(({ heading }) => heading)).toEqual([expect.stringContaining("FN 1   Unsure"), "FN 2   Unchanged   Nothing changed"]);
+  expect(entries[0]!.fields).toMatchObject({ "Previous ATL": ["Most lamps in town glow at night."], "Previous BTL": ["Doe, Lamps 5 (1801)."] });
+  expect(entries[0]!.sources.map(seen)).toContainEqual([expect.stringContaining("Doe, Lamps"), DONE, "Ask Ana", expect.stringContaining("Page five")]);
+  expect(entries[0]!.heading).toContain("Keep any old sourcing that still applies and delete the rest. Round 1 still has it");
   expect(readSubDoc(subDoc).outsideRows).toEqual([]);
 });
 
@@ -324,8 +322,8 @@ test("the sourcing of a full citation doesn't follow it to a new footnote", () =
     ICE, `The senate rejected a treaty. | ${glass}`, OILS, "Many courts now reject the rule since it burdens every shop. | Roe, supra note 2, at 12.",
   );
   expect(sourcesOf(subDoc, "FN 2").map(seen).join()).not.toMatch(/Di Reed|Ask Ana|Page 9/);
-  expect(sourcesOf(subDoc, "Old FN 3").map(seen).join()).toMatch(/Di Reed.*Ask Ana.*Page 9 says so/);
-  expect(readWords(subDoc).join("\n")).toContain("It may be old footnote 3");
+  expect(sourcesOf(subDoc, "FN 4 (was 3)").map(seen).join()).toMatch(/Di Reed.*Ask Ana.*Page 9 says so/);
+  expect(readBack(subDoc, { hasSourcing: true })[3]!.heading).toContain("Unsure");
 });
 
 test.describe("a BTL with the same words that may mean another source", () => {
@@ -384,7 +382,7 @@ test("the sourcing of a full citation doesn't follow it to a new sentence of the
   const { subDoc } = next(first, doe, `The court held that the sale of the farm was void. | ${smith}`, wax, ice, "The court held that a search of the car was lawful. | Smith, supra note 2, at 47.");
   const has = (heading: string) => JSON.stringify(sourcesOf(subDoc, heading).map(seen));
   expect(has("FN 2")).not.toMatch(/Di Reed|Page 47/);
-  expect(has("FN 5")).not.toMatch(/Di Reed|Page 47/);
-  expect(has("Old FN 4")).toMatch(/Di Reed.*Page 47 says so/);
+  expect(has("FN 5 (was 4)")).toMatch(/Di Reed.*Page 47 says so/);
+  expect(readBack(subDoc, { hasSourcing: true })[4]!.heading).toContain("Unsure");
   expect(findDamage(subDoc)).toEqual([]);
 });

@@ -83,8 +83,9 @@ class Matcher {
     ];
     while (rules.some((rule) => rule()));
     const [meant, means] = [new Meanings(this.before), new Meanings(this.now)];
-    const citesAnother = [...this.found].flatMap(([b, n]) => (this.before[b]!.btl === this.now[n]!.btl && !meanSame(meant.of(b), means.of(n)) ? [n] : []));
-    return { matches: this.found, possible: this.findPossible(), citesAnother: new Set(citesAnother) };
+    const possible = this.findPossible();
+    const citesAnother = [...this.found, ...possible].flatMap(([b, n]) => (this.before[b]!.btl === this.now[n]!.btl && !meanSame(meant.of(b), means.of(n)) ? [n] : []));
+    return { matches: this.found, possible, citesAnother: new Set(citesAnother) };
   }
 
   private match(before: number, now: number): void {
@@ -296,7 +297,8 @@ class Matcher {
     const score = ({ btl, text, telling }: Likeness & { telling: number }) => (text >= RELATED ? 1 + (text + 2 * telling) / 3 + btl / 10 : btl / 2);
     for (const { b, n, btl, text } of pairs.sort((one, other) => score(other) - score(one))) {
       if (possible.has(b) || used.has(n)) continue;
-      if (text < RELATED && !(btl >= 0.6 && (citesItself(this.before[b]!.btl) || this.isInSamePlace(b, n)))) continue;
+      // Position alone can't make an "Id." on unrelated words a candidate for carrying proof.
+      if (text < RELATED && !(btl >= 0.6 && standsAlone(this.before[b]!.btl) && citesItself(this.before[b]!.btl))) continue;
       possible.set(b, n);
       used.add(n);
     }
