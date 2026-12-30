@@ -65,7 +65,7 @@ export interface CommentPlace {
   /** What the previous sub doc calls it. */
   id: string;
   /** The field from the draft that it was in, if people hadn't changed that line, and the words there that it was on. */
-  on?: { sourceId: string; field: ToolField["key"]; start: number; words: string; /** It was also on something else. */ isPart: boolean };
+  on?: { sourceId: string; field: ToolField["key"]; start: number; words: string; /** It was also on something else. */ isPart: boolean; /** It started or ended inside a word. */ isInWord: boolean };
 }
 
 /** People split a row by leaving some of its part of the BTL in each new row. */

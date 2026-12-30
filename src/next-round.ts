@@ -89,7 +89,11 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
     const earlier = carryOld(old);
     const pointer = [EARLIER_PROOF, NEW_PROOF].find((words) => replaced.some(({ content }) => content.prompt === words));
     const prompt = [...toPlace, ...earlier].some(hasSourcing) ? EDITED_PROOF : (pointer ?? NO_PROOF);
-    const rows = now.map((text, i) => ({ ...text, id: newIds.source(), signOffs, content: { ...NO_CONTENT, prompt, marks: i === 0 ? marks.filter(fits) : [], comments: i === 0 ? comments : [] } }));
+    const rows = now.map((text, i) => {
+      const id = newIds.source();
+      const own = comments.map((one) => ({ ...one, on: { ...one.on!, sourceId: id } }));
+      return { ...text, id, signOffs, content: { ...NO_CONTENT, prompt, marks: i === 0 ? marks.filter(fits) : [], comments: i === 0 ? own : [] } };
+    });
     return [...rows, ...toPlace, ...earlier];
   };
   const carryAll = (sources: RecordedSource[], texts: FormattedText[], isChanged: boolean): EntrySource[] => {

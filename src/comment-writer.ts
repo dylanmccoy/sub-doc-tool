@@ -9,6 +9,7 @@ import type { RecordedComment } from "./record";
 import type { Span } from "./sentences";
 import { explanation, shorten, textOf, type StartedThread, type SubDocComments } from "./sub-doc-comments";
 import { RELATIONSHIPS, W } from "./word-file";
+import { cutsWord } from "./words";
 
 const MICROSOFT = "http://schemas.microsoft.com/office";
 const W14 = `${MICROSOFT}/word/2010/wordml`;
@@ -102,9 +103,11 @@ export class WrittenComments {
       const isHere = on?.field === field;
       const words = isHere ? on.words.trim() : "";
       const from = on ? on.start + on.words.length - on.words.trimStart().length : 0;
-      const first = text.indexOf(words);
+      const found: number[] = [];
+      // "burns" isn't in "sunburns".
+      if (words) for (let at = text.indexOf(words); at >= 0; at = text.indexOf(words, at + 1)) if (on!.isInWord || !cutsWord(text, at, words.length)) found.push(at);
       // Words that are there more than once could be the wrong ones.
-      const at = !words ? -1 : text.startsWith(words, from) ? from : text.indexOf(words, first + 1) < 0 ? first : -1;
+      const at = found.includes(from) ? from : found.length === 1 ? found[0]! : -1;
       const xml = this.startedOn(id, () => (isHere && (!words || at >= 0) ? on.isPart : true));
       return xml ? toAnchors(xml, at < 0 ? { start: 0, end: text.length } : { start: at, end: at + words.length }) : [];
     });

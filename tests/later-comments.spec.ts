@@ -270,6 +270,99 @@ test.describe("a comment that someone starts in the sub doc", () => {
     below.copy(below.find("tr", "page 5"));
     expect(ofPeople(next(below.save()).subDoc)).toEqual(["FN 1 ATL: -> Ana Lark: Because"]);
   });
+
+  test("on words of the BTL or the full sentence stays on them when the BTL changed", () => {
+    const sentence = p(t("Lamps glow"), fn(1), t(" at night."));
+    const first = createSubDoc({ draft: draftWith(sentence + OILS, NOTES) }).subDoc;
+    const said = sayIn(first, { text: "On BTL", on: "Wicks 6", after: "FN 1 ATL" }, { text: "On it all", on: "at night", after: "Full sentence" });
+    const draft = draftWith(sentence + OILS, { ...NOTES, 1: "See Doe, Oils 5 (1803); Roe, Wicks 6 (1804); Hale, Ice 9 (1807)." });
+    const { subDoc } = next(said, draft);
+    expect(ofPeople(subDoc).sort()).toEqual(["FN 1 BTL: Wicks 6 | Ana Lark: On BTL", "FN 1 Full sentence: at night | Ana Lark: On it all"]);
+    stays(subDoc, draft);
+  });
+
+  test("stays on the draft's words when someone typed on their line, and on the typed words if it is on those", () => {
+    const lineOf = (xml: string) => xml.replace(/Oil burns\.<\/w:t>(?!.*Oil burns\.<\/w:t>)/s, "$& ").replace(/(.*)Oil burns\./s, "$1Oil burns. (check the year)");
+    const edited = editEntries(one, lineOf);
+    const { subDoc } = next(sayIn(edited, { text: "Hm", on: "burns", after: "FN 2 ATL" }, { text: "Which?", on: "year", after: "FN 2 ATL" }));
+    expect(ofPeople(subDoc)).toEqual(["FN 2 BTL part 1 of 1: year | Ana Lark: Which?", "FN 2 ATL: burns | Ana Lark: Hm"]);
+    stays(subDoc);
+  });
+
+  test("isn't put on a part of another word", () => {
+    const said = sayIn(one, { text: "Hm", on: "burns", after: "FN 2 ATL" });
+    const { subDoc } = next(said, draftWith(LAMPS + p(t("Oil sunburns."), fn(2)) + WAX, NOTES, WHY));
+    expect(ofPeople(subDoc)[0]).toBe("FN 2 ATL: Oil sunburns. | Ana Lark: Hm");
+  });
+
+  test("stays with its entry when its row was deleted with a tracked change", () => {
+    const file = new CommentedFile(sayIn(one, { text: "Hm", on: "burns", after: "FN 2 ATL" }, { text: "Because", replyTo: "Why?" }));
+    for (const row of [file.find("tr", "Oil burns.", "FN 1 ATL"), file.find("tr", "Lamps", "FN 1")]) {
+      const w = row.namespaceURI!;
+      const settings = row.getElementsByTagNameNS(w, "trPr")[0]!;
+      const deletion = file.document.createElementNS(w, "w:del");
+      deletion.setAttributeNS(w, "w:id", "900");
+      deletion.setAttributeNS(w, "w:author", "Ana Lark");
+      settings.appendChild(deletion);
+    }
+    const { subDoc } = next(file.save());
+    expect(ofPeople(subDoc)).toEqual(["FN 1 ATL: -> Ana Lark: Because", "FN 2 ATL: Oil burns. | Ana Lark: Hm", "FN 2 ATL: -> sub-doc-tool: In round 1, this sub doc comment was on “burns”."]);
+    stays(subDoc);
+  });
+});
+
+test.describe("comments that look the same", () => {
+  const cite = (id: number, more: Partial<CommentToWrite> = {}) => comment(id, "Cite?", more);
+  const TWO = draftWith(p(on(1, t("Lamps")), t(" "), on(2, t("glow")), t(" now."), fn(1)) + OILS + WAX, NOTES, cite(1), cite(2));
+
+  test("keep their own answers", () => {
+    const file = new CommentedFile(createSubDoc({ draft: TWO }).subDoc);
+    file.say({ text: "Done", replyTo: "Cite?" });
+    // The answer goes from the first to the second.
+    const ids = file.save();
+    const extended = strFromU8(unzipSync(ids)["word/commentsExtended.xml"]!);
+    const paras = Array.from(extended.matchAll(/w15:paraId="(\w+)"/g), ([, id]) => id!);
+    const moved = editPart(ids, "word/commentsExtended.xml", (xml) => xml.replace(`w15:paraIdParent="${paras[0]}"`, `w15:paraIdParent="${paras[1]}"`));
+    const { subDoc } = next(moved, TWO);
+    const shown = readShownComments(subDoc);
+    expect(brief(subDoc)).toEqual(["FN 1 ATL: Lamps | Editor A: Cite?", "FN 1 ATL: glow | Editor A: Cite?", "FN 1 ATL: -> Ana Lark: Done"]);
+    expect(shown).toHaveLength(3);
+    // Without the second one in the draft, the answer isn't about the first.
+    const { subDoc: without } = next(moved, draftWith(p(on(1, t("Lamps")), t(" glow now."), fn(1)) + OILS + WAX, NOTES, cite(1)));
+    expect(brief(without).join("\n")).toContain("Someone answered an article comment that isn't on this footnote");
+  });
+
+  test("are each new or not, also without times", () => {
+    const undated = (draft: Uint8Array) => editPart(draft, "word/comments.xml", (xml) => xml.replace(/ w:date="[^"]*"/g, ""));
+    const only = draftWith(p(on(1, t("Lamps")), t(" glow now."), fn(1)) + OILS + WAX, NOTES, cite(1));
+    const more = draftWith(p(on(1, t("Lamps")), t(" glow now."), fn(1)) + p(on(2, t("Oil")), t(" burns."), fn(2)) + WAX, NOTES, cite(1), cite(2));
+    for (const change of [undated, (draft: Uint8Array) => draft]) {
+      const { subDoc, newComments } = next(createSubDoc({ draft: change(only) }).subDoc, change(more));
+      expect([newComments, listed(subDoc)]).toEqual([1, ["2 | New comment | Editor A | Cite?"]]);
+    }
+  });
+
+  test("without times, someone's own comment isn't taken for a copy of the article's, unless it is on a copy of the same words", () => {
+    const undated = (file: Uint8Array) => editPart(file, "word/comments.xml", (xml) => xml.replace(/ w:date="[^"]*"/g, "").replaceAll("Ana Lark", "Editor A"));
+    const draft = undated(DRAFT);
+    const plain = (file: Uint8Array) => editPart(undated(file), "word/commentsExtensible.xml", (xml) => xml.replace(/<w16cex:commentExtensible .*?\/>/g, ""));
+    const own = plain(sayIn(createSubDoc({ draft }).subDoc, { text: "Why?", on: "burns", after: "FN 2 ATL" }, { text: "Why?", replyTo: "Why?" }));
+    expect(brief(next(own, draft).subDoc)).toEqual(["FN 1 ATL: glow | Editor A: Why?", "FN 1 ATL: -> Editor A: Why?", "FN 2 ATL: burns | Editor A: Why?"]);
+    const file = new CommentedFile(createSubDoc({ draft }).subDoc);
+    file.copy(file.find("tr", "glow", "FN 1"));
+    expect(brief(next(file.save(), draft).subDoc)).toEqual(["FN 1 ATL: glow | Editor A: Why?"]);
+  });
+});
+
+test("a sub doc that says only which IDs its comments had still tells the copy of an article comment from someone's own", () => {
+  const { subDoc: made } = createSubDoc({ draft: DRAFT });
+  const older = editPart(made, "customXml/item1.xml", (xml) => xml.replace(/,"author":"Editor A","date":"[^"]*","text":"Why\?"/, ""));
+  expect(readSubDoc(older).record.comments).toEqual([{ id: "10000001", from: "article", articleIds: ["10000001"] }]);
+  const file = new CommentedFile(older);
+  file.copy(file.find("tr", "glow", "FN 1"));
+  expect(brief(next(file.save()).subDoc)).toEqual(["FN 1 ATL: glow | Editor A: Why?"]);
+  expect(brief(next(file.save(), PLAIN).subDoc)).toEqual([]);
+  expect(listed(next(older).subDoc)).toEqual(NONE_NEW(1));
 });
 
 test.describe("an answer in the sub doc to an article comment", () => {

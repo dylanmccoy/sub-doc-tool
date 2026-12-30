@@ -17,7 +17,7 @@ import { DONE, NOT_DONE, type SignOff } from "./sign-offs";
 import { Styles } from "./styles";
 import { commentMarks, readCommentedWords, sortComments, type Commented, type SubDocComments } from "./sub-doc-comments";
 import { attr, childElements, damaged, elements, findW, isW, valOf, W, WordFile } from "./word-file";
-import { findWords } from "./words";
+import { cutsWord, findWords } from "./words";
 
 export interface SubDoc {
   /** What the tool stored when it made the sub doc. */
@@ -115,6 +115,7 @@ export function readSubDoc(bytes: Uint8Array): SubDoc {
 function acceptWithComments(body: Element): Commented {
   const before = readCommentedWords(body, true);
   const onDeleted = new Set<string>();
+  const entryOf = new Map<string, string>();
   for (const { el, id } of commentMarks(body)) {
     let isInParagraph = true;
     let deletion: Element | undefined;
@@ -124,14 +125,34 @@ function acceptWithComments(body: Element): Commented {
       onDeleted.add(id);
       if (isInParagraph) deletion = above;
     }
-    if (!deletion) continue;
+    if (!deletion) {
+      const owner = onDeleted.has(id) ? entryAround(el, body) : undefined;
+      if (owner) entryOf.set(id, owner);
+      continue;
+    }
     const mark = body.ownerDocument!.createElementNS(W, "w:r");
     mark.appendChild(el);
     deletion.parentNode!.insertBefore(mark, deletion);
   }
   acceptChanges(body);
   const after = readCommentedWords(body);
-  return { wordsOf: (id) => after.get(id) || before.get(id) || "", onDeleted };
+  return { wordsOf: (id) => after.get(id) || before.get(id) || "", onDeleted, entryOf };
+}
+
+/** The footnote whose entry something is in, by the marker of its row, or by the last heading above it. */
+function entryAround(el: Element, body: Element): string | undefined {
+  for (let above = el.parentNode as Element; above !== body; above = above.parentNode as Element) {
+    if (!isW(above, "tr")) continue;
+    const [marker] = elements(above, "bookmarkStart").flatMap((one) => readMarkerName(attr(one, "name")) ?? []);
+    if (marker) return marker.footnoteId;
+  }
+  let found: string | undefined;
+  for (const one of elements(body, "*")) {
+    if (one === el) return found;
+    if (isW(one, "bookmarkStart")) found = readHeadingBookmark(attr(one, "name")) ?? found;
+    else if (isW(one, "p") && SECTIONS.some(({ title }) => title === oneLine(one.textContent ?? ""))) found = undefined;
+  }
+  return undefined;
 }
 
 /** Stands for something drawn, such as an arrow on a screenshot. */
@@ -282,7 +303,7 @@ class BodyReader {
       const isSame = from?.field === field && from.ids.sourceId === ids.sourceId;
       const words = started.words && content.text.slice(isSame ? from.at : 0, at);
       const isPart = !(end.text.slice(0, end.nameLength) + words).replace(/\s+/g, "").endsWith(started.words.replace(/\s+/g, ""));
-      return [{ id, on: { sourceId: ids.sourceId, field, start: isSame ? from.at : 0, words, isPart } }];
+      return [{ id, on: { sourceId: ids.sourceId, field, start: isSame ? from.at : 0, words, isPart, isInWord: cutsWord(content.text, isSame ? from.at : 0, words.length) } }];
     });
   }
 
