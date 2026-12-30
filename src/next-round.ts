@@ -60,7 +60,11 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
     });
   const divided = before.map(({ sources }) => divide(sources));
   const { footnotes: compared, deleted } = compare(before.map((one, i) => ({ ...one, sources: divided[i]!.map(({ source }) => source) })), footnotes, record.round, recordsColors(record));
-  const changedSources = new Set(compared.flatMap(({ change, previous }) => (previous !== undefined && change.label === "Changed" ? currentSources(before[previous]!.sources).map(({ id }) => id) : [])));
+  const changedSources = new Set(compared.flatMap(({ needsNewSignOffs, previous, sources: matched }) => {
+    if (previous === undefined || !matched) return [];
+    const oldSources = divided[previous]!;
+    return matched.sources.flatMap(({ previous: from }, i) => (from !== undefined && needsNewSignOffs[i] ? [oldSources[from]!.source.id] : []));
+  }));
   /** A row that was copied to another entry can be for that one, or still for the footnote whose text it shows. */
   const carryRows = (rows: AddedRow[], isEntryChanged: boolean) =>
     rows.map((row) => ({ ...row, content: { ...row.content, mustCheckProof: stillToCheck(row.content, row.signOffs) }, signOffs: askAgain(row.signOffs, isEntryChanged || row.shown.some(({ sourceId }) => changedSources.has(sourceId))) }));
@@ -83,12 +87,14 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
    * For a BTL that changed, or that may mean another source now. A source that it still cites keeps its row. The others get new rows, and
    * the old rows without a source stay below if they have anything in them.
    */
-  const replace = (recorded: RecordedSource[], old: OldSource[], { btl, formats }: Footnote, { sources: now, removed, meant }: SourceMatches): EntrySource[] => {
+  const replace = (recorded: RecordedSource[], old: OldSource[], { btl, formats }: Footnote, { sources: now, removed, meant }: SourceMatches, needsNewSignOffs: boolean[]): EntrySource[] => {
     // Work that nobody has started is also for the new rows, if everyone who has it has it for the whole footnote. Finished work from an
     // earlier round stays with the source that it was for.
     const shared = JOBS.filter((job) => {
-      const [first, ...others] = old.map(({ signOffs }) => JSON.stringify(lastAsked(signOffs, job)));
-      return others.every((one) => one === first) && !isWorkedOn(old[0]!.signOffs, job);
+      const first = lastAsked(old[0]!.signOffs, job);
+      if (first.length === 0) return false;
+      const key = JSON.stringify(first);
+      return old.slice(1).every(({ signOffs }) => JSON.stringify(lastAsked(signOffs, job)) === key) && !isWorkedOn(old[0]!.signOffs, job);
     });
     const signOffs = JOBS.flatMap((job) => (shared.includes(job) ? lastAsked(old[0]!.signOffs, job) : toSignOff(round, job, [])));
     // Only the first row shows the whole BTL. A mark on words that are gone goes with the part they were in.
@@ -142,11 +148,12 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
         const isOwnEdited = isEdited && !(part && newParts.get(part)?.words === part.words);
         return isOwnEdited && proof.some(({ rightSide, hasObjectOnLeft }) => rightSide.length > 0 || hasObjectOnLeft);
       };
+      const needsNew = needsNewSignOffs[i]!;
       return {
         text,
         formats,
         id: source.id,
-        signOffs: askAgain(own, true),
+        signOffs: askAgain(own, needsNew),
         content: {
           ...withNewPart(content),
           comments: i === 0 ? [...content.comments, ...movedComments.map((one) => ({ ...one, on: { ...one.on!, sourceId: source.id } }))] : content.comments,
@@ -154,14 +161,14 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
           prompt: content.prompt === EDITED_PROOF && !isAnyToPlace ? NO_PROOF : content.prompt,
           mustCheckProof: mustCheck(content, [content, ...added.filter((row) => !isPart(row)).map((row) => row.content)]) || stillToCheck(content, own),
         },
-        added: carryRows(added, true).map((row) => ({ ...row, content: { ...withNewPart(row.content), ...(isPart(row) && mustCheck(row.content) && { mustCheckProof: true }) } })),
+        added: carryRows(added, needsNew).map((row) => ({ ...row, content: { ...withNewPart(row.content), ...(isPart(row) && mustCheck(row.content) && { mustCheckProof: true }) } })),
       };
     });
     return [...rows, ...toPlace, ...earlier];
   };
-  const carryAll = (sources: RecordedSource[], texts: FormattedText[], isChanged: boolean): EntrySource[] => {
+  const carryAll = (sources: RecordedSource[], texts: FormattedText[], needsNew: boolean[]): EntrySource[] => {
     const old = carryOld(sources);
-    const current = currentSources(sources).map((source, i) => carry(source, texts[i]!, isChanged));
+    const current = currentSources(sources).map((source, i) => carry(source, texts[i]!, needsNew[i] ?? false));
     // Nothing is left to look at once someone placed all of it.
     if (!old.some(hasToBePlaced)) for (const { content } of current) if (content?.prompt === EDITED_PROOF) content.prompt = NO_PROOF;
     return [...current, ...old];
@@ -177,11 +184,11 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
     // The sign-offs have the names.
     cc: [],
     qc: [],
-    sources: carryAll(footnote.sources, footnote.sources.map(({ text, formats }) => ({ text, formats })), false),
+    sources: carryAll(footnote.sources, footnote.sources.map(({ text, formats }) => ({ text, formats })), footnote.sources.map(() => false)),
   });
 
   const current = footnotes.map((footnote, i): Entry => {
-    const { change, previous, citesAnother, sources: matches } = compared[i]!;
+    const { change, previous, citesAnother, sources: matches, needsNewSignOffs } = compared[i]!;
     const people = { cc: [], qc: [] };
     if (previous === undefined) {
       const sources = footnote.sources.map((source) => ({ ...source, id: newIds.source(), ...(subDoc.isRecordLost && { content: { ...NO_CONTENT, prompt: LOST_PROOF } }) }));
@@ -192,10 +199,10 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
       return { ...footnote, id: newIds.footnote(), change, ...people, sources };
     }
     const old = before[previous]!;
-    const isChanged = change.label === "Changed";
+    const isAllChanged = needsNewSignOffs.length > 0 && needsNewSignOffs.every(Boolean);
     const isSame = footnote.btl === old.btl && !citesAnother;
-    const sources = isSame ? carryAll(old.sources, divideLike(currentSources(old.sources), footnote), isChanged) : replace(old.sources, divided[previous]!, footnote, matches!);
-    return { ...footnote, ...carryAround(old, isChanged), id: old.id, change, ...people, sources };
+    const sources = isSame ? carryAll(old.sources, divideLike(currentSources(old.sources), footnote), needsNewSignOffs) : replace(old.sources, divided[previous]!, footnote, matches!, needsNewSignOffs);
+    return { ...footnote, ...carryAround(old, isAllChanged), id: old.id, change, ...people, sources };
   });
   const deletedEarlier = record.footnotes.filter(isDeleted).map((one) => carryDeleted(one));
   const entries = [
