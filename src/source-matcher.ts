@@ -44,12 +44,12 @@ interface Unit {
 
 /** What tells one work from another. */
 interface Work {
-  /** Its words, without pages and explanations. */
+  /** Its words, without explanations, and without a page that is certainly one. */
   words: string;
-  /** "12 f3d 45" for a case or an article. */
-  published?: string;
-  /** The names in front, such as the parties of a case or the author. */
-  names: string[];
+  /** What comes before its first comma, such as the parties of a case or the author. */
+  name: string;
+  /** For a case or an article that is cited in the usual way: "12 f3d 45", and the words between its name and that. */
+  published?: { at: string; title: string };
 }
 
 /** Words in the names of many cases, which don't tell one from another. */
@@ -65,66 +65,134 @@ const PUBLISHED =
 const FILE_NUMBER = /(?<!\p{L})nos?\.?\s*$/iu;
 const COURT_FILE = /^(?:civ|cv|crim|cr|misc|mc|adv|bankr|bk|ch|civil|criminal)\.?\s+(?:action\s+)?(?:nos?\.?\s+)?$/iu;
 
-function readPublished(citation: string): { volume: string; page?: string; at: number; end: number } | undefined {
-  const match = [...citation.matchAll(PUBLISHED)].find((one) => !FILE_NUMBER.test(citation.slice(0, one.index)) && !COURT_FILE.test(one[2]!));
-  // "5 Nov. 1802" is a date.
-  if (!match || !/\.|^\p{Lu}{2}/u.test(match[2]!) || /^(?:Jan|Feb|Mar|Apr|May|June?|July?|Aug|Sept?|Oct|Nov|Dec)\.?\s+$/.test(match[2]!)) return undefined;
-  const volume = `${match[1]} ${match[2]!.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")}`;
-  return { volume, page: match[3] || match[4] === "#" ? undefined : match[4], at: match.index, end: match.index + match[0].length };
+interface Published {
+  volume: string;
+  page?: string;
+  at: number;
+  end: number;
 }
+
+function allPublished(citation: string): Published[] {
+  return [...citation.matchAll(PUBLISHED)].flatMap((match) => {
+    const [whole, volume, reporter = "", isPinpoint, page] = match;
+    // "5 Nov. 1802" is a date.
+    const isReporter = /\.|^\p{Lu}{2}/u.test(reporter) && !/^(?:Jan|Feb|Mar|Apr|May|June?|July?|Aug|Sept?|Oct|Nov|Dec)\.?\s+$/.test(reporter);
+    if (!isReporter || FILE_NUMBER.test(citation.slice(0, match.index)) || COURT_FILE.test(reporter)) return [];
+    const name = `${volume} ${reporter.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")}`;
+    return [{ volume: name, page: isPinpoint || page === "#" ? undefined : page, at: match.index, end: match.index + whole.length }];
+  });
+}
+const readPublished = (citation: string): Published | undefined => allPublished(citation)[0];
 
 /** What a paper in a case is called. The brief and the reply in one case are cited with the same page of a reporter. */
 const PAPER =
   /(?<!\p{L})(?:briefs?|petitions?|transcripts?|tr|motions?|memorand(?:um|a)|complaints?|answers?|reply|replies|orders?|opinions?|op|slip|appendix|app|records?|affidavits?|declarations?|testimony|arguments?|exhibits?|depositions?|dep|indictments?|pleadings?|stipulations?|hearings?|judgments?|decrees?|amic(?:us|i))(?!\p{L})/iu;
-const isPaper = (citation: string) => PAPER.test(/(?<!\p{L})vs?\.\s|(?<!\p{L})in\s+re\s/iu.test(citation) ? citation : citation.split(",")[0]!);
+const VERSUS = /(?<!\p{L})vs?\.\s/iu;
+const nameOf = (citation: string) => citation.split(",")[0]!.trim();
+/** After its first page, a case or an article has only the pages cited and the court or year. Anything more can be another source. */
+const AFTER_PUBLISHED = /^(?:,\s+(?:at\s+)?\*?(?:#|\d[\d,]*(?:[–-]\d+)?)(?:\s+(?:&|and)\s+(?:#|\d+))?(?:\s+nn?\.\s*\d+)?)*(?:\s+\([^()]*(?:1[5-9]|20)\d\d\))?$/u;
+/** Before it, a number can tell which section or file is meant, and a small letter after a comma can start another source. */
+const NOT_ONLY_A_NAME = /[\d#§¶()]|,\s+\p{Ll}|\p{Ll}{4,}\.\s/u;
 
-const namesOf = (citation: string) => [...new Set(lettersOf(citation.split(",")[0]!).filter((word) => !COMMON_NAMES.has(word) && !COMMON_WORDS.has(word) && word !== "vs"))];
+function readWork(citation: string): Work["published"] {
+  const published = readPublished(citation);
+  if (!published?.page || !AFTER_PUBLISHED.test(citation.slice(published.end)) || CODE.test(citation)) return undefined;
+  const before = citation.slice(0, published.at);
+  if (NOT_ONLY_A_NAME.test(before) || PAPER.test(VERSUS.test(before) || /^in\s+re\s/i.test(before) ? before : nameOf(before))) return undefined;
+  return { at: `${published.volume} ${published.page}`, title: before.slice(nameOf(before).length).replace(/^[,\s]+|[,\s]+$/g, "").toLowerCase() };
+}
 
+/** In a code, the numbers are sections. */
+const CODE = /(?<!\p{L})(?:U\.?\s?S\.?\s?C|C\.?\s?F\.?\s?R|Code|Stat\.\s+Ann|Gen\.\s+(?:Stat|Laws)|Rev\.\s+Stat)(?!\p{L})/u;
 /** After one of these, a number tells which rule or report is meant: "Lamp Report 5 (1801)" isn't "Lamp Report 6 (1801)". */
 const NUMBERED_BY =
-  /(?:^|[\s.])(?:nos?|numbers?|vols?|volumes?|parts?|pts?|books?|bks?|chs?|chapters?|titles?|tits?|arts?|articles?|secs?|sections?|rules?|regs?|regulations?|orders?|reports?|reps?|acts?|laws?|bills?|cases?|dockets?|opinions?|ops?|circulars?|bulletins?|releases?|notices?|letters?|memos?|memorand(?:um|a)|directives?|resolutions?|res|docs?|documents?|exhibits?|exs?|appendix|apps?|tables?|figs?|figures?|forms?|series|ser|phases?|stages?|issues?|papers?|studies|study|tracts?|treat(?:y|ies)|decisions?|decs?|advisory|standards?|proposals?|propositions?|props?|annex(?:es)?|amendments?|amends?|schedules?|protocols?|measures?|initiatives?|questions?|clauses?|cls?|paragraphs?|paras?|items?|counts?|claims?|charts?|maps?|plates?|appendices|addend(?:um|a)|attachments?|versions?|editions?|drafts?|sessions?|congress|terms?|groups?|classes|class|districts?|wards?|routes?|episodes?|lectures?|lessons?|podcasts?|steps?|options?|tiers?|levels?|types?|categor(?:y|ies)|recommendations?|principles?|canons?|theses|thesis|sheets?|leaflets?|pamphlets?|dispatch(?:es)?|declarations?|conventions?|accords?|entr(?:y|ies)|box(?:es)?|folders?|reels?|§+|¶+)\.?$/iu;
-/** The page of a book: "Doe, Lamps 5 (1801)" or "Doe, Lamps 5, 7–9 (Lamp Press 1801)". */
-const BOOK_PAGE = /^(.*[\p{L}\p{N}.,”"’')])\s(\d{1,4}(?:[–-]\d+)?(?:,\s\d+(?:[–-]\d+)?)*)(\s\([^()]*(?:1[5-9]|20)\d\d\))$/u;
+  /(?:^|[\s.])(?:nos?|numbers?|vols?|volumes?|parts?|pts?|books?|bks?|chs?|chapters?|titles?|tits?|arts?|articles?|secs?|sections?|rules?|regs?|regulations?|orders?|reports?|reps?|acts?|laws?|bills?|cases?|dockets?|opinions?|ops?|circulars?|bulletins?|releases?|notices?|letters?|memos?|memorand(?:um|a)|directives?|resolutions?|res|docs?|documents?|exhibits?|exs?|appendix|apps?|tables?|figs?|figures?|forms?|series|ser|phases?|stages?|issues?|papers?|stud(?:y|ies)|tracts?|treat(?:y|ies)|decisions?|decs?|advisory|standards?|propos(?:al|ition)s?|annex(?:es)?|amendments?|schedules?|protocols?|measures?|questions?|clauses?|paragraphs?|items?|counts?|claims?|charts?|maps?|plates?|attachments?|versions?|editions?|drafts?|sessions?|congress|districts?|episodes?|lectures?|declarations?|conventions?|comments?|briefs?|briefings?|statements?|rulings?|proclamations?|participants?|interviews?|boxe?s?|folders?|§+|¶+)\.?$/iu;
+/** The page of a book: "Jane Doe, Lamps 5 (1801)" or "Doe, Lamps 5, 7–9 (2d ed. 1801)". */
+const BOOK_PAGE = /^(.*[\p{L}\p{N}.,”"’')])\s(\d{1,4}(?:[–-]\d+)?(?:,\s\d+(?:[–-]\d+)?)*)(\s\(([^()]*)(?:1[5-9]|20)\d\d\))$/u;
 
-/** A citation without the page of a book, which only looks like one. Two sources can't rest on this alone. */
+/** Words that are in the names of bodies, places and documents. A name with one isn't certainly a person's. */
+const NOT_A_PERSON = new Set(
+  (
+    "academy accord act acts administration affairs agency agreement alliance american amnesty archive archives article assembly association authority bank bar board british bulletin bureau cabinet canadian " +
+    "center centre chamber charter church circular city clinic coalition code college comment commerce commission committee community company conference congress constitution convention corp corporation council county " +
+    "court covenant daily declaration defense department district draft east economic education encyclopedia energy environmental europe european executive federal federation fire forum foundation french fund gazette " +
+    "general german global government great group guide handbook health herald high house human inc india institute institution international interview japan journal justice kingdom labor labour law league legal letter " +
+    "library london magazine manual memorandum mercantile ministry minutes model museum national nations network new news north office organization palace paris parish parliament party police policy post press project " +
+    "protocol public records reform register registry report republic research restatement review rights river royal rules saint school secretary security senate service social society south staff state states statement " +
+    "study supreme survey task tax testimony the times town trade treasury treaty tribune trust uniform union united universal university village washington west white women workers world york"
+  ).split(" "),
+);
+/** Whether a name is written like a person's: "Jane Doe", "J. Doe & Carl A. Moss". */
+function isPerson(name: string): boolean {
+  const words = name.replace(/,?\s+et\s+al\.?$/i, "").split(/\s+/).filter((word) => !/^(?:&|and|de|del|der|di|du|la|le|van|von)$/.test(word));
+  return words.length > 1 && words.length < 9 && words.every((word) => /^\p{Lu}[\p{L}.'’-]*$/u.test(word) && !NOT_A_PERSON.has(word.toLowerCase().replace(/\.$/, "")));
+}
+
+/**
+ * A citation without the page of a book. Only a person's book or one with an edition has a number that is certainly a page. Anything
+ * else can be one of a series, such as "Lamp Comment 12 (1999)", and then another number is another source.
+ */
 function withoutBookPage(citation: string): string {
-  const match = BOOK_PAGE.exec(citation);
-  if (!match || NUMBERED_BY.test(match[1]!.replace(/,$/, "")) || /^(?:1[5-9]|20)\d\d$/.test(match[2]!) || /§|¶|(?<!\p{L})vs?\.\s/u.test(match[1]!) || readPublished(citation)) return citation;
-  return `${match[1]} #${match[3]}`;
+  const [, before = "", page = "", end = "", publisher = ""] = BOOK_PAGE.exec(citation) ?? [];
+  const isBook = (isPerson(nameOf(before)) && before.includes(",")) || /(?<!\p{L})(?:eds?|edn|trans)\.\s/u.test(publisher);
+  if (!isBook || NUMBERED_BY.test(before.replace(/,$/, "")) || /^(?:1[5-9]|20)\d\d$/.test(page) || /§|¶|\)|\sat$/u.test(before) || VERSUS.test(before) || readPublished(citation)) return citation;
+  return `${before} #${end}`;
 }
 
 const toWork = (citation: string): Work => {
-  const published = readPublished(citation);
-  return {
-    words: withoutBookPage(withoutExplanation(citation)).toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, " "),
-    ...(published?.page && !isPaper(citation) && { published: `${published.volume} ${published.page}` }),
-    names: namesOf(citation),
-  };
+  const own = withoutExplanation(citation);
+  return { words: withoutBookPage(own).toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, " "), name: nameOf(own), published: readWork(own) };
 };
 
 const isWithin = (some: string[], others: string[]) => some.length > 0 && some.every((one) => others.includes(one));
+const isEitherWithin = (some: string[], others: string[]) => isWithin(some, others) || isWithin(others, some);
+/** The words of a name, for each side of a case. */
+const sidesOf = (name: string) => name.split(VERSUS).map((side) => lettersOf(side).filter((word) => !COMMON_WORDS.has(word) && !["et", "al", "inc", "co", "corp", "llc", "ltd"].includes(word)));
+const tellingNames = (name: string) => sidesOf(name).flat().filter((word) => !COMMON_NAMES.has(word));
 
-/** The same words, or the same first page in the same volume with a name that agrees. Several short cases can start on one page. */
-const isSameWork = (a: Work | undefined, b: Work | undefined) =>
-  a !== undefined && b !== undefined && (a.words === b.words || (a.published !== undefined && a.published === b.published && (isWithin(a.names, b.names) || isWithin(b.names, a.names))));
-
-/** Finds the full citation of a case that is cited as "Smith, 12 F.3d at 47", if only one in the round fits. */
-function findCase(citation: string, footnotes: Footnote[]): Work | undefined {
-  const { volume } = readPublished(citation)!;
-  const names = namesOf(citation);
-  const found = new Map<string, Work>();
-  for (const text of footnotes.flatMap(({ btl }) => splitAtSemicolons(btl))) {
-    const work = toWork(text.trim().replace(FIRST_SIGNAL, "").replace(/[.;\s]+$/, ""));
-    if (work.published?.startsWith(`${volume} `) && isWithin(names, work.names)) found.set(work.published, work);
-  }
-  return found.size === 1 ? [...found.values()][0] : undefined;
+/** Whether two names can be a longer and a shorter one of the same case or author. Several cases can start on one page. */
+function isSameName(a: string, b: string): boolean {
+  const [some, others] = [sidesOf(a), sidesOf(b)];
+  if (some.length === others.length) return some.every((side, i) => isEitherWithin(side, others[i]!));
+  const [short, sides] = some.length < others.length ? [some, others] : [others, some];
+  return short.length === 1 && short[0]!.some((word) => !COMMON_NAMES.has(word)) && sides.some((side) => isWithin(short[0]!, side));
 }
 
-function workOf(meaning: Meaning, footnotes: Footnote[]): Work | undefined {
-  const citation = fullCitation(meaning)?.words;
-  if (citation === undefined || POINTS_BACK.test(citation) || hasPlaceholder(citation)) return undefined;
+/** The same words, or the same first page in the same volume with a name and a title that agree. */
+const isSameWork = (a: Work | undefined, b: Work | undefined) =>
+  a !== undefined &&
+  b !== undefined &&
+  (a.words === b.words ||
+    (a.published !== undefined && a.published.at === b.published?.at && isSameName(a.name, b.name) && (a.published.title === b.published.title || !a.published.title || !b.published.title)));
+
+const cleaned = (text: string) => text.trim().replace(FIRST_SIGNAL, "").replace(/[.;\s]+$/, "");
+
+/** Whether a case is cited as "Smith, 12 F.3d at 47". */
+const isShortCase = (citation: string) => {
   const published = readPublished(citation);
-  return published && !published.page && /\sat\s+#/.test(citation.slice(published.at, published.end)) ? findCase(citation, footnotes) : toWork(citation);
+  return published !== undefined && !published.page && /\sat\s+[\d#][\d,]*$/.test(citation.slice(published.at, published.end));
+};
+
+/** Finds the full citation of such a case, if only one in the round fits. */
+function findCase(citation: string, footnotes: Footnote[]): Work | undefined {
+  const { volume } = readPublished(citation)!;
+  const names = tellingNames(nameOf(citation));
+  const found = footnotes.flatMap(({ btl }) => splitAtSemicolons(btl)).flatMap((text) => {
+    const pages = allPublished(text).filter((one) => one.page && one.volume === volume);
+    return pages.length > 0 && isWithin(names, lettersOf(text)) ? [{ pages, work: toWork(cleaned(text)) }] : [];
+  });
+  const isOne = new Set(found.flatMap(({ pages }) => pages.map(({ page }) => page))).size === 1;
+  return isOne ? found.find(({ work }) => work.published && isWithin(names, tellingNames(work.name)))?.work : undefined;
+}
+
+/** Whether a number that looks like a page can be a section, or part of a title such as "Lamps at 50 (2014)". */
+const mayNotBePage = (text: string) => CODE.test(text) || /[^,\s]\s+at\s+\d+\s+\([^()]*\d{4}\)/.test(text);
+
+function workOf(meaning: Meaning, footnotes: Footnote[]): Work | undefined {
+  const found = fullCitation(meaning);
+  const citation = found && mayNotBePage(found.written) ? found.written : found?.words;
+  if (citation === undefined || POINTS_BACK.test(citation) || hasPlaceholder(citation)) return undefined;
+  return isShortCase(citation) ? findCase(citation, footnotes) : toWork(citation);
 }
 
 /** The words that say what a source is about. The name of a reporter doesn't. */
@@ -136,20 +204,21 @@ function tellingWords(citation: string): string[] {
 }
 
 const yearOf = (citation: string) => /\([^()]*?((?:1[5-9]|20)\d\d)\)/.exec(citation)?.[1];
+const isCaseOrAuthored = ({ name, words }: Work) => !/§|¶/.test(words) && (VERSUS.test(name) || (isPerson(name) && words.length > name.length));
 
 /**
- * Whether two full citations can't be of one source. A law can be cited by its name or by its place in a code, so nothing is certain
- * about one. A case, an article or a book has a name that every citation of it shares.
+ * Whether two full citations can't be of one source. Only a case with two parties, or what a person wrote, has a name that every
+ * citation of it shares. A law or a treaty can be cited by its name, its short name, or its place in any of several series.
  */
 function areOthers(a: Work, b: Work): boolean {
-  if ([a, b].some(({ words, published }) => /§|¶/.test(words) || (!published && yearOf(words) === undefined))) return false;
+  if (![a, b].every((one) => isCaseOrAuthored(one) && (one.published || yearOf(one.words)))) return false;
   if (tellingWords(a.words).some((word) => tellingWords(b.words).includes(word))) return false;
-  return a.published !== undefined && b.published !== undefined ? a.published !== b.published : yearOf(a.words) !== yearOf(b.words);
+  return a.published !== undefined && b.published !== undefined ? a.published.at !== b.published.at : yearOf(a.words) !== yearOf(b.words);
 }
 
 /** The same for two texts alone, when nothing shows what an "Id." in them means. */
 export function mayCiteSame(before: string, now: string): boolean {
-  const [some, others] = [before, now].map((text) => splitAtSemicolons(text).map((one) => one.trim().replace(FIRST_SIGNAL, "").replace(/[.;\s]+$/, "")));
+  const [some, others] = [before, now].map((text) => splitAtSemicolons(text).map(cleaned));
   return some!.some((one) => others!.some((other) => ![one, other].every((text) => citesItself(text) && !/(?<!\p{L})(?:id|ibid|supra|infra|notes?|nn?)(?!\p{L})/iu.test(text)) || !areOthers(toWork(one), toWork(other))));
 }
 
@@ -161,17 +230,24 @@ export function mayHaveAdded(source: string, before: string, now: string): boole
 }
 
 const plain = (text: string) => text.trim().replace(/[.;\s]+$/, "").replace(/\s+/g, " ").toLowerCase();
-const withoutSignal = (text: string) => plain(text.trim().replace(FIRST_SIGNAL, ""));
+const withoutSignal = (text: string) => plain(cleaned(text));
 
 /** Whether nothing can show what a text refers to. Then the same words can mean another source. */
-const isUnclear = (text: string) => hasPlaceholder(text) || POINTS_BACK.test(text.trim());
+const isUnclear = ({ text, meaning }: Unit) => hasPlaceholder(text) || POINTS_BACK.test(text.trim()) || meaning.isUnclear === true;
+
+/** Whether the same words of a case in its short form lead to the same case. The page can't show that. */
+const isSameShortCase = (before: Unit, now: Unit) => !isShortCase(cleaned(now.text)) || (before.work === undefined && now.work === undefined) || isSameWork(before.work, now.work);
 
 /** Ways for two units to cite the same source, the surest first. The last one is for another form, such as "Id." for a full citation. */
 const SAME: ((before: Unit, now: Unit) => boolean)[] = [
-  (before, now) => plain(before.text) === plain(now.text) && isSame(before.meaning, now.meaning),
-  (before, now) => withoutSignal(numberless(before.text)) === withoutSignal(numberless(now.text)) && isSame(before.meaning, now.meaning),
-  // With another page, "Doe, supra note 1" can mean the other one of two works by Doe in that note.
-  (before, now) => before.meaning.words === now.meaning.words && isSame(before.meaning, now.meaning) && (!isReference(now) || isSameWork(before.work, now.work)),
+  (before, now) => plain(before.text) === plain(now.text) && isSame(before.meaning, now.meaning) && isSameShortCase(before, now),
+  (before, now) => withoutSignal(numberless(before.text)) === withoutSignal(numberless(now.text)) && isSame(before.meaning, now.meaning) && isSameShortCase(before, now),
+  // With another page, "Doe, supra note 1" can mean the other one of two works by Doe in that note, and "Smith, 12 F.3d at 5" another case.
+  (before, now) =>
+    before.meaning.words === now.meaning.words &&
+    isSame(before.meaning, now.meaning) &&
+    !mayNotBePage(now.text) &&
+    ((!isReference(now) && !isShortCase(cleaned(now.text))) || isSameWork(before.work, now.work)),
   (before, now) => hasSameForm(before, now) && isSameWork(before.work, now.work),
   (before, now) => !hasSameForm(before, now) && isSameWork(before.work, now.work),
 ];
@@ -188,7 +264,10 @@ function unitsOf({ footnotes, meanings, place, sources }: Cited): Unit[] {
     }),
   );
   const cited = meanings.ofParts(place, units.map(({ text }) => text));
-  return units.map((unit, i) => ({ ...unit, meaning: cited[i]!, work: isUnclear(unit.text) ? undefined : workOf(cited[i]!, footnotes) }));
+  return units.map((unit, i) => {
+    const read = { ...unit, meaning: cited[i]! };
+    return { ...read, work: isUnclear(read) ? undefined : workOf(read.meaning, footnotes) };
+  });
 }
 
 /** Pairs the units that cite the same source, by their places. When a unit could be any of several, it has no pair. */
@@ -198,7 +277,7 @@ function pairUnits(before: Unit[], now: Unit[]): Map<number, { was: number; isEd
   SAME.forEach((isPair, level) => {
     const isLast = level === SAME.length - 1;
     const partners = (one: Unit, others: Unit[], isFree: (i: number) => boolean, test: (one: Unit, other: Unit) => boolean) =>
-      others.flatMap((other, i) => (!isUnclear(one.text) && !isUnclear(other.text) && isFree(i) && test(one, other) ? [i] : []));
+      others.flatMap((other, i) => (!isUnclear(one) && !isUnclear(other) && isFree(i) && test(one, other) ? [i] : []));
     // A unit of the same form that already has a pair still makes the others uncertain: two pages of one book, and then two others.
     const wasOf = now.map((unit) => partners(unit, before, (b) => !isLast || !used.has(b), (n, b) => isPair(b, n)));
     const isOf = before.map((unit) => partners(unit, now, (n) => !isLast || !pairs.has(n), isPair));

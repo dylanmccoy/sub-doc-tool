@@ -172,6 +172,21 @@ test.describe("rows that people split", () => {
     expect([warnings, rowsOf(subDoc)]).toEqual([[], [`${ROE}; | ROE`, `${MOSS.replace("7", "8")}. | CHECK | MOSS`]]);
   });
 
+  test("when people split a comparison, only the row whose words changed has proof to check", () => {
+    const COMPARE = `Compare ${SMITH}, with ${DOE}.`;
+    const only = (words: string) => (row: string) => row.replace(/(BTL part 1 of 1.*?)Compare [^<]*/s, `$1${words}`);
+    const signed = sign("Ana", "Oct 6, 2026");
+    let subDoc = editRow(round1(lamps(COMPARE)), 0, (row) => signed(prove("SMITH")(only(`Compare ${SMITH},`)(row))) + signed(prove("DOE")(withoutBookmarks(only(`with ${DOE}.`)(row)))));
+    for (const file of [lamps(COMPARE.replace("9 (", "12 (")), lamps(COMPARE.replace("9 (", "12 ("))]) {
+      subDoc = next(subDoc, file).subDoc;
+      expect(sourcesOf(subDoc).map(({ proof }) => proof.map((line) => NAMES.get(line) ?? line))).toEqual([["SMITH"], ["CHECK", "DOE"]]);
+      expect(findDamage(subDoc)).toEqual([]);
+    }
+    const other = next(subDoc, lamps(`Compare ${SMITH}, with ${MOSS}.`));
+    expect(other.warnings.join()).toContain("someone has to move their earlier sourcing to the right source: FN 1.");
+    expect(sourcesOf(other.subDoc)[0]!.proof.filter((line) => /SMITH|DOE/.test(line))).toEqual([]);
+  });
+
   test("a citation cut in the middle stays whole, and nothing is lost", () => {
     const [first, rest] = [ROE.slice(0, 12), `${ROE.slice(12)}; ${MOSS}.`];
     const before = editRow(round1(LIST), 0, (row) => prove("ONE")(only(first)(row)) + prove("TWO")(withoutBookmarks(only(rest)(row))));

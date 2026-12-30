@@ -50,7 +50,7 @@ export const withoutPages = (btl: string) => numberless(btl).replace(PAGE, "#");
 
 /** What an author can add at the end to explain a citation, such as "(holding that lamps are goods)" or "(emphasis added)". */
 const EXPLANATION =
-  /\s+\((?!forthcoming|pending)(?:\p{Ll}+ing|emphasis|citations?|alterations?|internal|footnotes?|on\s+file|per\s+curiam|en\s+banc)(?!\p{L})(?:[^()]|\([^()]*\))*\)$/u;
+  /\s+\((?:(?:holding|finding|quoting|citing|discussing|arguing|explaining|noting|describing|stating|observing|concluding|rejecting|collecting|reporting|emphasizing|suggesting|applying|interpreting|recognizing|upholding|analyzing|examining|summarizing|comparing|criticizing|providing|requiring|defining|listing|showing|asserting|claiming|declining|dismissing|affirming|reversing|vacating|remanding|overruling|adopting|extending|limiting|distinguishing|detailing|documenting|reviewing|surveying|tracing|calling|allowing|permitting|prohibiting|barring|granting|denying|striking|outlining|highlighting|identifying|acknowledging|reasoning|ruling|deciding|declaring|recounting|mentioning|proposing|recommending|advocating|defending|questioning|warning)|emphasis|citations?|alterations?|internal|footnotes?|on\s+file|per\s+curiam|en\s+banc)(?!\p{L})(?:[^()]|\([^()]*\))*\)$/u;
 
 /** A citation without the explanations at its end. */
 export function withoutExplanation(citation: string): string {

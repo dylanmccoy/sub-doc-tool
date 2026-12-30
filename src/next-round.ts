@@ -45,7 +45,7 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
   const changedSources = new Set(compared.flatMap(({ change, previous }) => (previous !== undefined && change.label === "Changed" ? currentSources(before[previous]!.sources).map(({ id }) => id) : [])));
   /** A row that was copied to another entry can be for that one, or still for the footnote whose text it shows. */
   const carryRows = (rows: AddedRow[], isEntryChanged: boolean) =>
-    rows.map((row) => ({ ...row, signOffs: askAgain(row.signOffs, isEntryChanged || row.shown.some(({ sourceId }) => changedSources.has(sourceId))) }));
+    rows.map((row) => ({ ...row, content: { ...row.content, mustCheckProof: stillToCheck(row.content, row.signOffs) }, signOffs: askAgain(row.signOffs, isEntryChanged || row.shown.some(({ sourceId }) => changedSources.has(sourceId))) }));
   const carry = (source: RecordedSource, text: FormattedText, isChanged: boolean): EntrySource => {
     const { signOffs, content, added } = carryOver.contentOf(source);
     return { ...text, id: source.id, content: { ...content, mustCheckProof: stillToCheck(content, signOffs) }, signOffs: askAgain(signOffs, isChanged), added: carryRows(added, isChanged) };
@@ -92,7 +92,7 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
           ...(meant.has(i) && { meant: meant.get(i)! }),
           signOffs: signOffs.filter(({ job }) => !shared.includes(job)),
           content: { ...content, marks: marksOf(i), mustCheckProof: false },
-          added: carryRows(added, false),
+          added: carryRows(added, false).map((row) => ({ ...row, content: { ...row.content, mustCheckProof: false } })),
         }];
       })
       .filter(isNeeded);
@@ -106,7 +106,13 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
       const wholeMarks = i === 0 ? marks.filter(fits) : [];
       if (previous === undefined) return { text, formats, id: newIds.source(), signOffs, content: { ...NO_CONTENT, prompt, marks: wholeMarks } };
       const { source, signOffs: own, content, added } = old[previous]!;
-      const hasProof = [content, ...added.map((row) => row.content)].some(({ rightSide, hasObjectOnLeft }) => rightSide.length > 0 || hasObjectOnLeft);
+      // People can split a citation over rows. Only the rows whose own words changed have proof to check.
+      const isPart = (row: AddedRow) => row.content.parts.some(({ sourceId }) => sourceId === source.id);
+      const mustCheck = (own: RowContent, proof = [own]) => {
+        const part = own.parts.find(({ sourceId }) => sourceId === source.id);
+        const isOwnEdited = isEdited && !(part && text.startsWith(part.words, part.start));
+        return isOwnEdited && proof.some(({ rightSide, hasObjectOnLeft }) => rightSide.length > 0 || hasObjectOnLeft);
+      };
       return {
         text,
         formats,
@@ -116,9 +122,9 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
           ...content,
           marks: [...marksOf(previous).flatMap((mark) => (mark.field === "BTL part" ? keepMark(mark, source.text, text) : [mark])), ...wholeMarks],
           prompt: content.prompt === EDITED_PROOF && !isAnyToPlace ? NO_PROOF : content.prompt,
-          mustCheckProof: hasProof && (isEdited || stillToCheck(content, own)),
+          mustCheckProof: mustCheck(content, [content, ...added.filter((row) => !isPart(row)).map((row) => row.content)]) || stillToCheck(content, own),
         },
-        added: carryRows(added, true),
+        added: carryRows(added, true).map((row) => (isPart(row) && mustCheck(row.content) ? { ...row, content: { ...row.content, mustCheckProof: true } } : row)),
       };
     });
     return [...rows, ...toPlace, ...earlier];

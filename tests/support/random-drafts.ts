@@ -49,6 +49,8 @@ export interface RandomPair {
 
 /** From here on, a source is a different one that looks like the source with this much less. */
 const SIMILAR = 1000;
+/** From here on, only one number or name tells a source from the next ones: a comment in a series, a section of a law, or a case on one page with others. */
+const SERIAL = 2000;
 
 /** With several sources, most footnotes have up to four, some of which look alike, and more of the edits are about them. */
 export function makeRandomPair(seed: number, size = 40, hasSeveral = false): RandomPair {
@@ -60,6 +62,11 @@ export function makeRandomPair(seed: number, size = 40, hasSeveral = false): Ran
 
   /** The same source always has the same words. The numbers are different for each, because a year and a page alone prove nothing. */
   const fullCitation = (source: number, page: number): string => {
+    if (source >= SERIAL) {
+      const [kind, nth] = [source % 3, Math.floor((source - SERIAL) / 3)];
+      if (kind === 0) return `Smith v. ${NAMES[nth % NAMES.length]}, 500 U.S. 901 (1991)`;
+      return kind === 1 ? `General Primer ${12 + nth} (1975)` : `Clean Lamp Act, Pub. L. No. 94-5, § ${3 + nth}, 90 Stat. 45, ${46 + page} (1976)`;
+    }
     if (source >= SIMILAR) {
       const like = fullCitation(source - SIMILAR, page);
       const [volume, first] = [10 + source - SIMILAR, 100 + (source - SIMILAR) * 13];
@@ -85,8 +92,8 @@ export function makeRandomPair(seed: number, size = 40, hasSeveral = false): Ran
     return Array.from({ length: 5 + below(9) }, (_, i) => pick(i % 4 === 0 ? SMALL_WORDS : WORDS));
   };
   /** Few sources, so that many are cited again. */
-  const cite = (): Cite => ({ source: below(size * 0.6), page: 1 + below(60) });
-  const similar = ({ source }: Cite): Cite => ({ source: source >= SIMILAR ? source - SIMILAR : source + SIMILAR, page: 1 + below(60) });
+  const cite = (): Cite => ({ source: hasSeveral && random() < 0.2 ? SERIAL + below(18) : below(size * 0.6), page: 1 + below(60) });
+  const similar = ({ source }: Cite): Cite => ({ source: source >= SERIAL ? source + (source < SERIAL + 15 ? 3 : -3) : source >= SIMILAR ? source - SIMILAR : source + SIMILAR, page: 1 + below(60) });
   const newOne = (previous?: One): One => {
     const kind = random();
     const id = ids++;
@@ -97,6 +104,7 @@ export function makeRandomPair(seed: number, size = 40, hasSeveral = false): Ran
     if (hasSeveral && !one.aside) {
       while (random() < 0.6 && one.cites.length < 4) one.cites.push(random() < 0.25 ? similar(one.cites[0]!) : cite());
       if (random() < 0.7) one.signal = pick(["See", "See, e.g.,", "But see"]);
+      if (one.cites.length > 1 && random() < 0.15) one.signal = "Compare";
     }
     return one;
   };
@@ -116,7 +124,7 @@ export function makeRandomPair(seed: number, size = 40, hasSeveral = false): Ran
         if (first === undefined) firstIn.set(source, i + 1);
         last = source;
         meaning.push(source);
-        if (first === undefined) return fullCitation(source, page);
+        if (first === undefined || source >= SERIAL) return fullCitation(source, page);
         // With two works by one name in that note, an author adds the title or the other party.
         const isAlone = !hasSeveral || all[first - 1]!.cites.filter((other) => shortName(other.source) === shortName(source)).length === 1;
         const title = isAlone ? "" : `, ${/, (?!\d)([^,]+?)(?: \d+ \(|, )/.exec(fullCitation(source, page))?.[1] ?? fullCitation(source, page).split(",")[0]}`;
@@ -124,11 +132,13 @@ export function makeRandomPair(seed: number, size = 40, hasSeveral = false): Ran
       });
       if (one.aside) last = undefined;
       const signal = one.signal ? `${one.signal} ` : "";
-      const btl = one.aside ?? `${signal}${parts.join("; ").replace(/\.$/, "")}.`;
+      // Then no semicolon shows where a source ends.
+      const between = one.signal === "Compare" ? ", with " : "; ";
+      const btl = one.aside ?? `${signal}${parts.join(between).replace(/\.$/, "")}.`;
       let at = 0;
       const cited = one.aside ? [] : parts.map((part, k) => {
         const start = at;
-        at += part.length + (k === 0 ? signal.length : 0) + 2;
+        at += part.length + (k === 0 ? signal.length : 0) + between.length;
         return { start, end: Math.min(at, btl.length), source: meaning[k]! };
       });
       const atl = one.words.join(" ");

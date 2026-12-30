@@ -17,6 +17,7 @@ const LAMPS = "Lamps glow. | See Doe, Oils 5 (1803); Roe, Wicks 6 (1804).";
 const EDITED = "Lamps glow. | See Doe, Old Oils 5 (1803); Roe, New Wicks 6 (1804).";
 const AGAIN = "Lamps glow. | See Doe, Older Oils 5 (1803); Roe, Newer Wicks 6 (1804).";
 const OILS = "Oils burn. | Moss, Tar 7 (1805).";
+const LAMPS_AT_5 = "Lamps glow. | Jane Doe, Lamps, 5 Inv. L. Rev. 4, 5 (1801).";
 const ICE = "Ice cracks. | Hale, Ice 9 (1807).";
 
 /** Rows 0 and 1 are the sources of FN 1. Row 2 is FN 2. */
@@ -274,6 +275,8 @@ test("the new rows of a footnote that was new point to the rows below that someo
 test("a sub doc without old parts can still be read by the version that doesn't know them", () => {
   expect(readSubDoc(next(round1(), EDITED, OILS).subDoc).record.format).toBe(1);
   expect(readSubDoc(next(editRow(round1(), 0, type("Notes", "Ask Ana")), EDITED, OILS).subDoc).record.format).toBe(2);
+  // One with proof to check, which older versions would take for something typed.
+  expect(readSubDoc(next(editRow(round1(LAMPS_AT_5, OILS), 0, prove("Page 5")), LAMPS_AT_5.replace("4, 5", "4, 6"), OILS).subDoc).record.format).toBe(3);
 });
 
 test("every image and note of the sub doc that was edited in Word is still there when every BTL changes twice", () => {

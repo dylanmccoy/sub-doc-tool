@@ -826,7 +826,7 @@ function checkSources({ before, now, key }: typeof invented) {
 }
 
 test("no source of the invented pair gets the proof of another one", () => {
-  expect(checkSources(invented)).toEqual({ all: 16, matched: 8, removed: 1, toPlace: 7, couldBePlaced: 4 });
+  expect(checkSources(invented)).toEqual({ all: 16, matched: 7, removed: 0, toPlace: 9, couldBePlaced: 5 });
 });
 
 test.describe("the full-length pair, made from the local article", () => {

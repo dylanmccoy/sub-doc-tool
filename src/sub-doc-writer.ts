@@ -309,7 +309,7 @@ export function writeSubDoc(entries: Entry[], settings: SubDocSettings = {}, rou
     footnotes: entries.map(footnoteRecord),
     ...(previous?.unplacedScreenshots.length && { unplacedScreenshots: previous.unplacedScreenshots }),
     ...(comments.record.length > 0 && { comments: comments.record }),
-  });
+  }, entries.some((one) => [...one.sources, ...addedRowsOf(one)].some(({ content }) => content?.mustCheckProof)));
   const commentParts = comments.parts();
   const parts: Record<string, string> = {
     "[Content_Types].xml": `<Types xmlns="${PACKAGE}/content-types">
