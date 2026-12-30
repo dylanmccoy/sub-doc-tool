@@ -48,6 +48,16 @@ const PAGE = new RegExp(`(?<=(?<!\\p{L})at\\s|#,\\s|#\\)\\s|\\(\\p{Lu}[^()]*\\d\
 /** A BTL without its pages and the numbers of the footnotes it refers to. */
 export const withoutPages = (btl: string) => numberless(btl).replace(PAGE, "#");
 
+/** What an author can add at the end to explain a citation, such as "(holding that lamps are goods)" or "(emphasis added)". */
+const EXPLANATION =
+  /\s+\((?:(?:holding|finding|quoting|citing|discussing|arguing|explaining|noting|describing|stating|observing|concluding|rejecting|collecting|reporting|emphasizing|suggesting|applying|interpreting|recognizing|upholding|analyzing|examining|summarizing|comparing|criticizing|providing|requiring|defining|listing|showing|asserting|claiming|declining|dismissing|affirming|reversing|vacating|remanding|overruling|adopting|extending|limiting|distinguishing|detailing|documenting|reviewing|surveying|tracing|calling|allowing|permitting|prohibiting|barring|granting|denying|striking|outlining|highlighting|identifying|acknowledging|reasoning|ruling|deciding|declaring|recounting|mentioning|proposing|recommending|advocating|defending|questioning|warning)|emphasis|citations?|alterations?|internal|footnotes?|on\s+file|per\s+curiam|en\s+banc)(?!\p{L})(?:[^()]|\([^()]*\))*\)$/u;
+
+/** A citation without the explanations at its end. */
+export function withoutExplanation(citation: string): string {
+  const left = citation.replace(EXPLANATION, "");
+  return left === citation ? citation : withoutExplanation(left);
+}
+
 /** Where a citation can start or end: at a semicolon, at either end of the BTL, or at a sentence that starts with a signal. */
 const STARTS = new RegExp(`(?:^|;\\s+)(?:${SIGNAL})?$|\\.\\s+${SIGNAL}$`, "iu");
 const ENDS = new RegExp(`^(?:\\.?\\s*$|\\.?;|\\.\\s+${SIGNAL})`, "iu");
@@ -76,7 +86,7 @@ export function citesSame(a: string, b: string): boolean {
 }
 
 /** Words that any sentence can have. */
-const COMMON_WORDS = new Set("a an and any are as at be been but by for from had has have if in into is it its may no not of on or so such than that the their these this those to under was were which who will with would".split(" "));
+export const COMMON_WORDS = new Set("a an and any are as at be been but by for from had has have if in into is it its may no not of on or so such than that the their these this those to under was were which who will with would".split(" "));
 
 const tellingWords = (text: string) => wordsOf(numberless(text)).filter((word) => !COMMON_WORDS.has(word));
 

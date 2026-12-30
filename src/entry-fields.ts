@@ -26,8 +26,12 @@ const EARLIER_TO_PLACE =
   "Someone has to place this. It was added for what this footnote cited in an earlier round. Move what still fits to the row of the right source, and leave the rest here.";
 /** In such a row when it only shows who had the old part, or what a copy of the row is about. */
 export const NOTHING_TO_PLACE = "This row is for what this footnote cited in an earlier round. It has nothing that someone has to place.";
+/** In such a row when the footnote certainly doesn't cite its source any more. */
+export const NOT_CITED = "This source is no longer cited in this footnote. Its sourcing from an earlier round stays here, and nobody has to place it.";
 /** What an old part's row says first. */
-export const OLD_PROMPTS = [TO_PLACE, EARLIER_TO_PLACE, NOTHING_TO_PLACE];
+export const OLD_PROMPTS = [TO_PLACE, EARLIER_TO_PLACE, NOTHING_TO_PLACE, NOT_CITED];
+/** Beside the proof of a source whose citation changed, such as its page. */
+export const CHECK_PROOF = "This part of the BTL changed after this proof was added. Check that the proof still fits, and then delete this line.";
 export const DELETED_PROOF = "This row had no screenshot when the footnote was deleted.";
 /** For a source whose row was deleted, or merged with another. */
 export const MISSING_PROOF =
@@ -80,6 +84,9 @@ export const SECTIONS = [DELETED, OTHER_COMMENTS, UNPLACED];
 /** What earlier versions wrote outside the entries in other words. Nobody typed it. */
 export const EARLIER_WORDS = [
   "Don't use this sub doc for real work yet, and keep the earlier sub docs. When this version of the tool isn't certain that a " +
+    "footnote was edited, its old version is labeled Deleted and has the sourcing, and its new version is labeled New. When it " +
+    "isn't certain which source some sourcing belongs to, someone has to move it to the right one. The tool also doesn't carry over sub doc comments.",
+  "Don't use this sub doc for real work yet, and keep the earlier sub docs. When this version of the tool isn't certain that a " +
     "footnote was edited, its old version is labeled Deleted and has the sourcing, and its new version is labeled New. When a BTL changed " +
     "or may mean another source now, someone has to move the sourcing to the right source. The tool also doesn't carry over sub doc comments.",
   "Don't use this sub doc for real work yet. This version of the tool doesn't carry over screenshots, notes or sub doc comments from " +
@@ -106,6 +113,8 @@ const nameOf = (footnote: Pick<RecordedFootnote, "number" | "change">) => `${isD
 /** The name of a part of a BTL that changed after a round. */
 export const oldPartName = (part: number, partCount: number, round: number) => `${OLD_PART} ${part} of ${partCount}, round ${round}`;
 export const OLD_PART = "Old BTL part";
+/** The name of the field with the full citation that an "Id." in an old part meant. */
+export const MEANT = "It cited";
 
 /** The name of the ATL in each of its rows. */
 export const atlName = (footnote: Pick<RecordedFootnote, "number" | "change">) => `${nameOf(footnote)} ATL`;
@@ -132,7 +141,7 @@ export const nameInHeading = (heading: string) => /^(?:Old )?FN \d+(?: \(was \d+
 
 export interface ToolField {
   /** What kind of field it is, in every round and row. */
-  key: "ATL" | "BTL" | "Full sentence" | "BTL part";
+  key: "ATL" | "BTL" | "Full sentence" | "Meant" | "BTL part";
   name: string;
   content: FormattedText;
   /** The style of its paragraphs, if it isn't the normal one. */
@@ -140,9 +149,9 @@ export interface ToolField {
 }
 
 /** The fields above the sign-offs, which come from the draft. The last one is the part of the BTL that cites the source, or did. */
-export function toolFields(footnote: Omit<RecordedFootnote, "id" | "sources" | "added">, sources: (FormattedText & Pick<RecordedSource, "oldPart">)[], index: number, showFullSentence: boolean): ToolField[] {
+export function toolFields(footnote: Omit<RecordedFootnote, "id" | "sources" | "added">, sources: (FormattedText & Pick<RecordedSource, "oldPart" | "meant">)[], index: number, showFullSentence: boolean): ToolField[] {
   const { atl, fullSentence, btl, formats } = footnote;
-  const { oldPart } = sources[index]!;
+  const { oldPart, meant } = sources[index]!;
   const partCount = currentSources(sources).length;
   const orWhyNot = (content: FormattedText) => (content.text ? content : { text: "(This footnote has no visible text.)", formats: [] });
   return [
@@ -152,6 +161,7 @@ export function toolFields(footnote: Omit<RecordedFootnote, "id" | "sources" | "
     ...(showFullSentence && fullSentence !== atl
       ? [{ key: "Full sentence" as const, name: "Full sentence", content: { text: fullSentence, formats: formats.fullSentence } }]
       : []),
+    ...(oldPart && meant ? [{ key: "Meant" as const, name: MEANT, content: { text: meant, formats: [] } }] : []),
     // A part can hold several sources, when it isn't certain where one ends, or none. So its name doesn't count sources.
     { key: "BTL part", name: oldPart ?? `BTL part ${index + 1} of ${partCount}`, content: orWhyNot(trim(sources[index]!)), style: "BTLPart" },
   ];

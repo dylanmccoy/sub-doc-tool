@@ -38,6 +38,22 @@ export function refersToEarlier(sources: { text: string }[]): boolean {
   return sources.slice(0, named < 0 ? undefined : named + 1).some(({ text }) => PREVIOUS_SOURCE.test(text));
 }
 
+/**
+ * Cuts a text at every semicolon that isn't inside brackets or quotation marks. What is between two of them is nearly always one
+ * citation, but it isn't certain, so this is only for comparing two texts.
+ */
+export function splitAtSemicolons(text: string): string[] {
+  const starts = [0, ...findStretches(text).flatMap(({ start, follows }) => (follows === "semicolon" ? [start] : [])), text.length];
+  return starts.slice(1).map((end, i) => text.slice(starts[i], end));
+}
+
+/** Whether a source can start at a place in a footnote, once an earlier round has shown that the text around it cites sources. */
+export function canStartAt(text: string, at: number): boolean {
+  const stretches = findStretches(text).map((stretch) => ({ ...stretch, cites: true }));
+  const i = stretches.findIndex(({ start }) => start === at);
+  return i > 0 && startsSource(stretches, i);
+}
+
 /** A stretch of a footnote, up to a semicolon or the end of a sentence. */
 interface Stretch {
   start: number;

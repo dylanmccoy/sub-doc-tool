@@ -11,7 +11,7 @@ const EVERYTHING: Key = ({ btl, fullSentence, atl }) => JSON.stringify([btl, ful
 
 const hasWords = (text: string) => /\p{L}/u.test(text);
 /** Other words for a source or a place somewhere else, as in "Doe, op. cit., at 5", "Doe, above, at 5", "the same act" or only "At 5". */
-const POINTS_BACK =
+export const POINTS_BACK =
   /(?<!\p{L})(?:(?:op|loc)\.?\s+cit|same\s+(?:source|act|statute|case|article|book|author|section|page|opinion|work)|(?:ante|post|above|below),?\s+(?:at|pp?\.|\d))(?!\p{L})|^(?:see\s+)?(?:at|pp?\.)\s+\d/iu;
 /** "Id." and "See Doe, supra note 5" can be the text of any footnote. A full citation nearly always has a number. */
 const standsAlone = (btl: string) => /\d/.test(btl) && !POINTS_BACK.test(btl) && mentionedNeighbors(btl).length === 0 && !PREVIOUS_SOURCE.test(btl) && !/\b(?:supra|infra)\b/i.test(btl) && mentionedFootnotes(btl).length === 0;

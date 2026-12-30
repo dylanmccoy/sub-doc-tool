@@ -69,10 +69,19 @@ sourcing. Tracked changes in the sub doc are accepted.
 - A row that someone added, copied or split off stays below the row it follows.
 - A row that people split stays split if its rows have the whole part of the BTL between them. Otherwise each row shows the
   whole part, with the shorter line below it, because that line can also be someone's correction.
-- When the BTL changed, its sources start with new rows. The same goes for "Id.", "supra note 1" or "the preceding note" when it
-  has the same words but may mean another source now. What people did for the old ones stays in the entry below them, each
-  with its old part of the BTL, marked for someone to place. A sign-off that nobody has started moves to the new rows if the same
-  people have that job for the whole footnote.
+- When the BTL changed, each source that it still cites keeps its row, also when it moved, or when only its page, its signal or its
+  form changed, such as a full citation that is now "supra note 1". If its words changed, a line asks someone to check that the
+  proof still fits.
+- What people did for a source that is no longer cited stays in the entry below the others, with its old part of the BTL, and says so.
+  If anything in the new BTL may still name it, as in "(quoting Moss, Wax 7)" or "(applying 42 U.S.C. § 1983)", or shares a name, a
+  number or initials with it, someone has to place it.
+- When the tool isn't certain which source some sourcing is for, it also stays there, marked for someone to place, and the lead is
+  told. Two sources by one author, or an "Id." that may mean another source now, are never matched by how alike they look. A number
+  counts as a page only where nothing else can be, such as after a first page or "at". In "Jane Doe, Lamps 88 (1850)" it can also be the
+  number of a document, so when it changes, someone has to place the sourcing. What someone placed by hand stays where they put it.
+- A sign-off that nobody has started moves to the new rows if the same people have that job for the whole footnote.
+- The tool keeps some lists of citations in one row. If people split such a row between two citations, each half is a source
+  of its own from the next change of the BTL on.
 - Words between the entries stay in their entry, and words in the index go to the entry on that line. What fits nowhere goes
   under "Unplaced" at the end, and the lead is told.
 - Something added to the draft's own text, such as "(check the year)", moves below that text with a word on where it was. If
@@ -105,7 +114,8 @@ or cancel. The same list is on the page afterwards. Damage never makes the tool 
 - When a source's row was deleted, emptied, merged or copied over, the source gets a new row, with the sign-offs from the start
   of the round. What is left of the old row stays in the entry.
 - When a line of the sign-offs is gone from a source's own row, it comes back there as it was at the start of the round, and the lead is
-  told whose it was. If someone moved it to another row or table, it is there too. The sign-offs in a row that someone added and that was deleted later don't come back, but the lead is told about them.
+  told whose it was. If someone moved it to another row or table, it is there too. Only a finished line of an old part of the BTL that is in
+  another row of its entry now doesn't come back, because that is how people place it. The sign-offs in a row that someone added and that was deleted later don't come back, but the lead is told about them.
 - In a copied row, only one of the two hidden markers is there. The row with both is the original.
 - The lead is told about screenshots the tool put in that are missing or were replaced, but not about ones that someone added and lost in
   the same round, because nothing shows that they were there.
@@ -113,7 +123,10 @@ or cancel. The same list is on the page afterwards. Damage never makes the tool 
 - Only a row's own table of sign-offs counts. One that came with something pasted there, or that was pasted over the row's own, stays
   in the row, and a line above it says that it doesn't count. That is also so for finished lines without the names of the columns. A
   table is the row's own if it still has something that was asked for or finished there, unless all of it can be from one other source.
-  What was finished for an old part of the same BTL can be in it too.
+  What was finished for an old part of the same BTL, or in a row below one, can be in it too. When someone deletes a table that doesn't
+  count and leaves the line above it, the line goes too, if the tool can still tell which table is the row's own.
+- When someone copies finished lines from another source into a row's own table, they count, and the lead is told whose they are. That
+  is also so when they are above the row's own.
 - When a table was pasted over one with the same rounds and jobs, and nothing in that one was finished at the start of the round, the
   tool can't tell them apart, and the pasted sign-offs count. The lead is told that they are in another row too, but not if both
   tables were finished in that round, because nothing shows that the other names were there.
@@ -129,8 +142,8 @@ or cancel. The same list is on the page afterwards. Damage never makes the tool 
 The formatting of a name or date in a sign-off isn't kept, but a date that someone struck out doesn't count as done.
 
 Status: early version. Round 1 works. **Later rounds aren't ready for real use:** when the tool isn't certain that a footnote
-was edited, it lists the old version as Deleted, with its sourcing, and the new one as New. When a BTL changed or may mean another
-source now, someone has to move its earlier sourcing to the right source.
+was edited, it lists the old version as Deleted, with its sourcing, and the new one as New. When it isn't certain which source
+some sourcing belongs to, someone has to move it to the right one.
 
 ## Use it
 
@@ -219,6 +232,9 @@ in `private/worked-in/`, which Git ignores. Without any, those tests are skipped
   nothing about Word. `src/matcher.ts` finds the matches, and the pairs that are too uncertain to match, by how alike
   `src/likeness.ts` says they are. `src/meaning.ts` tells whether "Id." or a note number still means the
   same source. `tests/comparer.spec.ts` lists the cases it must get right.
+- `src/source-matcher.ts`: finds the sources that a matched footnote still cites, and the ones that are gone. Only the same words or
+  the same work make a match. `tests/source-matching.spec.ts` lists its cases, and `tests/kept-sourcing.spec.ts` checks where the
+  proof goes over several rounds.
 - `src/sign-offs.ts`: a source's sign-offs, when one is done, and when it has to be asked for again.
 - `src/placeholders.ts`: the words that stand for what the tool doesn't read, such as an equation.
 - `src/labels.ts`: the labels that say what changed since the previous round, and their colors.

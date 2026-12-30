@@ -9,8 +9,11 @@ import type { NewComment } from "./sub-doc-comments";
 
 /** The namespace that tells the record apart from other data in a Word file. It must never change. */
 export const RECORD_NAMESPACE = "urn:sub-doc-tool:record";
-/** Add one when an older version of the tool would misread the record. Versions before 0.13.0 don't know old parts of a BTL. */
-const FORMATS = { first: 1, withOldParts: 2 } as const;
+/**
+ * Add one when an older version of the tool would misread the record. Versions before 0.13.0 don't know old parts of a BTL, and those before
+ * 0.17.0 take the lines about proof to check and sources that are no longer cited for something that people typed.
+ */
+const FORMATS = { first: 1, withOldParts: 2, withMatchedSources: 3 } as const;
 
 /** What a sub doc remembers for later rounds. People don't see it, and nothing they do in Word changes it. */
 export interface SubDocRecord {
@@ -78,8 +81,15 @@ export interface RecordedFootnote extends Omit<Footnote, "sources" | "comments">
   /** What this round's heading says about it. Round 1 has none. */
   change?: Change;
   sources: RecordedSource[];
-  /** The sign-offs and the fingerprints of the screenshots that the tool put in its entry outside the rows of its sources. The sign-offs below an old part aren't here. */
-  added?: { signOffs: SignOff[]; screenshots: string[] };
+  /** The sign-offs and the fingerprints of the screenshots that the tool put in its entry outside the rows of its sources. `signOffs` doesn't have those below old parts. */
+  added?: {
+    signOffs: SignOff[];
+    screenshots: string[];
+    /** The finished sign-offs in rows below an old part. People can place these, as they do with the old part's own. Versions before 0.17.1 don't store them. */
+    belowOldParts?: SignOff[];
+    /** The rows with a table that doesn't count: the row's own sign-offs, and those of each such table. Versions before 0.17.1 don't store them. */
+    notCounted?: { signOffs: SignOff[]; tables: SignOff[][] }[];
+  };
 }
 
 export interface RecordedSource extends FormattedText {
@@ -90,6 +100,10 @@ export interface RecordedSource extends FormattedText {
    * source, so this is no longer a part of it, but the entry still has its sourcing. These come after the sources that the BTL has now.
    */
   oldPart?: string;
+  /** Whether the BTL certainly doesn't cite this old part any more. Otherwise someone has to find out where its sourcing belongs. */
+  isRemoved?: true;
+  /** For an old part such as "Id." or "Doe, supra note 1": the full citation that it meant in its round. */
+  meant?: string;
   /**
    * The people assigned in round 1. In a later round, everyone named in the sign-offs it started with. The visible sign-offs
    * say who really did the work.
@@ -100,15 +114,20 @@ export interface RecordedSource extends FormattedText {
   signOffs?: SignOff[];
   /** The lines that people wrote in the row of an old part, so that the lead is told when someone deletes it. Versions before 0.16.0 don't store them. */
   notes?: string[];
+  /** The sign-offs of each table in its row that doesn't count, so that a later round can tell them from the row's own. Versions before 0.17.1 don't store them. */
+  notCounted?: SignOff[][];
   /** The fingerprint of each screenshot the tool put in the source's row, in order. */
   screenshots: string[];
 }
 
-export const newRecord = (content: Omit<SubDocRecord, "format" | "toolVersion">): SubDocRecord => ({
-  format: content.footnotes.some(({ sources }) => sources.some(({ oldPart }) => oldPart)) ? FORMATS.withOldParts : FORMATS.first,
+export const newRecord = (content: Omit<SubDocRecord, "format" | "toolVersion">, hasProofToCheck = false): SubDocRecord => ({
+  format: hasProofToCheck || content.footnotes.some(({ sources }) => sources.some(({ isRemoved, meant }) => isRemoved || meant)) ? FORMATS.withMatchedSources : content.footnotes.some(({ sources }) => sources.some(({ oldPart }) => oldPart)) ? FORMATS.withOldParts : FORMATS.first,
   toolVersion: version,
   ...content,
 });
+
+/** The sign-offs that the tool put in rows that people added to an entry. Of those below old parts, only the finished ones are known. */
+export const addedSignOffs = ({ added }: Pick<RecordedFootnote, "added">): SignOff[] => [...(added?.signOffs ?? []), ...(added?.belowOldParts ?? [])];
 
 /** The sources that the BTL has now, without its old parts. */
 export const currentSources = <T extends Pick<RecordedSource, "oldPart">>(sources: T[]): T[] => sources.filter(({ oldPart }) => !oldPart);
@@ -122,7 +141,7 @@ export function readRecord(json: string): SubDocRecord | undefined {
     return undefined;
   }
   if (typeof record?.format !== "number") return undefined;
-  if (record.format > FORMATS.withOldParts) {
+  if (record.format > FORMATS.withMatchedSources) {
     throw new LeadError(
       `This sub doc was made with a newer version of the tool (${record.toolVersion}). Use that version or a later one.`,
     );

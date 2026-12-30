@@ -7,7 +7,7 @@ import type { Previous } from "./carry-over";
 import type { OtherThread } from "./comment-places";
 import { WrittenComments } from "./comment-writer";
 import { addedRowsOf, hasSourcing, NO_CONTENT, notesOf, signOffsOf, type AddedRow, type CommentPlace, type Entry, type EntrySource, type PartOfBtl, type RowContent } from "./entry";
-import { BACK_TO_INDEX, DELETED, deletedPrompt, GAP, HEADING_GAP, headingParts, MISSING_PROOF, NAME_STYLE, NEW_PROOF, NO_PROOF, NOTES, NOTHING_TO_PLACE, OTHER_COMMENTS, PROMPTS, SIGN_OFF_HEADER, TO_PLACE, toolFields, UNPLACED, type ToolField } from "./entry-fields";
+import { BACK_TO_INDEX, CHECK_PROOF, DELETED, deletedPrompt, GAP, HEADING_GAP, headingParts, MISSING_PROOF, NAME_STYLE, NEW_PROOF, NO_PROOF, NOT_CITED, NOTES, NOTHING_TO_PLACE, OTHER_COMMENTS, PROMPTS, SIGN_OFF_HEADER, TO_PLACE, toolFields, UNPLACED, type ToolField } from "./entry-fields";
 import { slice, type FormattedText } from "./formatted-text";
 import { writeIndex } from "./index-page";
 import { isDeleted, LABEL_COLORS } from "./labels";
@@ -160,7 +160,7 @@ function entry(one: Entry, round: number, { showFullSentence = true, customField
       key === "BTL part" && part && content.text.startsWith(part.words, part.start) ? shortened(content, part) : content;
     return fields.map(({ key, name, content, style }, at) => {
       const shown = shorten(key, addMarks(content, marks.filter((mark) => mark.field === key)));
-      const isOld = isDeleted(from) || (key === "BTL part" && from.sources[i]!.oldPart !== undefined);
+      const isOld = isDeleted(from) || ((key === "BTL part" || key === "Meant") && from.sources[i]!.oldPart !== undefined);
       const slot = marker && i === 0 && at === 0 ? comments.slot(from.id, shown.text.length) : [];
       const anchors = [...anchorsIn(key, content), ...comments.startedIn(placesIn(key), key, shown.text), ...slot];
       return field(name, bookmarks.linkedLines(shown, isOld, anchors), style, at === fields.length - 1 ? marker : undefined);
@@ -182,14 +182,14 @@ function entry(one: Entry, round: number, { showFullSentence = true, customField
       [...customFields, NOTES].map((name) => peoplesField(name, content, isAdded)).join("");
     const prompt = content.prompt && (isDeleted(one) ? deletedPrompt(content.prompt, content.hasObjectOnLeft) : content.prompt);
     // Nobody has to paste a screenshot in a row for an old part, but its own row can be missing.
-    const prompts = oldPrompt ? [oldPrompt, prompt === MISSING_PROOF && prompt] : [prompt];
+    const prompts = oldPrompt ? [oldPrompt, prompt === MISSING_PROOF && prompt] : [content.mustCheckProof && !isDeleted(one) && CHECK_PROOF, prompt];
     const right = prompts.map((words) => (words ? paragraph(run(words, {}), "NoProof") : "")).join("") + screenshots + copy(content.rightSide);
     // What people put in the row takes its comments along. The tool's fields have the others.
     const left = toolPart(content.comments.filter(({ id }) => comments.isWaiting(id))) + people;
     const cells = [left, right].map((side, i) => cell(widths[i]!, endWithParagraph(side), carried?.background(content.backgrounds[i])));
     return `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cells.join("")}</w:tr>`;
   };
-  const addedRow = ({ content, signOffs, shown }: AddedRow) => {
+  const addedRow = ({ content, signOffs, shown }: AddedRow, oldPrompt = "") => {
     const toolPart = (left: CommentPlace[]) =>
       shown.map(({ sourceId, fields }, at) => {
         const places = left.filter(({ on }) => Math.max(shown.findIndex((one) => one.sourceId === on?.sourceId), 0) === at);
@@ -199,21 +199,21 @@ function entry(one: Entry, round: number, { showFullSentence = true, customField
         }
         return "";
       }).join("");
-    return row(toolPart, signOffs, content, { isAdded: true });
+    return row(toolPart, signOffs, content, { isAdded: true, oldPrompt });
   };
   const rows = one.sources.flatMap((source, i) => {
     const marker = controls.marker({ footnoteId: one.id, sourceId: source.id });
     const screenshots = source.screenshots?.map((screenshot) => paragraph(pictures.show(screenshot))).join("");
     const nothing = { ...NO_CONTENT, prompt: screenshots ? undefined : one.change?.label === "New" ? NEW_PROOF : NO_PROOF };
-    const oldPrompt = source.oldPart === undefined || isDeleted(one) ? "" : hasSourcing(source) ? TO_PLACE : NOTHING_TO_PLACE;
+    const oldPrompt = source.oldPart === undefined || isDeleted(one) ? "" : !hasSourcing(source) ? NOTHING_TO_PLACE : source.isRemoved ? NOT_CITED : TO_PLACE;
     const own = row((left) => toolFieldsOf(one, i, source.content ?? NO_CONTENT, left, marker), signOffsOf(one, source, round), source.content ?? nothing, { screenshots, oldPrompt });
-    return [own, ...(source.added ?? []).map(addedRow)];
+    return [own, ...(source.added ?? []).map((other) => addedRow(other, other.shown.some(({ sourceId }) => sourceId === source.id) ? oldPrompt : ""))];
   });
   const below = copy(one.below);
   // Without a line between them, Word would join two tables.
   const gap = below.startsWith("<w:tbl") ? paragraph("") : "";
   const above = copy(one.above);
-  return heading(one, bookmarks) + above + table(widths, [...(one.added ?? []).map(addedRow), ...rows]) + gap + below;
+  return heading(one, bookmarks) + above + table(widths, [...(one.added ?? []).map((other) => addedRow(other)), ...rows]) + gap + below;
 }
 
 /** A part of the BTL with only the words that people left in the row, and the marks they typed around those. */
@@ -266,15 +266,16 @@ const styles = `<w:styles xmlns:w="${W}">
 <w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:basedOn w:val="TableNormal"/><w:tblPr><w:tblBorders>${["top", "left", "bottom", "right", "insideH", "insideV"].map((side) => `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="A6A6A6"/>`).join("")}</w:tblBorders></w:tblPr></w:style>
 </w:styles>`;
 
-const sourceRecord = ({ cc, qc }: Entry, { id, oldPart, text, formats, signOffs, content, screenshots = [] }: EntrySource): RecordedSource => ({
+const sourceRecord = ({ cc, qc }: Entry, { id, oldPart, isRemoved, meant, text, formats, signOffs, content, screenshots = [] }: EntrySource): RecordedSource => ({
   id,
-  ...(oldPart && { oldPart }),
+  ...(oldPart && { oldPart, ...(isRemoved && { isRemoved }), ...(meant && { meant }) }),
   text,
   formats,
   cc: signOffs ? namesIn(signOffs, "CC").filter(Boolean) : cc,
   qc: signOffs ? namesIn(signOffs, "QC").filter(Boolean) : qc,
   ...(signOffs && { signOffs }),
   ...(oldPart && { notes: content ? notesOf(content) : [] }),
+  ...(content?.notCounted?.length && { notCounted: content.notCounted }),
   screenshots: [...screenshots.map(({ bytes }) => fingerprint(bytes)), ...(content?.screenshots ?? [])],
 });
 
@@ -282,7 +283,9 @@ const footnoteRecord = (entry: Entry): RecordedFootnote => {
   const { id, number, atl, fullSentence, btl, formats, change, sources, screenshotsAround = [] } = entry;
   const rows = addedRowsOf(entry);
   const currentRows = addedRowsOf({ added: entry.added, sources: currentSources(sources) });
-  const added = { signOffs: currentRows.flatMap(({ signOffs }) => signOffs), screenshots: [...rows.flatMap(({ content }) => content.screenshots), ...screenshotsAround] };
+  const belowOldParts = addedRowsOf({ sources: sources.filter(({ oldPart }) => oldPart) }).flatMap(({ signOffs }) => signOffs.filter(isDone));
+  const notCounted = rows.flatMap(({ signOffs, content }) => (content.notCounted?.length ? [{ signOffs, tables: content.notCounted }] : []));
+  const added = { signOffs: currentRows.flatMap(({ signOffs }) => signOffs), ...(belowOldParts.length > 0 && { belowOldParts }), ...(notCounted.length > 0 && { notCounted }), screenshots: [...rows.flatMap(({ content }) => content.screenshots), ...screenshotsAround] };
   return {
     id,
     number,
@@ -292,7 +295,7 @@ const footnoteRecord = (entry: Entry): RecordedFootnote => {
     formats,
     ...(change && { change }),
     sources: sources.map((source) => sourceRecord(entry, source)),
-    ...(added.signOffs.length + added.screenshots.length > 0 && { added }),
+    ...(added.signOffs.length + belowOldParts.length + notCounted.length + added.screenshots.length > 0 && { added }),
   };
 };
 
@@ -343,7 +346,7 @@ export function writeSubDoc(entries: Entry[], settings: SubDocSettings = {}, rou
     ...(comments.carried.length > 0 && { carriedComments: comments.carried }),
     ...(listed !== undefined && { newComments: listed }),
     ...(otherComments.length > 0 && { otherCommentLines: otherComments.map(({ line }) => line) }),
-  });
+  }, entries.some((one) => [...one.sources, ...addedRowsOf(one)].some(({ content }) => content?.mustCheckProof)));
   const commentParts = comments.parts();
   const parts: Record<string, string> = {
     "[Content_Types].xml": `<Types xmlns="${PACKAGE}/content-types">

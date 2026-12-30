@@ -1,10 +1,12 @@
 import { mentionedFootnotes, mentionedNeighbors } from "./cross-references";
 import type { Footnote } from "./draft-reader";
-import { sameFormats } from "./formatted-text";
+import { sameFormats, slice, type FormattedText } from "./formatted-text";
 import { DELETED_TITLE, type Change } from "./labels";
 import { stillCites } from "./likeness";
 import { matchFootnotes } from "./matcher";
+import { Meanings } from "./meaning";
 import { hasPlaceholder } from "./placeholders";
+import { matchSources, type SourceMatches } from "./source-matcher";
 import { citesItself, refersToEarlier } from "./sources";
 
 export interface Comparison {
@@ -15,6 +17,8 @@ export interface Comparison {
     previous?: number;
     /** Whether its BTL has the same words as before but may mean another source now, so that its sourcing may be for the old one. */
     citesAnother?: boolean;
+    /** Which of its sources are the ones that its footnote in the previous round had. */
+    sources?: SourceMatches;
     /** For a new footnote: the place in the previous round of a deleted one that it may be an edited version of. */
     possible?: number;
   }[];
@@ -31,6 +35,13 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
   const swap = (pairs: Map<number, number>) => new Map([...pairs].map(([b, n]) => [n, b]));
   const [previousOf, possiblePreviousOf] = [swap(matches), swap(possible)];
   const changes = new Differences(before, now, matches, previousOf, citesAnother);
+  const [meant, means] = [new Meanings(before), new Meanings(now)];
+  const sourcesOf = (b: number, n: number): SourceMatches => {
+    const [old, footnote] = [before[b]!, now[n]!];
+    if (old.btl === footnote.btl && !citesAnother.has(n)) return { sources: divideLike(old.sources, footnote).map((source, previous) => ({ ...source, previous, isEdited: false })), removed: new Set(), meant: new Map() };
+    const sources = old.btl === footnote.btl ? divideLike(old.sources, footnote) : footnote.sources;
+    return matchSources({ footnotes: before, meanings: meant, place: b, sources: old.sources }, { footnotes: now, meanings: means, place: n, sources });
+  };
   const [then, current] = [`round ${previousRound}`, `round ${previousRound + 1}`];
 
   /** Tells whether other footnotes have this text, and whether one of them has no match. */
@@ -41,7 +52,7 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
   return {
     footnotes: now.map(({ btl }, n) => {
       const previous = previousOf.get(n);
-      if (previous !== undefined) return { previous, change: changes.describe(previous, n), ...(citesAnother.has(n) && { citesAnother: true }) };
+      if (previous !== undefined) return { previous, change: changes.describe(previous, n), sources: sourcesOf(previous, n), ...(citesAnother.has(n) && { citesAnother: true }) };
       const maybe = possiblePreviousOf.get(n);
       if (maybe !== undefined) {
         const reason = `Added, moved or edited in ${current}. It may be old footnote ${before[maybe]!.number}, under “${DELETED_TITLE}”`;
@@ -69,6 +80,12 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
       return [{ previous, change: { label: "Deleted", previousNumber: number, reason } }];
     }),
   };
+}
+
+/** Cuts a BTL where the previous round did, so that every row keeps its source. The words are the same in both. */
+export function divideLike(sources: FormattedText[], { btl, formats }: Pick<Footnote, "btl" | "formats">): FormattedText[] {
+  let at = 0;
+  return sources.map(({ text }) => slice({ text: btl, formats: formats.btl }, at, (at += text.length)));
 }
 
 /** Works out what changed about footnotes that are in both rounds. */
