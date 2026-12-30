@@ -60,6 +60,12 @@ export function stillCites(before: string, now: string): boolean {
   return citations.every((citation) => citation === "" || hasWhole(citation));
 }
 
+/** Whether two BTLs have the same citations, in any order. The words and numbers inside each one must be in the same order: "Rule 4.1" isn't "Rule 1.4". */
+export function citesSame(a: string, b: string): boolean {
+  const [some, others] = [a, b].map((btl) => numberless(btl).split(";").map((part) => wordsOf(part.trim().replace(FIRST_SIGNAL, "")).join(" ")).sort().join(";"));
+  return some === others;
+}
+
 /** How much of two sentences is the same, from 0 to 1. Only words in the same order count. */
 export function sentenceLikeness(a: string, b: string): number {
   const [some, others] = [a, b].map((text) => wordsOf(numberless(text))) as [string[], string[]];

@@ -1,6 +1,6 @@
 import { mentionedFootnotes } from "./cross-references";
 import type { Footnote } from "./draft-reader";
-import { btlLikeness, sentenceLikeness, stillCites, withoutPages, wordCount } from "./likeness";
+import { btlLikeness, citesSame, sentenceLikeness, stillCites, withoutPages, wordCount } from "./likeness";
 import { citesItself, FIRST_SIGNAL, PREVIOUS_SOURCE } from "./sources";
 
 type Key = (footnote: Footnote) => string;
@@ -141,7 +141,7 @@ class Matcher {
     const { fullSentence, btl: oldBtl } = this.before[b]!;
     // "Id." and "See supra note 5" can be the text of any footnote, and "The court agreed." the sentence of any.
     const namesSource = citesItself(oldBtl);
-    const isSameBtl = btl === 1 && this.haveSameNotes(b, n);
+    const isSameBtl = btl === 1 && citesSame(oldBtl, this.now[n]!.btl) && this.haveSameNotes(b, n);
     if (this.isInSamePlace(b, n)) return text === 1 || (isSameBtl && text >= (namesSource ? 0.5 : 0.8)) || (Math.min(btl, text) >= 0.5 && sum >= 1.4 && (this.keepsSources(b, n) || this.shareCitation(b, n)));
     if (namesSource && isSameBtl && text >= 0.8) return true;
     return text === 1 && ((btl >= 0.5 && this.shareCitation(b, n)) || (wordCount(fullSentence) >= LONG_SENTENCE && this.isOnlyOneThere(b, n)));
@@ -171,8 +171,11 @@ class Matcher {
     const [notes, notesNow] = [mentionedFootnotes(before), mentionedFootnotes(now)];
     // Drafts can have numbers that nobody updated.
     if (before === now || notes.length === 0) return true;
-    const known = [...this.found].filter(([from]) => notes.includes(this.before[from]!.number));
-    return known.length > 0 && known.every(([, to]) => notesNow.includes(this.now[to]!.number));
+    // One without a match yet can still get one, and then this is asked again.
+    return notes.every((number) => {
+      const place = this.before.findIndex((one) => one.number === number);
+      return notesNow.includes(place < 0 ? number : this.now[this.found.get(place) ?? -1]?.number ?? -1);
+    });
   }
 
   /** Whether the nearest footnotes with a match before these two match each other, and the nearest ones after them too. */
