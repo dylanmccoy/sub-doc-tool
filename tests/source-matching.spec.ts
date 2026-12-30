@@ -117,7 +117,8 @@ const NOT_SAME: Case[] = [
       [`${SMITH}. ${MOSS}.`, `${SMITH}. ${ROE}.`],
       // Another section of one law.
       ["Clean Lamp Act, Pub. L. No. 94-5, § 3, 90 Stat. 45, 46 (1976).", "Clean Lamp Act, Pub. L. No. 94-5, § 7, 90 Stat. 45, 48 (1976)."],
-      ["15 U.S.C. 78, 79.", "15 U.S.C. 78, 91."],
+      ...["15 U.S.C.", "15 U.S.C.A.", "Lamp Act, 15 U.S.C.A.", "50 U.S.C. App.", "12 C.F.R. App.", "12 Lamp Code App.", "12 Lamp Code Ann."].map((code) => [`${code} 78, 79 (1976).`, `${code} 78, 91 (1976).`]),
+      ["Smith v. Jones, 12 Civ. 345, 346 (1999).", "Smith v. Jones, 12 Civ. 345, 399 (1999)."],
       // A number that can be one of a series.
       ...["Interview with Participant", "General Comment", "Policy Brief", "Lamp Office, Primer", "Oil Bank, Lamp Outlook", "Statement", "Ruling", "Harbor Fire", "Unlit, Lamps", "Cato Lamp Inst., Policy Analysis", "Lamp Comm'n, Primer", "Lamp Dep’t, Primer", "Solar Watch, Primer", "Jane Doe, Notebook", "Glow & Sachs, Lamp Outlook"].map((what) => [`${what} 12 (1975).`, `${what} 13 (1975).`]),
       ["Lamps at 50 (2014).", "Lamps at 60 (2014)."],

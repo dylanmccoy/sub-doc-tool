@@ -223,6 +223,23 @@ test.describe("rows that people split", () => {
     }
   });
 
+  for (const [change, now, halves] of [
+    ["one page to several", "at 8–9, with", ["Compare Roe, Glass, at 8–9,", "with Moss, Wax, at 5"]],
+    ["a digit more", "at 88, with", ["Compare Roe, Glass, at 88,", "with Moss, Wax, at 5"]],
+  ] as const) {
+    test(`a page at the very end of a half that people cut without its comma: ${change}`, () => {
+      const BTL = "Compare Roe, Glass, at 8, with Moss, Wax, at 5.";
+      const only = (words: string) => (row: string) => row.replace(/(BTL part 1 of 1.*?)Compare [^<]*/s, `$1${words}`);
+      let subDoc = editRow(round1(lamps(BTL)), 0, (row) => prove("ROE")(only("Compare Roe, Glass, at 8")(row)) + prove("MOSS")(withoutBookmarks(only("with Moss, Wax, at 5")(row))));
+      for (let round = 2; round < 5; round++) {
+        subDoc = next(subDoc, lamps(BTL.replace("at 8, with", now))).subDoc;
+        expect(rowsOf(subDoc)).toEqual([`${halves[0]} | CHECK | ROE`, `${halves[1]} | MOSS`]);
+      }
+      const last = next(subDoc, lamps(BTL.replace("at 8, with", now).replace("at 5", "at 55"))).subDoc;
+      expect(rowsOf(last)[1]).toBe("with Moss, Wax, at 55. | CHECK | MOSS");
+    });
+  }
+
   test("a citation cut in the middle stays whole, and nothing is lost", () => {
     const [first, rest] = [ROE.slice(0, 12), `${ROE.slice(12)}; ${MOSS}.`];
     const before = editRow(round1(LIST), 0, (row) => prove("ONE")(only(first)(row)) + prove("TWO")(withoutBookmarks(only(rest)(row))));

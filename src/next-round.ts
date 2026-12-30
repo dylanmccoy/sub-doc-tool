@@ -11,6 +11,7 @@ import { currentSources, type RecordedFootnote, type RecordedSource, type SubDoc
 import { isWorkedOn, JOBS, lastAsked, toSignOff, type SignOff } from "./sign-offs";
 import { mayCiteSame, mayHaveAdded, type SourceMatches } from "./source-matcher";
 import type { SubDoc } from "./sub-doc-reader";
+import { wordsIn } from "./words";
 
 /**
  * Makes the entries of the next round from the previous sub doc and the footnotes of the new draft. Sign-offs and sourcing
@@ -197,8 +198,15 @@ function divideAgain(parts: PartOfBtl[], before: string, now: string): Map<PartO
   const startAfter = (part: PartOfBtl) => Math.min(before.length, ...parts.filter(({ start }) => start > part.start).map(({ start }) => start));
   const changed = parts.find((part) => part.start <= first && before.length - last <= Math.max(endOf(part), startAfter(part)));
   if (!changed) return before === now ? new Map(parts.map((part) => [part, part])) : new Map();
-  const isInWords = first < endOf(changed) || endOf(changed) === before.length;
-  const words = isInWords ? now.slice(changed.start, Math.max(endOf(changed), before.length - last) + added).trimEnd() : changed.words;
+  // Words that came in behind the part, such as in "at 8, 9", have to be in some row. A comma or a space doesn't.
+  const [end, next] = [endOf(changed), startAfter(changed)];
+  const wordsBehind = (text: string, to: number) => wordsIn(text.slice(end, to)).map(({ word }) => word).join(" ");
+  const isBehind = first >= end;
+  const words = !isBehind
+    ? now.slice(changed.start, Math.max(end, before.length - last) + added).trimEnd()
+    : wordsBehind(before, next) === wordsBehind(now, next + added)
+      ? changed.words
+      : now.slice(changed.start, next + added).trimEnd();
   return new Map(parts.map((part) => [part, part === changed ? { ...part, words } : { ...part, start: part.start + (part.start > changed.start ? added : 0) }]));
 }
 

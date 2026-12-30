@@ -71,10 +71,10 @@ const COURT_FILE = /^(?:civ|cv|crim|cr|misc|mc|adv|bankr|bk|ch|civil|criminal)\.
 /** What shows that a name between two numbers is one of a reporter or journal, so that the second one is a page. In "5 Lamp Rules 12" it is a rule. */
 const REPORTER_NAME =
   /(?<!\p{L})(?:Revs?|J|L\.?\s?J|Q|Journal|Review|Probs|Persp|Mag)(?!\p{L})|(?<!\p{L})(?:Rep|Reports|Rptr|Reg|Register|F|P|A|So|Supp|App|S\.\s?Ct|[NS]\.\s?[EW]|N\.\s?Y\.\s?S|U\.\s?S|L\.\s?Ed|WL|LEXIS|[LU]\.\s?N\.\s?T\.\s?S|I\.\s?L\.\s?M)\.?$|\s?\d(?:d|th|st|nd|rd)\.?$|^Stat\.$/u;
-/** The names in "12 F.3d 45" and "5 Lamp Rules 12, 14": all that stands between a number and another with more numbers behind it. */
+/** Finds "5 Lamp Rules 12, 14": a name between a number and others, where nothing shows that those are pages. */
 const unknownSeries = (text: string) => Array.from(text.matchAll(/(?<![\p{L}\p{N}.])\d+\s((?:(?:[\p{Lu}&]|\d+\p{Ll})[^\s,;()§]*\s)+)\d+(?:[–-]\d+)?,\s\d/gu)).filter((one) => !isReporter(one[1]!, text.slice(0, one.index)));
 /** Behind the name of a case, any name between two numbers is one of a reporter. */
-const isReporter = (name: string, before: string) => REPORTER_NAME.test(name.trim()) || /(?:(?<!\p{L})vs?\.|(?<!\p{L})in\s+re)\s[^\d;()§¶]*,\s+$/iu.test(before);
+const isReporter = (name: string, before: string) => REPORTER_NAME.test(name.trim()) || (!COURT_FILE.test(name) && /(?:(?<!\p{L})vs?\.|(?<!\p{L})in\s+re)\s[^\d;()§¶]*,\s+$/iu.test(before));
 
 interface Published {
   volume: string;
@@ -113,8 +113,8 @@ function readWork(citation: string): Work["published"] {
   return { at: `${published.volume} ${published.page}`, title: before.slice(nameOf(before).length).replace(/^[,\s]+|[,\s]+$/g, "").toLowerCase() };
 }
 
-/** In a code, the numbers are sections. */
-const CODE = /(?<!\p{L})(?:U\.?\s?S\.?\s?C|C\.?\s?F\.?\s?R|Code|Stat\.\s+Ann|Gen\.\s+(?:Stat|Laws)|Rev\.\s+Stat)(?!\p{L})\.?(?:\s+Ann\.)?\s+(?:§|\d|tit|art|ch)/u;
+/** In a code, the numbers are sections. A comma behind it is in a title, such as "The Lamp Code, 5 Inv. L. Rev. 4". */
+const CODE = /(?<!\p{L})(?:U\.?\s?S\.?\s?C|C\.?\s?F\.?\s?R|Code|Stat\.\s+Ann|Gen\.\s+(?:Stat|Laws)|Rev\.\s+Stat)(?!\p{L}|,)/u;
 /** "Doe, Lamps, p. 88" says that it is a page. */
 const NAMED_PAGE = /(?<=(?<!\p{L})pp?\.\s)\d+(?:[–-]\d+)?/gu;
 
@@ -196,6 +196,8 @@ function tellingWords(citation: string): string[] {
   return lettersOf(own).filter((word) => word.length > 2 && !COMMON_WORDS.has(word) && !COMMON_NAMES.has(word));
 }
 
+/** The name of a journal, as "5 invlrev 4" has it. */
+const JOURNAL = /rev$|review$|lj$|journal$|^j|quarterly$/;
 const yearsOf = (citation: string) => Array.from(citation.matchAll(/\([^()]*?((?:1[5-9]|20)\d\d)\)/g), ([, year]) => year);
 
 /**
@@ -206,7 +208,7 @@ function areOthers(a: Work, b: Work): boolean {
   if (tellingWords(a.words).some((word) => tellingWords(b.words).includes(word))) return false;
   const [one, other] = [a, b].map(({ published }) => published?.at.replace(/^\d+ | \S+$/g, ""));
   // A treaty can be in one volume twice, but a case or an article isn't.
-  if (one !== undefined && one === other && ([a, b].every(({ name }) => VERSUS.test(name)) || /rev|j|quarterly/.test(one))) return a.published!.at !== b.published!.at;
+  if (one !== undefined && one === other && ([a, b].every(({ name }) => VERSUS.test(name)) || JOURNAL.test(one))) return a.published!.at !== b.published!.at;
   const [years, others] = [a, b].map(({ words }) => yearsOf(words));
   return [a, b].some(({ name }) => VERSUS.test(name)) && years!.length === 1 && others!.length === 1 && years![0] !== others![0];
 }
