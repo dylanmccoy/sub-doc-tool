@@ -6,8 +6,11 @@ import { version } from "../package.json";
 import { checkSettings, createSubDoc } from "../src/create-sub-doc";
 import { readSubDoc } from "../src/sub-doc-reader";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
+import { gone, tracked } from "./fixtures/tracked-shapes";
+import { addComments, commentEnd, commentStart } from "./known-answer/comments";
 import { both, editRow, picture, prove, ROW, screenshots, sign, type } from "./support/edit-rows";
 import { editBody, editEntries, editPart } from "./support/edit-word";
+import { readShownComments } from "./support/read-comments";
 import { NOBODY, readBack, readIndexTable } from "./support/read-back";
 import { findDamage, readPictures, readWords } from "./support/sourcing";
 
@@ -99,6 +102,8 @@ const WARNINGS = {
   lostSignOffs: /^These sign-offs were in rows that someone added, and are gone\. (.*)\. They won't/,
   signOffs: /^The tool wasn't certain about every sign-off .* out of date: (.*)\.$/,
   unplaced: /^The tool can't tell where some things belong\. (They)/,
+  comments: /^Sub doc comments aren't carried over\. Look at .*: (.*)\.$/,
+  lostComments: /^Comments in the round \d+ sub doc aren't carried over, and .*: (.*)\.$/,
   lost: /^The information that this tool stores in a sub doc is (missing or damaged)/,
   newer: /^This sub doc was made with a newer version of the tool \((.*?)\)/,
 };
@@ -686,5 +691,70 @@ test.describe("what the lead is told about sign-offs that are gone is true of th
     const note = notesIn(subDoc).includes("note 4");
     expect(note).toBe(true);
     expect(unplaced(subDoc).join().includes("note 4")).toBe(where!.includes("Unplaced"));
+  });
+});
+
+test.describe("the comments that the tool writes aren't damage", () => {
+  const on = (id: number, content: string) => commentStart(id) + content + commentEnd(id);
+  const NOTE = "<w:r><w:footnoteRef/></w:r>";
+  const written = (id: number) => ({ id, durableId: `1000000${id}`, author: "Editor A", date: "2026-01-05T10:00:00Z", text: `Comment ${id}`, resolved: false });
+  /** The comment on FN 2 is on a tracked change, so the tool adds a note of its own. */
+  const draft = addComments(
+    buildDraft({
+      body: p(on(1, t("Lamps")), t(" glow."), fn(1)) + p(on(2, tracked("del", gone("Dim ")) + t("oils")), t(" burn."), fn(2)) + p(t("Wax melts."), fn(3)),
+      footnotes: { 1: p(NOTE, t(" See Doe, Oils 5 (1803); "), on(3, t("Roe, Wicks 6 (1804)")), t(".")), 2: "Moss, Tar 7 (1805).", 3: p(NOTE, t(" Reed, "), on(4, t("Wax 8")), t(" (1806).")) },
+    }),
+    [1, 2, 3, 4].map(written),
+  );
+  const again = (previousSubDoc: Uint8Array) => createSubDoc({ draft, previousSubDoc });
+  const worked = (() => {
+    const first = screenshots(createSubDoc({ draft }).subDoc, 1, 2, 3, 4);
+    const filled = [0, 1, 2, 3].reduce((subDoc, i) => editRow(subDoc, i, both(prove(p(picture(`rIdShot${i + 1}`, 914400, 457200))), type("Notes", t(`note ${i + 1}`)), sign(WHO[i]!, `Oct ${i + 1}, 2026`))), first);
+    return again(filled).subDoc;
+  })();
+  const shown = readShownComments(worked);
+  /** Each comment has one mark, so none came along with what was carried over. */
+  const expectWhole = (subDoc: Uint8Array) => {
+    expect(findDamage(subDoc)).toEqual(["It still has commentReference"]);
+    expect(strFromU8(unzipSync(subDoc)[PAGES]!).match(/<w:commentReference /g)).toHaveLength(shown.length);
+  };
+  /** Without the warnings about the draft. */
+  const damageOf = (previousSubDoc: Uint8Array) => told(checkSettings({ draft, previousSubDoc }).previousWarnings);
+
+  const cases: Record<string, [(xml: string) => string, Record<string, string>]> = {
+    "nothing was damaged": [(xml) => xml.replace("note 1", "note 1, checked"), {}],
+    "a heading was deleted": [without("FN 2"), { headings: "FN 2" }],
+    "a row was moved": [editRows(([a, b, c, d]) => [a!, "", c!, d! + b!]), { moved: "FN 1" }],
+    "a row lost its markers": [nth(2, (row) => withoutBookmarks(row).replace(/<w:tag [^>]*>/, "")), { unclear: "FN 2" }],
+    "the left side of a row was emptied, below a heading that is gone": [steps(nth(2, clear("Extra")), without("FN 2")), { headings: "FN 2", unclear: "FN 2", unmatched: "FN 1 or FN 2", unplaced: "They" }],
+  };
+  for (const [name, [edit, expected]] of Object.entries(cases)) {
+    test(name, () => {
+      expect(shown.map(({ author }) => author)).toContain("sub-doc-tool");
+      const damaged = editEntries(worked, edit);
+      const { subDoc } = again(damaged);
+      expect(damageOf(damaged)).toEqual(expected);
+      expect(missing(seen(damaged), seen(subDoc))).toEqual([]);
+      expect(readShownComments(subDoc)).toEqual(shown);
+      expect(unplaced(subDoc).join()).not.toMatch(/Comment \d|Deleted/);
+      expectWhole(subDoc);
+    });
+  }
+
+  test("a comment that someone made is still reported, by its own entry", () => {
+    const more = editPart(worked, "word/comments.xml", (xml) => xml.replace("</w:comments>", '<w:comment w:id="99" w:author="Ana"><w:p w14:paraId="40000001"><w:r><w:t>Done.</w:t></w:r></w:p></w:comment>$&'));
+    const mine = editEntries(more, nth(2, (row) => row.replace("note 3", 'note 3</w:t></w:r><w:r><w:commentReference w:id="99"/></w:r><w:r><w:t>')));
+    expect(damageOf(editEntries(mine, without("FN 2")))).toEqual({ headings: "FN 2", comments: "FN 2" });
+  });
+
+  test("the information that the tool stores is missing", () => {
+    for (const lost of [withoutPart(worked), editPart(worked, RECORD, (xml) => xml.replace('"comments":[', '"comments":[7,'))]) {
+      const { subDoc } = again(lost);
+      expect(damageOf(lost)).toEqual({ lost: "missing or damaged", unplaced: "They", lostComments: "FN 1, FN 2, FN 3" });
+      expect(missing(seen(lost), seen(subDoc))).toEqual([]);
+      // The new draft has them, and what is unplaced has none.
+      expect(readShownComments(subDoc)).toEqual(shown);
+      expectWhole(subDoc);
+    }
   });
 });

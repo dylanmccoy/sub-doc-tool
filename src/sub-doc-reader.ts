@@ -1,6 +1,7 @@
 import { DOMParser, type Element } from "@xmldom/xmldom";
 import { acceptChanges } from "./accept-changes";
 import type { Job } from "./assignments";
+import { readThreads } from "./article-comments";
 import { Bookmarks, INDEX } from "./bookmarks";
 import { isBlank } from "./edit-paragraph";
 import { NO_CONTENT, type Entry } from "./entry";
@@ -244,12 +245,13 @@ class BodyReader {
     const starts: Stored["starts"] = new Map();
     const added: Stored["added"] = new Map();
     const commentedHeadings = new Set<string>();
+    const written = this.writtenComments();
     for (const section of sections) {
       const { heading, otherText, isEmptied } = this.readHeading(section.heading);
       const footnoteId = section.heading && this.headingIds(section.heading).filter((id) => this.headings.has(id)).at(-1);
       const start = (section.heading ?? section.outsideRows[0])?.storedIn[0];
       if (start) starts.set(start, { heading: section.heading && heading, footnoteId, title: section.title, isEmptied });
-      const hasComment = (el: Element) => visible(el).some((one) => isW(one, "commentReference"));
+      const hasComment = (el: Element) => visible(el).some((one) => isW(one, "commentReference") && !written.has(attr(one, "id") ?? ""));
       if ([...(section.heading ? [section.heading] : []), ...section.outsideRows].some(({ storedIn }) => storedIn.some(hasComment))) commentedHeadings.add(heading);
       for (const row of section.rows.filter(hasComment)) {
         // The heading above can be another entry's, if its own is missing.
@@ -295,6 +297,12 @@ class BodyReader {
     return new Map(
       [...found].map(([row, markers]) => [row, markers.map(({ hasBookmark, ...ids }) => ({ ...ids, isCopy: !hasBookmark && (count.get(ids.sourceId)! > 1 || isElsewhere(row, ids)) }))]),
     );
+  }
+
+  /** The comments that the tool wrote, by what the text calls them. A reply that someone added in the sub doc isn't one. */
+  private writtenComments(): Set<string> {
+    const recorded = new Set(this.record.comments?.map(({ id }) => id));
+    return new Set(recorded.size === 0 ? [] : readThreads(this.file, this.styles).flat().filter(({ durableIds }) => durableIds.some((id) => recorded.has(id.toUpperCase()))).map(({ id }) => id));
   }
 
   private pageWords(): string[] {

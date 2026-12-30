@@ -497,7 +497,12 @@ export class CarryOver {
       warnings.push(`Words in the header or footer of the round ${record.round} sub doc's pages aren't carried over: ${stored.pageWords.map((words) => `“${words}”`).join(", ")}.`);
     }
     if (stored.commentedHeadings.length > 0) {
-      warnings.push(`Sub doc comments aren't carried over. Look at the ones in the round ${record.round} sub doc: ${inOrder(new Set(stored.commentedHeadings.map(nameIn)))}.`);
+      const names = inOrder(new Set(stored.commentedHeadings.map(nameIn)));
+      warnings.push(
+        this.subDoc.isRecordLost
+          ? `Comments in the round ${record.round} sub doc aren't carried over, and the tool can't tell which ones came from the article. The ones in the new draft are copied from there. Look at the others: ${names}.`
+          : `Sub doc comments aren't carried over. Look at the ones in the round ${record.round} sub doc: ${names}.`,
+      );
     }
     return warnings;
   }

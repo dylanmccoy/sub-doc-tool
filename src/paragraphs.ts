@@ -2,7 +2,7 @@ import type { Document, Element } from "@xmldom/xmldom";
 import { append, type Format, type FormattedText } from "./formatted-text";
 import { PLACEHOLDERS } from "./placeholders";
 import { isOn, type Styles } from "./styles";
-import { attr, childElements, elements, findW, isW, W } from "./word-file";
+import { anyAttr, attr, childElements, elements, findW, isW, linkId, W } from "./word-file";
 
 /** A footnote mark in the article. */
 export interface Mark {
@@ -13,9 +13,50 @@ export interface Mark {
   custom: boolean;
 }
 
+/** What a tracked change did to something. Text that was moved is stored in both places. */
+export type Edit = "inserted" | "deleted" | "movedAway" | "movedHere";
+
+/** A character that is stored by its number in a font. */
+export interface FontSymbol {
+  font: string;
+  char: string;
+  /** The number means the same in any font, as for an emoji. */
+  isUnicode: boolean;
+}
+
+export interface Move {
+  name: string;
+  isNewPlace: boolean;
+}
+
+/** Where something is, and what tracked changes did to it. */
+export interface Place {
+  /** Where it is in the paragraph's text. For something that is gone, where it would be. */
+  at: number;
+  isGone: boolean;
+  edit?: Edit;
+  /** The move it is part of, in its old or its new place. The name ties the two together. It is empty if the file gives none. */
+  move?: Move;
+}
+
+/** One thing in a paragraph as it is stored, with what tracked changes took away. */
+export type Step = Place &
+  (
+    /** With the ID of the link it is in. A symbol's text only stands for it. */
+    | { kind: "text"; text: string; link?: string; symbol?: FontSymbol }
+    /** Something that the sub doc leaves out: hidden text, or an endnote mark or a floating picture, which have no text. */
+    | { kind: "unshown"; text: string }
+    | { kind: "mark"; id: string; custom: boolean }
+    | { kind: "commentStart" | "commentEnd" | "comment"; id: string }
+    /** The end of a paragraph that was joined with the next one. */
+    | { kind: "break" }
+  );
+
 /** The words a reader sees, without footnote marks. */
 export interface Paragraph extends FormattedText {
   marks: Mark[];
+  /** Everything in it in order, to find what article comments are attached to. */
+  steps: Step[];
   hasHiddenText: boolean;
   hasEndnotes: boolean;
   /** Where it is stored, which is several places if it was joined with the ones after it. */
@@ -35,14 +76,13 @@ const SHOWN_AS: Record<string, string> = {
   object: PLACEHOLDERS.object,
   // Parts that a reader never sees, or that are handled elsewhere.
   rPr: "",
+  delText: "",
   softHyphen: "",
   instrText: "",
-  delText: "",
   delInstrText: "",
   lastRenderedPageBreak: "",
   footnoteRef: "",
   endnoteRef: "",
-  commentReference: "",
   annotationRef: "",
 };
 
@@ -62,17 +102,34 @@ interface ParagraphOptions {
 /** Reads every paragraph under an element, in order, with tracked changes accepted. */
 export function readParagraphs(root: Element, styles: Styles, { picture = PLACEHOLDERS.picture, joinCells = true }: ParagraphOptions = {}): Paragraph[] {
   const paragraphs: Paragraph[] = [];
+  const moves = findMoves(root);
   // Paragraphs whose end was deleted run on into the next one, even when that one is in a table, as in Word.
   let joined: Element[] = [];
+  // A commented range can start or end between two paragraphs, or in a deleted row.
+  const between = new Map<Element, Step[]>();
+  let waiting: Step[] = [];
   const finish = () => {
-    if (joined.length > 0) paragraphs.push(readParagraph(joined, styles, picture));
+    if (joined.length > 0) paragraphs.push(readParagraph(joined, styles, picture, moves, between));
     joined = [];
+  };
+  // What was in a deleted row or cell. An article comment can be on it, or on words around it too.
+  const gone: Omit<Place, "at"> = { isGone: true, edit: "deleted" };
+  const deletedSteps = (el: Element): Step[] => {
+    if (isCommentAnchor(el)) return [anchorStep(el, { at: 0, ...gone })];
+    if (isW(el, "p")) return [...readParagraph([el], styles, picture, moves, new Map(), gone).steps, { kind: "break", at: 0, ...gone }];
+    return isRepeat(el) ? [] : childElements(el).flatMap(deletedSteps);
   };
   const visit = (el: Element) => {
     if (isW(el, "p")) {
       joined.push(el);
+      between.set(el, waiting);
+      waiting = [];
       if (!isEndDeleted(el)) finish();
-    } else if (!isRepeat(el) && !isDeletedFromTable(el)) {
+    } else if (isCommentAnchor(el)) {
+      waiting.push(anchorStep(el, { at: 0, isGone: false }));
+    } else if (isDeletedFromTable(el)) {
+      waiting.push(...deletedSteps(el));
+    } else if (!isRepeat(el)) {
       const isBorder = isW(el, "tc") && !joinCells;
       if (isBorder) finish();
       childElements(el).forEach(visit);
@@ -81,7 +138,29 @@ export function readParagraphs(root: Element, styles: Styles, { picture = PLACEH
   };
   visit(root);
   finish();
+  const last = paragraphs.at(-1);
+  last?.steps.push(...waiting.map((step) => ({ ...step, at: last.text.length })));
   return paragraphs;
+}
+
+const COMMENT_ANCHORS = { commentRangeStart: "commentStart", commentRangeEnd: "commentEnd", commentReference: "comment" } as const;
+const isCommentAnchor = (el: Element) => el.namespaceURI === W && el.localName! in COMMENT_ANCHORS;
+const anchorStep = (el: Element, place: Place): Step => ({ kind: COMMENT_ANCHORS[el.localName as keyof typeof COMMENT_ANCHORS], id: attr(el, "id") ?? "", ...place });
+
+/** Finds the name of the move that each piece of moved text belongs to. */
+function findMoves(root: Element): Map<Element, Move> {
+  const moves = new Map<Element, Move>();
+  const open: { id: string | null; kind: string; name: string }[] = [];
+  for (const el of elements(root, "*")) {
+    const [, kind, edge] = /^(moveFrom|moveTo)(RangeStart|RangeEnd)?$/.exec(el.localName!) ?? [];
+    if (!kind) continue;
+    if (edge === "RangeStart") open.push({ id: attr(el, "id"), kind, name: attr(el, "name") ?? "" });
+    else if (edge) {
+      const at = open.findIndex((one) => one.id === attr(el, "id") && one.kind === kind);
+      if (at >= 0) open.splice(at, 1);
+    } else moves.set(el, { name: open.filter((one) => one.kind === kind).at(-1)?.name ?? "", isNewPlace: kind === "moveTo" });
+  }
+  return moves;
 }
 
 const isEndDeleted = (p: Element) => childElements(findW(findW(p, "pPr"), "rPr")).some(isDeletion);
@@ -97,13 +176,16 @@ const isRepeat = (el: Element) => el.localName === "Fallback";
 /** Whether an element isn't there once tracked changes are accepted, or only repeats what is beside it. */
 export const isGone = (el: Element) => isDeletion(el) || isDeletedFromTable(el) || isRepeat(el);
 
+const EDITS: Record<string, Edit> = { ins: "inserted", del: "deleted", moveFrom: "movedAway", moveTo: "movedHere" };
+
 /** Reads one paragraph, which can be stored as several that were joined. The last one gives its style and section. */
-function readParagraph(joined: Element[], styles: Styles, picture: string): Paragraph {
+function readParagraph(joined: Element[], styles: Styles, picture: string, moves: Map<Element, Move>, between: Map<Element, Step[]>, within: Omit<Place, "at"> = { isGone: false }): Paragraph {
   const last = joined.at(-1)!;
   const result: Paragraph = {
     text: "",
     formats: [],
     marks: [],
+    steps: [],
     hasHiddenText: false,
     hasEndnotes: false,
     storedIn: joined,
@@ -112,8 +194,14 @@ function readParagraph(joined: Element[], styles: Styles, picture: string): Para
   };
   // One item per open field: true until its result starts, because the instruction isn't shown.
   const inInstruction: boolean[] = [];
-  const show = (text: string, format?: Format) => {
-    if (!inInstruction.includes(true)) append(result, text, format);
+  // The tracked change and the link that what is being read is in.
+  let around = within;
+  let link: string | undefined;
+  const place = (): Place => ({ at: result.text.length, ...around });
+  const show = (text: string, format?: Format, symbol?: FontSymbol) => {
+    if (inInstruction.includes(true) || text === "") return;
+    result.steps.push({ kind: "text", text, ...place(), ...(link && { link }), ...(symbol && { symbol }) });
+    if (!around.isGone) append(result, text, format);
   };
 
   const visit = (el: Element) => {
@@ -124,9 +212,14 @@ function readParagraph(joined: Element[], styles: Styles, picture: string): Para
     }
     if (isW(el, "r")) return readRun(el);
     if (isW(el, "pPr")) return;
-    // A field can start or end in deleted text without being deleted itself.
-    if (isDeletion(el)) return elements(el, "fldChar").forEach(readFieldPart);
+    if (isCommentAnchor(el)) return void result.steps.push(anchorStep(el, place()));
+    const outside = { around, link };
+    const edit = el.namespaceURI === W ? EDITS[name] : undefined;
+    // What is deleted is read too, because a field can start or end there and an article comment can be on it.
+    if (edit) around = { isGone: around.isGone || isDeletion(el), edit: around.isGone && !isDeletion(el) ? around.edit : edit, move: moves.get(el) ?? around.move };
+    if (isW(el, "hyperlink")) link = linkId(el) ?? link;
     childElements(el).forEach(visit);
+    ({ around, link } = outside);
   };
 
   const readFieldPart = (el: Element) => {
@@ -139,37 +232,50 @@ function readParagraph(joined: Element[], styles: Styles, picture: string): Para
   const readRun = (run: Element) => {
     const { hidden, format } = styles.read(run, last);
     let typedMarkFollows = false;
-    const showUnlessHidden = (text: string) => {
-      if (hidden && text) result.hasHiddenText = true;
-      else show(text, format);
+    const showUnlessHidden = (text: string, symbol?: FontSymbol) => {
+      if (!hidden || !text) return show(text, format, symbol);
+      result.steps.push({ kind: "unshown", text, ...place() });
+      if (!around.isGone) result.hasHiddenText = true;
     };
     const visitPart = (el: Element) => {
       const name = el.localName!;
       if (el.namespaceURI !== W) {
         if (name === "AlternateContent" || name === "Choice") childElements(el).forEach(visitPart);
-        else if (name !== "Fallback") showUnlessHidden(name === "symEx" ? PLACEHOLDERS.symbol : PLACEHOLDERS.other);
+        else if (name !== "Fallback") showUnlessHidden(name === "symEx" ? PLACEHOLDERS.symbol : PLACEHOLDERS.other, name === "symEx" ? readSymbol(el) : undefined);
       } else if (name === "footnoteReference") {
         typedMarkFollows = isOn(attr(el, "customMarkFollows"), false);
-        result.marks.push({ offset: result.text.length, id: attr(el, "id") ?? "", custom: typedMarkFollows });
+        const mark = { id: attr(el, "id") ?? "", custom: typedMarkFollows };
+        result.steps.push({ kind: "mark", ...mark, ...place() });
+        if (!around.isGone) result.marks.push({ offset: result.text.length, ...mark });
       } else if (name === "fldChar") {
         readFieldPart(el);
+      } else if (isCommentAnchor(el)) {
+        result.steps.push(anchorStep(el, place()));
       } else if (name === "endnoteReference") {
-        result.hasEndnotes = true;
+        result.steps.push({ kind: "unshown", text: "", ...place() });
+        result.hasEndnotes ||= !around.isGone;
       } else {
-        let text = shownText(el, picture);
+        let text = name === "delText" && around.isGone ? (el.textContent ?? "") : shownText(el, picture);
         if (typedMarkFollows && (name === "t" || name === "sym")) {
           text = name === "t" ? text.replace(/^([^\p{L}\p{N}\s.,;:?!]+|\S+$)/u, "") : "";
           typedMarkFollows = false;
         }
-        showUnlessHidden(text);
+        if (text === "" && (name === "drawing" || name === "pict")) result.steps.push({ kind: "unshown", text, ...place() });
+        showUnlessHidden(text, name === "sym" ? readSymbol(el) : undefined);
       }
     };
     childElements(run).forEach(visitPart);
   };
 
-  joined.flatMap(childElements).forEach(visit);
+  joined.forEach((p, i) => {
+    if (i > 0) result.steps.push({ kind: "break", ...place() });
+    result.steps.push(...(between.get(p) ?? []).map((step) => ({ ...step, at: result.text.length })));
+    childElements(p).forEach(visit);
+  });
   return result;
 }
+
+const readSymbol = (el: Element): FontSymbol => ({ font: anyAttr(el, "font") ?? "", char: anyAttr(el, "char") ?? "", isUnicode: el.localName === "symEx" });
 
 /** Whether anything is left of an equation. */
 const hasRuns = (equation: Element): boolean =>
