@@ -87,7 +87,7 @@ const ALSO = "(?:\\s+(?:also|generally|especially|particularly|in\\s+particular|
 const EG = "(?:e\\.\\s?g\\.|eg|for\\s+example)";
 const ENDS_SIGNAL = "(?![\\p{L}\\p{N}]),?\\s*";
 const SEE = `(?:but\\s+)?(?:see|cf\\.?)${ALSO}`;
-const SIGNAL = `(?:(?:${SEE}|accord|contra|compare)(?:,?\\s*${EG})?|${EG})${ENDS_SIGNAL}`;
+export const SIGNAL = `(?:(?:${SEE}|accord|contra|compare)(?:,?\\s*${EG})?|${EG})${ENDS_SIGNAL}`;
 export const FIRST_SIGNAL = new RegExp(`^${SIGNAL}`, "iu");
 /** A signal after other words. A capital there is part of a name, as in "The Lamp Accord". */
 const LATER_SIGNAL = new RegExp(`(?<![\\p{L}\\p{N}.])(?:${SEE}(?:,?\\s*${EG})?|${EG})${ENDS_SIGNAL}`, "gu");

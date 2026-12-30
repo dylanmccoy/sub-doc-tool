@@ -514,6 +514,27 @@ const edits: [name: string, before: string[], now: string[], expected: string[],
     ["Lamps glow. | Doe 5.", "Oils burn. | Roe 6.", "Wax melts. | See supra note 2.", "Ice cracks. | See supra note 3."],
     ["1 > 1 Unchanged", "2 > 2 Unchanged", "3 > 3 Changed", "4 > 4 Changed"],
   ],
+  ...[
+    ["42 U.S.C. § 2000e.", "42 U.S.C. § 2000e-5."],
+    ["Fed. R. Civ. P. 4.", "Fed. R. Civ. P. 4.1."],
+    ["Lamp Act § 5.", "Oil Lamp Act § 5."],
+    ["Jane Doe, Lamps, 5 Inv. L. Rev. 4 (1801).", "Jane Doe, Lamps and Oils, 5 Inv. L. Rev. 4 (1801)."],
+    ["Smith v. Jones, 12 F.3d 45 (2d Cir. 1999).", "Brown v. Green, 88 F.3d 21 (2d Cir. 1999) (citing Smith v. Jones, 12 F.3d 45 (2d Cir. 1999))."],
+  ].flatMap(([before, now]): (typeof edits)[number][] => [
+    [
+      `a citation that only has another one's words in it: ${now}`,
+      ["Lamps glow. | Doe 5.", `The court of appeals held that the search of the car was lawful. | ${before}`, "Wax melts. | Moss 7."],
+      ["Lamps glow. | Doe 5.", `The court of appeals held that the sale of the farm was void. | ${now}`, "Wax melts. | Moss 7."],
+      ["1 > 1 Unchanged", "- > 2 New", "3 > 3 Unchanged", "2 > - Deleted"],
+      ["2 ? 2"],
+    ],
+    [
+      `a citation that only has another one's words in it, behind a cross-reference: ${now}`,
+      [`Lamps glow. | ${before}`, "Ice cracks. | See supra note 1."],
+      [`Lamps glow. | ${now}`, "Ice cracks. | See supra note 1."],
+      ["1 > 1 Changed", "2 > 2 Changed"],
+    ],
+  ]),
   ["empty footnotes without a sentence", [" | ", "Lamps glow. | Doe 5."], [" | Roe 6.", "Lamps glow. | Doe 5."], ["- > 1 New", "2 > 2 Unchanged", "1 > - Deleted"]],
   [
     "a small wording change, from several to most",

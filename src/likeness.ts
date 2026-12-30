@@ -1,4 +1,5 @@
 import { findCrossReferences } from "./cross-references";
+import { FIRST_SIGNAL, SIGNAL } from "./sources";
 
 const wordsOf = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
@@ -33,23 +34,30 @@ export function btlLikeness(a: string, b: string): number {
  * The page in a source, in "Doe, supra note 1, at 5", "34 Inv. Rep. 5, 7" or "Doe (n 1) 5". No other number counts as one, because it
  * can be all that tells two sources apart: "Lamp Act § 5", "Lamp Report 5 (1801)", or the first page of a case.
  */
-const PAGE = /(?<=\bat\s|[\d#][,)]\s)(?!(?:1[5-9]|20)\d\d(?!\d))\d+(?:[–-]\d+)?(?=[.;,](?:\s|$)|\s\(|$)/g;
+const PAGE = /(?<=\bat\s|(?<!(?:§|\bch\.)\s*)(?<!\d)\d+,\s|#,\s|[\d#]\)\s)(?!(?:1[5-9]|20)\d\d(?!\d))\d+(?:[–-]\d+)?(?=[.;,](?:\s|$)|\s\(|$)/g;
 
 /** A BTL without its pages and the numbers of the footnotes it refers to. */
 export const withoutPages = (btl: string) => numberless(btl).replace(PAGE, "#");
 
+/** Where a citation can start or end: at a semicolon, at either end of the BTL, or at a sentence that starts with a signal. */
+const STARTS = new RegExp(`(?:^|;\\s+)(?:${SIGNAL})?$|\\.\\s+${SIGNAL}$`, "iu");
+const ENDS = new RegExp(`^(?:\\.?\\s*$|\\.?;|\\.\\s+${SIGNAL})`, "iu");
+
 /**
- * Whether a BTL still has every word and number that it had before, whatever was added. The numbers of
- * the footnotes it refers to don't count. Nothing less is certain: a name or a
- * number can be all that tells two sources apart.
+ * Whether a BTL still has each citation that it had before, word for word, whatever was added between them. The numbers of the
+ * footnotes it refers to don't count. A word or number inside a citation can mean another source: "Rule 4" isn't "Rule 4.1", and
+ * "Lamp Act § 5" isn't "Oil Lamp Act § 5".
  */
 export function stillCites(before: string, now: string): boolean {
-  const left = wordsOf(numberless(now));
-  return wordsOf(numberless(before)).every((word) => {
-    const at = left.indexOf(word);
-    if (at >= 0) left.splice(at, 1);
-    return at >= 0;
-  });
+  const text = numberless(now);
+  const hasWhole = (citation: string) => {
+    for (let at = text.indexOf(citation); at >= 0; at = text.indexOf(citation, at + 1)) {
+      if (STARTS.test(text.slice(0, at)) && ENDS.test(text.slice(at + citation.length))) return true;
+    }
+    return false;
+  };
+  const citations = numberless(before).split(";").map((part) => part.trim().replace(FIRST_SIGNAL, "").replace(/\.$/, ""));
+  return citations.every((citation) => citation === "" || hasWhole(citation));
 }
 
 /** How much of two sentences is the same, from 0 to 1. Only words in the same order count. */
