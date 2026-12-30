@@ -417,6 +417,8 @@ test("in random drafts with added and moved sentences, a comment is in exactly t
     }));
     // A sentence that is all gone is in other tests.
     for (const { words } of made) if (words.every(({ isCut }) => isCut)) words[random(words.length)]!.isCut = false;
+    // An old sentence had at least one word before.
+    for (const { words } of made) if (words.every(({ isAdded }) => isAdded)) words[0]!.isAdded = false;
     const all = made.flatMap(({ words }, i) => words.map((_, j) => ({ i, j })));
     const from = random(all.length);
     const to = Math.min(all.length - 1, from + (random(2) ? 0 : random(5)));
