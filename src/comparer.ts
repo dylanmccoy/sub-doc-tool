@@ -59,8 +59,8 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
     footnotes: now.map(({ btl, sources: ownSources }, n) => {
       const previous = previousOf.get(n);
       if (previous !== undefined) {
-        const change = changes.describe(previous, n, hasColorHistory);
         const sources = sourcesOf(previous, n);
+        const change = changes.describe(previous, n, hasColorHistory, sources);
         const needsNewSignOffs = changes.needsNewSignOffs(previous, n, change, sources, hasColorHistory);
         return { previous, change, sources, needsNewSignOffs, ...(citesAnother.has(n) && { citesAnother: true }) };
       }
@@ -162,6 +162,8 @@ function normalizeRefFormats(text: string, spans: FormatSpan[]): FormatSpan[] | 
   for (let i = cursor; i < text.length; i++) pushChar(at[i]!);
   return normalized;
 }
+
+const cleanSource = (text: string) => text.trim().replace(/[.;\s]+$/, "");
 
 interface ChangedRef {
   number: number;
@@ -306,6 +308,15 @@ class Differences {
     return !hasColorHistory && Object.values(now.formats).some((spans) => spans.some(({ format }) => format.color));
   }
 
+  /** Whether a matched, unedited source only changed cross-reference numbers pointing to the same footnotes. */
+  private isValidRenumberedSource(b: number, source: SourceMatches["sources"][number]): boolean {
+    if (source.previous === undefined || source.isEdited) return false;
+    const oldSource = this.before[b]!.sources[source.previous];
+    if (!oldSource) return false;
+    const [oldText, newText] = [cleanSource(oldSource.text), cleanSource(source.text)];
+    return numberless(oldText) === numberless(newText) && this.changedRefSpans(oldText, newText).length === 0;
+  }
+
   needsNewSignOffs(b: number, n: number, change: Change, { sources }: SourceMatches, hasColorHistory: boolean): boolean[] {
     if (change.label === "Unsure") return sources.map(() => true);
     if (change.label !== "Changed") return sources.map(() => false);
@@ -334,19 +345,13 @@ class Differences {
       } else if (hasUnknown) {
         seenPlaceholder = true;
       }
-      const hasBadRef = (() => {
-        if (!sameWording && source.previous !== undefined && !source.isEdited) {
-          const oldSource = before.sources[source.previous];
-          if (oldSource && numberless(oldSource.text) === numberless(source.text)) {
-            return this.changedRefSpans(oldSource.text, source.text).length > 0;
-          }
-        }
-        return btlRefs.some((ref) =>
-          ref.unlinked
-            ? mentionedFootnotes(sameWording ? withoutCertainReferences(source.text) : source.text).includes(ref.number)
-            : ref.start < end && ref.end > start,
-        );
-      })();
+      const hasBadRef = !sameWording && this.isValidRenumberedSource(b, source)
+        ? false
+        : btlRefs.some((ref) =>
+            ref.unlinked
+              ? mentionedFootnotes(sameWording ? withoutCertainReferences(source.text) : source.text).includes(ref.number)
+              : ref.start < end && ref.end > start,
+          );
       return (
         source.previous === undefined ||
         source.isEdited === true ||
@@ -358,12 +363,16 @@ class Differences {
     });
   }
 
-  describe(b: number, n: number, hasColorHistory: boolean): Change {
+  describe(b: number, n: number, hasColorHistory: boolean, matched?: SourceMatches): Change {
     const [before, now] = [this.before[b]!, this.now[n]!];
-    const { notes, neighbor, previousSource, meansDiffer } = this.mayCiteAnother[n]!;
+    const { btlRefs, sentenceNotes, neighbor, previousSource, meansDiffer } = this.mayCiteAnother[n]!;
     const unknownColor = this.unknownColor(now, hasColorHistory);
     const isSameWording = numberless(before.btl) === numberless(now.btl);
     const refsChanged = isSameWording && before.btl !== now.btl;
+    const btlNotes = !isSameWording && matched
+      ? [...new Set(btlRefs.flatMap(({ number }) => (matched.sources.some((source) => !this.isValidRenumberedSource(b, source) && mentionedFootnotes(source.text).includes(number)) ? [number] : [])))]
+      : [...new Set(btlRefs.map(({ number }) => number))];
+    const notes = [...new Set([...btlNotes, ...sentenceNotes])];
     const reasons = [
       !isSameWording && "The BTL changed",
       unknownColor && "The earlier sub doc didn't record text colors. Check them in the earlier draft",

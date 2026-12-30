@@ -11,23 +11,23 @@ export interface CrossReference {
  * mean a note in the source itself, as in "Lamp, supra, note 3". Group 1 is the word for "note".
  */
 const NOTE =
-  /(?:(?<![\p{L}\p{N}])(?:[Ss]upra|SUPRA|[Ii]nfra|INFRA)\s+(?:text\s+(?:(?:and|&)\s+)?(?:accompanying|surrounding|following|preceding|at)\s+)?((?:[Ff]oot)?[Nn]otes?|f?nn?\.?)\s*|\((nn?)\s+)(?=\d)/gu;
+  /(?:(?<![\p{L}\p{N}])(?:[Ss]upra|SUPRA|[Ii]nfra|INFRA)\s+(?:text\s+(?:(?:and|&)\s+)?(?:accompanying|surrounding|following|preceding|at)\s+)?((?:[Ff]oot)?[Nn]otes?|(?:FOOT)?NOTES?|f?nn?\.?|F?NN?\.?)\s*|\((nn?)\s+)(?=\d)/gu;
 const IS_PLURAL = /^(?:(?:foot)?notes|f?nn\.?)$/i;
 /** The end of a number: not "3a", "4.5" or "1,200". */
 const END = String.raw`(?![\p{L}\p{N}]|\.\d|,\d{3}(?!\d))`;
 const NUMBER = new RegExp(String.raw`(\d+)${END}`, "uy");
 /** The rest of a range. A longer dash isn't one: "notes 12–14—3 of which were reversed". Group 1 is there for a dash. */
-const RANGE_END = new RegExp(String.raw`(?:([-\u2010-\u2013\u2212])|\s+(?:to|through)\s+)(\d+)${END}`, "uy");
+const RANGE_END = new RegExp(String.raw`(?:\s*([-\u2010-\u2013\u2212])\s*|\s+(?:to|through)\s+)(\d+)${END}`, "uy");
 /** The last of a list, but not a volume, as in "notes 3 and 5 Lamp Code § 7". */
 const LAST = new RegExp(String.raw`\s+(?:and|or|&)\s+(\d+)${END}(?!\s+[\p{Lu}§])`, "uy");
 /**
  * One more number where the list could be finished and the sentence go on, as in "notes 3–4, 12 lamps" or "notes 3–4 and 12 lamps". So what
- * follows has to show that it's a note. Group 1 is there when the list says that this is the last one.
+ * follows has to show that it's a note. Explicit "and"/"or"/"&" also allows "in" or "on" (as in "notes 1, 2, and 3 on lamps").
  */
-const ONE_MORE = new RegExp(
-  String.raw`(?:,\s*|(?=\s+(?:and|or|&)\s))(\s*(?:and|or|&)\s+)?(\d+)${END}(?=$|[.,;:?!)\]”"’'\u2010-\u2015-]|\s+(?:[(\[&]|(?:and|or|to|through|at|for|with)\s))`,
-  "uy",
-);
+const AFTER_MORE = String.raw`(?=$|[.,;:?!)\]”"’'\u2010-\u2015-]|\s+(?:[(\[&\u2014]|passim\b|(?:and|or|to|through|at|for|with)\s))`;
+const AFTER_LIST_END = String.raw`(?=$|[.,;:?!)\]”"’'\u2010-\u2015-]|\s+(?:[(\[&\u2014]|passim\b|(?:and|or|to|through|at|for|with|in|on)\s))`;
+const ONE_MORE = new RegExp(String.raw`,\s*(\d+)${END}${AFTER_MORE}`, "uy");
+const ONE_MORE_LAST = new RegExp(String.raw`(?:,\s*|(?=\s+(?:and|or|&)\s))(\s*(?:and|or|&)\s+)(\d+)${END}${AFTER_LIST_END}`, "uy");
 /** A quotation refers to the footnotes of what it quotes. */
 const QUOTATION = /“[^”]*”|(?<![^\s([—–])"(?=\S)[^"]*"/gu;
 
@@ -62,16 +62,25 @@ function readNumbers(text: string, start: number, at: number, isPlural: boolean)
   const found: CrossReference[] = [{ start, end: first.end, footnote: Number(first.digits) }];
   // A list needs an "and" before its last number, so until then a number after "and" is a note.
   let isFinished: boolean = false;
-  while (isPlural) {
+  while (true) {
     const { end: from, footnote: previous } = found.at(-1)!;
     const range = read(RANGE_END, from);
+    // Singular "note" can still introduce a single range such as "note 1–3", but not a list.
+    if (!isPlural) {
+      if (range) {
+        const footnote = range.group1 ? endOfRange(previous, range.digits) : Number(range.digits);
+        if (footnote > previous) found.push({ start: range.end - range.digits.length, end: range.end, footnote });
+      }
+      break;
+    }
     const last: FoundNumber | null = range || isFinished ? null : read(LAST, from);
-    const next: FoundNumber | null = range ?? last ?? read(ONE_MORE, from);
+    const ending: FoundNumber | null = range || last ? null : read(ONE_MORE_LAST, from);
+    const next: FoundNumber | null = range ?? last ?? ending ?? read(ONE_MORE, from);
     if (!next) break;
     const footnote = range?.group1 ? endOfRange(previous, next.digits) : Number(next.digits);
     if (range && footnote <= previous) break;
     found.push({ start: next.end - next.digits.length, end: next.end, footnote });
-    isFinished ||= range !== null || last !== null || next.group1 !== undefined;
+    isFinished ||= range !== null || last !== null || ending !== null;
   }
   return found;
 }

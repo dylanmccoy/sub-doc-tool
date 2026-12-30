@@ -4,7 +4,7 @@ import { strFromU8, unzipSync } from "fflate";
 import { compare } from "../src/comparer";
 import { createSubDoc } from "../src/create-sub-doc";
 import type { Footnote } from "../src/draft-reader";
-import { CHECK_PROOF, EDITED_PROOF, OLD_PART } from "../src/entry-fields";
+import { CHECK_PROOF, EDITED_PROOF, NOT_CITED, OLD_PART } from "../src/entry-fields";
 import { splitSources } from "../src/sources";
 import { readSubDoc } from "../src/sub-doc-reader";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
@@ -351,4 +351,68 @@ test.describe("per-source sign-offs and proof carry-over", () => {
     expect(readBack(stale).find(({ heading }) => heading.startsWith("FN 3"))!.heading).toContain("Changed");
     expect(signOffSummary(stale, "FN 3")).toEqual([["1 CC Ana Lark: Oct 6, 2026", "1 QC Ana Lark: Oct 6, 2026", "2 CC -", "2 QC -"]]);
   });
+});
+
+test.describe("attacker scenarios: cross-reference edge cases", () => {
+  test("round 3 does not resurrect a removed oldPart row or warn on a Minor renumbered cross-reference", () => {
+    const draft1 = draftOf(`A. | ${DOE}.`, "B. | Doe, supra note 1, at 4; Carl Moss, Wax 2 (1805).");
+    const draft2 = draftOf(`A. | ${DOE}.`, "B. | Doe, supra note 1, at 4.");
+    const draft3 = draftOf("New. | Added 1 (1800).", `A. | ${DOE}.`, "B. | Doe, supra note 2, at 4.");
+    const r1 = editRow(screenshots(signAll(createSubDoc({ draft: draft1 }).subDoc), 3), 2, prove(p(picture("rIdShot3", 1000, 1000))));
+    const r2 = createSubDoc({ draft: draft2, previousSubDoc: r1 });
+    expect(r2.warnings).toEqual([]);
+    const r3 = createSubDoc({ draft: draft3, previousSubDoc: r2.subDoc });
+    expect(r3.warnings).toEqual([]);
+    const entry = readBack(r3.subDoc, { hasSourcing: true }).find(({ heading }) => heading.startsWith("FN 3"))!;
+    expect(entry.heading).toContain("Minor");
+    const oldRow = entry.sources.find(({ fields }) => Object.keys(fields).some((k) => k.includes(OLD_PART)))!;
+    expect(oldRow.proof.join(" ")).toContain(NOT_CITED);
+  });
+
+  test("deleting a sibling source while renumbering onto its old number keeps the surviving source unsigned-free", () => {
+    const before = footnotes(`A. | ${DOE}.`, `B. | ${ROE}.`, "C. | Doe, supra note 1, at 4; Roe, supra note 2, at 5.");
+    const now = footnotes("New. | Added 1 (1800).", `A. | ${DOE}.`, `B. | ${ROE}.`, "C. | Doe, supra note 2, at 4.");
+    const last = compare(before, now, 1).footnotes.at(-1)!;
+    expect(last.change.label).toBe("Changed");
+    expect(last.change.reason).not.toMatch(/Note 2/);
+    expect(last.needsNewSignOffs).toEqual([false]);
+
+    const before3 = footnotes(`A. | ${DOE}.`, `B. | ${ROE}.`, `C. | ${MOSS}.`, "D. | See supra note 1; supra note 2; supra note 3.");
+    const now3 = footnotes("New. | Added 1 (1800).", `A. | ${DOE}.`, `B. | ${ROE}.`, `C. | ${MOSS}.`, "D. | See supra note 2; supra note 4.");
+    const last3 = compare(before3, now3, 1).footnotes.at(-1)!;
+    expect(last3.change.label).toBe("Changed");
+    expect(last3.change.reason).not.toMatch(/Note 2/);
+    expect(last3.needsNewSignOffs).toEqual([false, false]);
+  });
+
+  const moreShapes: [name: string, beforeRef: string, afterRef: string, isInfra?: boolean][] = [
+    ["comma list followed by passim", "See supra notes 1, 2, and 3 passim.", "See supra notes 2, 3, and 4 passim."],
+    ["comma list followed by in particular", "See supra notes 1, 2, and 3 in particular.", "See supra notes 2, 3, and 4 in particular."],
+    ["comma list followed by on lamps", "See supra notes 1, 2, and 3 on lamps.", "See supra notes 2, 3, and 4 on lamps."],
+    ["comma list followed by spaced em-dash", "See supra notes 1, 2, and 3 — all lamps.", "See supra notes 2, 3, and 4 — all lamps."],
+    ["range with spaces around en-dash", "See supra notes 1 – 3.", "See supra notes 2 – 4."],
+    ["singular note with range", "See supra note 1–3.", "See supra note 2–4."],
+    ["all-caps SUPRA NOTE", "SUPRA NOTE 1.", "SUPRA NOTE 2."],
+    ["all-caps SUPRA NOTES range", "SUPRA NOTES 1–3.", "SUPRA NOTES 2–4."],
+    ["all-caps INFRA NOTE", "INFRA NOTE 6.", "INFRA NOTE 7.", true],
+  ];
+  const base = [
+    `Lamps glow. | ${DOE}.`,
+    `Oils burn. | ${ROE}.`,
+    `Wax melts. | ${MOSS}.`,
+    `Tar drips. | ${HALE}.`,
+    `Brass shines. | ${REED}.`,
+    `Iron rusts. | ${COLE}.`,
+    `Posts lean. | ${FINN}.`,
+  ];
+  const added = "New point. | Added Source 1 (1800).";
+  for (const [name, beforeRef, afterRef, isInfra] of moreShapes) {
+    test(name, () => {
+      const before = isInfra ? footnotes(`Ref line. | ${beforeRef}`, ...base) : footnotes(...base, `Ref line. | ${beforeRef}`);
+      const now = isInfra ? footnotes(`Ref line. | ${afterRef}`, added, ...base) : footnotes(added, ...base, `Ref line. | ${afterRef}`);
+      const entry = isInfra ? compare(before, now, 1).footnotes[0]! : compare(before, now, 1).footnotes.at(-1)!;
+      expect(entry.change.label, `${name}: ${entry.change.reason}`).toBe("Minor");
+      expect(entry.needsNewSignOffs).toEqual([false]);
+    });
+  }
 });

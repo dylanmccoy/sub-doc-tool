@@ -140,7 +140,7 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
       })
       .filter(isNeeded);
     const isBack = ({ text }: EntrySource) =>
-      now.some((one) => (one.previous === undefined ? mayCiteSame(text, one.text) : mayHaveAdded(text, old[one.previous]!.source.text, one.text)));
+      now.some((one) => (one.previous === undefined ? mayCiteSame(text, one.text) : one.isEdited !== false && mayHaveAdded(text, old[one.previous]!.source.text, one.text)));
     const earlier = carryOld(recorded).map((one) => (one.isRemoved && isBack(one) ? { ...one, isRemoved: undefined } : one));
     const pointer = [LOST_PROOF, EARLIER_PROOF, NEW_PROOF].find((words) => old.some(({ content }) => content.prompt === words));
     const isAnyToPlace = [...toPlace, ...earlier].some(hasToBePlaced);
