@@ -500,7 +500,7 @@ export class CarryOver {
       const names = inOrder(new Set(stored.commentedHeadings.map(nameIn)));
       warnings.push(
         this.subDoc.isRecordLost
-          ? `Comments in the round ${record.round} sub doc aren't carried over, and the tool can't tell which ones came from the article. The ones in the new draft are copied from there. Look at the others: ${names}.`
+          ? `Comments in the round ${record.round} sub doc aren't carried over, and the tool can't tell which ones came from the article. The ones on an ATL or a BTL in the new draft are copied from there. Look at the others: ${names}.`
           : `Sub doc comments aren't carried over. Look at the ones in the round ${record.round} sub doc: ${names}.`,
       );
     }

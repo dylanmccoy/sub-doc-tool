@@ -39,28 +39,40 @@ export function findGoneSignOffs(lines: SignOffLine[], { footnotes, writtenIn, o
     return line;
   };
   const isIn = (footnoteId: string, { row }: SignOffLine) => row !== undefined && entryOf(row) === footnoteId;
-  /**
-   * Gives the ones that aren't there. Nearly every row has a line that nobody filled in, so in another entry one only counts in
-   * a row that moved there with others of these.
-   */
-  const claimSame = (some: SignOff[], footnoteId: string): SignOff[] => {
-    const moved = new Set<SubDocRow>();
-    const find = (one: SignOff) => {
-      const isSame = (line: SignOffLine) => isSameLine(line.signOff, one);
-      const line = claim((other) => isSame(other) && other.row !== undefined && moved.has(other.row)) ?? claim((other) => isSame(other) && isIn(footnoteId, other)) ?? (one.name ? claim(isSame) : undefined);
-      if (line?.row && one.name) moved.add(line.row);
-      return line;
-    };
-    const found = new Set([...some.filter(({ name }) => name), ...some.filter(({ name }) => !name)].filter(find));
-    return some.filter((one) => !found.has(one));
-  };
-
   const sources = footnotes.flatMap((footnote) => footnote.sources.map((source) => ({ source, footnoteId: footnote.id, row: ownRow(source.id) })));
   const left = new Map<string, SignOff[]>();
   for (const { source, row } of sources) if (row) left.set(source.id, writtenIn(source).filter((one) => !claim((line) => line.row === row && isSameLine(line.signOff, one))));
-  // A source without a row of its own gets all of them again, wherever they are now.
-  const leftWithoutRow = sources.filter(({ row }) => !row).map(({ source, footnoteId }) => ({ id: footnoteId, signOffs: claimSame(writtenIn(source), footnoteId) }));
-  const leftAdded = footnotes.map(({ id, added }) => ({ id, signOffs: claimSame(added?.signOffs ?? [], id) }));
+
+  /**
+   * Nothing shows whose the other rows are but what they say. Lines with a name go first and show it. Nearly every row has
+   * lines that nobody filled in, so those only count in the same entry, or in a row that moved with others of the footnote.
+   */
+  const withoutOwnRow = (footnoteId: string, signOffs: SignOff[]) => ({ id: footnoteId, signOffs, rows: new Set<SubDocRow>() });
+  const added = footnotes.map((footnote) => withoutOwnRow(footnote.id, footnote.added?.signOffs ?? []));
+  // These get all of their lines again anyway, so rows that people added come before them.
+  const rowless = sources.filter(({ row }) => !row).map(({ source, footnoteId }) => withoutOwnRow(footnoteId, writtenIn(source)));
+  type Group = (typeof added)[number];
+  const claimSame = (groups: Group[], isFor: (one: SignOff) => boolean, places: ((group: Group, line: SignOffLine) => boolean)[]) => {
+    for (const group of groups) {
+      group.signOffs = group.signOffs.filter((one) => {
+        if (!isFor(one)) return true;
+        const line = places.map((isPlace) => () => claim((other) => isSameLine(other.signOff, one) && isPlace(group, other))).reduce<SignOffLine | undefined>((found, look) => found ?? look(), undefined);
+        if (line?.row && one.name) group.rows.add(line.row);
+        return !line;
+      });
+    }
+  };
+  const isNamed = ({ name }: SignOff) => name !== "";
+  const isBlank = ({ name }: SignOff) => name === "";
+  const isInItsRows = ({ rows }: Group, { row }: SignOffLine) => row !== undefined && rows.has(row);
+  const isInItsEntry = ({ id }: Group, line: SignOffLine) => isIn(id, line);
+  /** Whether a row may have been the own row of a source, before it lost what shows that. */
+  const wasOwnRow = ({ row }: SignOffLine) => rowless.some(({ rows }) => row !== undefined && rows.has(row));
+  claimSame(added, isNamed, [isInItsRows, isInItsEntry, () => true]);
+  claimSame(added, isBlank, [isInItsRows]);
+  claimSame(rowless, isNamed, [isInItsRows, isInItsEntry, () => true]);
+  claimSame(added, isBlank, [(group, line) => isInItsEntry(group, line) && !wasOwnRow(line)]);
+  claimSame(rowless, isBlank, [isInItsRows, isInItsEntry]);
 
   const isSameJob = (a: SignOff, b: SignOff) => a.round === b.round && a.job === b.job;
   for (const { source, row } of sources) {
@@ -76,9 +88,9 @@ export function findGoneSignOffs(lines: SignOffLine[], { footnotes, writtenIn, o
   }
   const ownRows = new Set(sources.flatMap(({ row }) => row ?? []));
   const isInOwnRow = (signOff: SignOff) => lines.some(({ row, signOff: other }) => row && ownRows.has(row) && isSameLine(other, signOff));
-  for (const one of [...leftWithoutRow, ...leftAdded]) {
+  for (const one of [...added, ...rowless]) {
     for (const isFor of [(a: SignOff, b: SignOff) => a.name === b.name, (a: SignOff) => a.name === ""]) {
-      one.signOffs = one.signOffs.filter((signOff) => isDone(signOff) || !claim((line) => isIn(one.id, line) && isSameJob(line.signOff, signOff) && isFor(signOff, line.signOff) && !isInOwnRow(line.signOff)));
+      one.signOffs = one.signOffs.filter((signOff) => isDone(signOff) || !claim((line) => isIn(one.id, line) && (rowless.includes(one) || !wasOwnRow(line)) && isSameJob(line.signOff, signOff) && isFor(signOff, line.signOff) && !isInOwnRow(line.signOff)));
     }
   }
 
@@ -95,6 +107,6 @@ export function findGoneSignOffs(lines: SignOffLine[], { footnotes, writtenIn, o
   };
   return {
     restored: new Map(sources.flatMap(({ source, footnoteId, row }) => (row ? [[source.id, left.get(source.id)!.map((signOff) => ({ signOff, isElsewhere: canBe(signOff, footnoteId) }))]] : []))),
-    added: new Map(leftAdded.map(({ id, signOffs }) => [id, signOffs.map((signOff) => ({ signOff, fate: fateOf(signOff, id) }))])),
+    added: new Map(added.map(({ id, signOffs }) => [id, signOffs.map((signOff) => ({ signOff, fate: fateOf(signOff, id) }))])),
   };
 }

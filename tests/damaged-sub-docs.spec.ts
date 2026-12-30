@@ -626,6 +626,10 @@ test.describe("what the lead is told about sign-offs that are gone is true of th
     }
   });
 
+  /** Fills in the lines that nobody has. */
+  const signOpen = (name: string, date: string) => (row: string) =>
+    row.replace(/<w:sdt><w:sdtPr><w:id w:val="\d+"\/><w:showingPlcHdr\/>(<w:text\/>|<w:date>).*?<\/w:sdt>/gs, (one, kind: string) => (/Unassigned|pick a date/.test(one) ? t(kind === "<w:text/>" ? name : date) : one));
+
   test.describe("a row with requests that nobody has filled in isn't called gone when someone moved it", () => {
     const again = [LAMPS, OILS, "Wax melts! | Reed, Wax 8 (1806).", TAR];
     const split = () => next(editEntries(WORKED, nth(3, (row) => row + ADDED(row))), ...again).subDoc;
@@ -633,7 +637,7 @@ test.describe("what the lead is told about sign-offs that are gone is true of th
     const only = () => next(editEntries(createSubDoc({ draft: draftOf(LAMPS, OILS, WAX, TAR) }).subDoc, nth(3, (row) => row + typedOnly(row))), LAMPS, OILS, WAX, TAR).subDoc;
     const moves: Record<string, [() => Uint8Array, (xml: string) => string]> = {
       "to another entry": [split, moveRow(4, 1)],
-      "to another entry, after they were signed": [split, steps(nth(4, sign("Gus Pine", "Oct 9, 2026")), moveRow(4, 1))],
+      "to another entry, after they were signed": [split, steps(nth(4, signOpen("Gus Pine", "Oct 9, 2026")), moveRow(4, 1))],
       "to another entry, without the finished ones": [split, steps(nth(4, OPEN), moveRow(4, 1))],
       "to another entry, when it only has those": [only, moveRow(4, 1)],
       "under Unplaced, when it only has those": [only, without("FN 4")],
@@ -661,11 +665,29 @@ test.describe("what the lead is told about sign-offs that are gone is true of th
     }
   });
 
-  test("the requests of a split row are named when they are gone and the source's row lost its markers", () => {
+  test.describe("a split row that is still there isn't called gone when the source's own row is", () => {
     const again = [LAMPS, OILS, "Wax melts! | Reed, Wax 8 (1806).", TAR];
-    const split = next(editEntries(WORKED, nth(3, (row) => row + ADDED(row))), ...again).subDoc;
-    const { warnings } = next(editEntries(split, steps(nth(3, sign("Gus Pine", "Oct 9, 2026")), nth(3, ADDED), nth(4, () => ""))), ...again);
-    expect(warnings.join()).toMatch(/FN 3: .*CC of round 3 by nobody yet and QC of round 3 by nobody yet/);
+    const splitBy = (name: string) => next(editEntries(WORKED, nth(3, (row) => row + ADDED(row).replaceAll("Di Reed", name))), ...again).subDoc;
+    for (const name of ["Di Reed", "Gus Pine"]) {
+      for (const [how, edit] of [
+        ["deleted", nth(3, () => "")],
+        ["deleted, and the requests in the split row are signed", steps(nth(4, signOpen("Hal Rowe", "Oct 9, 2026")), nth(3, () => ""))],
+        ["there without its markers", nth(3, ADDED)],
+      ] as const) {
+        test(`the own row is ${how}, and the split row is signed by ${name}`, () => {
+          const damaged = editEntries(splitBy(name), edit);
+          const { subDoc, warnings } = next(damaged, ...again);
+          expect(Object.keys(told(warnings)).filter((kind) => /^(?:lost|unsure)/.test(kind))).toEqual([]);
+          expect(missing(seen(damaged), seen(subDoc))).toEqual([]);
+        });
+      }
+    }
+
+    test("and its requests are named when it is the one that is gone", () => {
+      const edit = steps(nth(3, signOpen("Hal Rowe", "Oct 9, 2026")), nth(3, ADDED), nth(4, () => ""));
+      const { warnings } = next(editEntries(splitBy("Gus Pine"), edit), ...again);
+      expect(warnings.join()).toMatch(/FN 3: .*by Gus Pine.* and CC of round 3 by nobody yet and QC of round 3 by nobody yet/);
+    });
   });
 
   test("a request to check again that is gone with a split row is named", () => {
