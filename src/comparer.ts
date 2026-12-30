@@ -164,13 +164,16 @@ class Differences {
       hasPlaceholder(`${now.btl}\n${now.fullSentence}`) && "It has a symbol, equation, picture or other content that the tool can't compare",
     ].filter((reason) => reason !== false);
     const previousNumber = before.number;
+    const differs = (key: "atl" | "btl" | "fullSentence") => before[key] !== now[key] || !sameFormats(before.formats[key], now.formats[key]);
     const previousText = {
-      ...(before.atl !== now.atl && { previousAtl: { text: before.atl, formats: before.formats.atl } }),
-      ...(before.btl !== now.btl && { previousBtl: { text: before.btl, formats: before.formats.btl } }),
+      ...(differs("atl") && { previousAtl: { text: before.atl, formats: before.formats.atl } }),
+      ...(differs("btl") && { previousBtl: { text: before.btl, formats: before.formats.btl } }),
     };
     if (reasons.length > 0) return { label: "Changed", previousNumber, reason: reasons.join(". "), ...previousText };
-    const texts = ["btl", "atl", "fullSentence"] as const;
-    if (!texts.every((text) => sameFormats(now.formats[text], before.formats[text]))) return { label: "Minor", previousNumber, reason: "Only formatting changed" };
+    if (previousText.previousAtl || previousText.previousBtl || differs("fullSentence")) {
+      const reason = now.number === previousNumber ? "Only formatting changed" : "Formatting and number changed";
+      return { label: "Minor", previousNumber, reason, ...previousText };
+    }
     if (now.number !== before.number) return { label: "Renumbered", previousNumber, reason: "Only the number changed" };
     return { label: "Unchanged", previousNumber, reason: "Nothing changed" };
   }

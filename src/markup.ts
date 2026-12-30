@@ -18,6 +18,7 @@ const formatting = ({ bold, italic, allCaps, smallCaps, strikethrough, doubleStr
   (marks ? (/<w:shd .*/.exec(marks)?.[0] ?? "") : "") +
   (position ? `<w:vertAlign w:val="${position}"/>` : "");
 export const run = (text: string, format: Format, style?: string) => {
+  if (format.difference) style = style === "CrossReference" ? "ChangedReference" : format.difference;
   const properties = (style ? `<w:rStyle w:val="${style}"/>` : "") + formatting(format);
   return `<w:r>${properties && `<w:rPr>${properties}</w:rPr>`}<w:t xml:space="preserve">${escape(text)}</w:t></w:r>`;
 };

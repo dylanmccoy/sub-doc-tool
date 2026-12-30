@@ -12,8 +12,9 @@ export const RECORD_NAMESPACE = "urn:sub-doc-tool:record";
 /**
  * Add one when an older version of the tool would misread the record. Versions before 0.13.0 don't know old parts of a BTL, and those before
  * 0.17.0 take the lines about proof to check and sources that are no longer cited for something that people typed.
+ * Versions before 0.19.0 would do the same with a previous ATL or BTL.
  */
-const FORMATS = { first: 1, withOldParts: 2, withMatchedSources: 3 } as const;
+const FORMATS = { first: 1, withOldParts: 2, withMatchedSources: 3, withPreviousText: 4 } as const;
 
 /** What a sub doc remembers for later rounds. People don't see it, and nothing they do in Word changes it. */
 export interface SubDocRecord {
@@ -121,10 +122,16 @@ export interface RecordedSource extends FormattedText {
 }
 
 export const newRecord = (content: Omit<SubDocRecord, "format" | "toolVersion">, hasProofToCheck = false): SubDocRecord => ({
-  format: hasProofToCheck || content.footnotes.some(({ sources }) => sources.some(({ isRemoved, meant }) => isRemoved || meant)) ? FORMATS.withMatchedSources : content.footnotes.some(({ sources }) => sources.some(({ oldPart }) => oldPart)) ? FORMATS.withOldParts : FORMATS.first,
+  format: formatFor(content.footnotes, hasProofToCheck),
   toolVersion: version,
   ...content,
 });
+
+function formatFor(footnotes: RecordedFootnote[], hasProofToCheck: boolean) {
+  if (footnotes.some(({ change }) => change?.previousAtl || change?.previousBtl)) return FORMATS.withPreviousText;
+  if (hasProofToCheck || footnotes.some(({ sources }) => sources.some(({ isRemoved, meant }) => isRemoved || meant))) return FORMATS.withMatchedSources;
+  return footnotes.some(({ sources }) => sources.some(({ oldPart }) => oldPart)) ? FORMATS.withOldParts : FORMATS.first;
+}
 
 /** The sign-offs that the tool put in rows that people added to an entry. Of those below old parts, only the finished ones are known. */
 export const addedSignOffs = ({ added }: Pick<RecordedFootnote, "added">): SignOff[] => [...(added?.signOffs ?? []), ...(added?.belowOldParts ?? [])];
@@ -141,19 +148,21 @@ export function readRecord(json: string): SubDocRecord | undefined {
     return undefined;
   }
   if (typeof record?.format !== "number") return undefined;
-  if (record.format > FORMATS.withMatchedSources) {
+  if (record.format > FORMATS.withPreviousText) {
     throw new LeadError(
       `This sub doc was made with a newer version of the tool (${record.toolVersion}). Use that version or a later one.`,
     );
   }
   const isSource = (one?: Partial<RecordedSource>) => one?.id && typeof one.text === "string" && [one.formats, one.cc, one.qc, one.screenshots].every(Array.isArray);
-  const isFootnote = (one?: Partial<RecordedFootnote>) =>
-    one?.id && typeof one.atl === "string" && typeof one.btl === "string" && one.formats && Array.isArray(one.sources) && one.sources.every(isSource);
-  const isWhole = Array.isArray(record.footnotes) && record.footnotes.every(isFootnote);
   const isObj = (one: unknown): one is Record<string, unknown> => typeof one === "object" && one !== null && !Array.isArray(one);
   const isText = (one: unknown) => one === undefined || typeof one === "string";
   const isNumber = (one: unknown) => one === undefined || (typeof one === "number" && Number.isFinite(one));
   const isSpan = (one: unknown) => isObj(one) && typeof one.start === "number" && Number.isFinite(one.start) && typeof one.end === "number" && Number.isFinite(one.end);
+  const isPrevious = (one: unknown) => one === undefined || (isObj(one) && typeof one.text === "string" && Array.isArray(one.formats) && one.formats.every((span) => isSpan(span) && isObj(span.format)));
+  const isFootnote = (one?: Partial<RecordedFootnote>) =>
+    one?.id && typeof one.atl === "string" && typeof one.btl === "string" && one.formats && Array.isArray(one.sources) && one.sources.every(isSource) &&
+    isPrevious(one.change?.previousAtl) && isPrevious(one.change?.previousBtl);
+  const isWhole = Array.isArray(record.footnotes) && record.footnotes.every(isFootnote);
   const isPlace = (one: unknown) => isObj(one) && typeof one.words === "string" && isText(one.footnoteId) && isText(one.field) && isNumber(one.start) && isText(one.shown);
   const isComment = (one: unknown) =>
     isObj(one) &&
