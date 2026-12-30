@@ -35,6 +35,8 @@ export interface Place {
   at: number;
   isGone: boolean;
   edit?: Edit;
+  /** Set if a tracked change inserted it, whatever happened to it after that. */
+  wasInserted?: true;
   /** The move it is part of, in its old or its new place. The name ties the two together. It is empty if the file gives none. */
   move?: Move;
 }
@@ -143,6 +145,25 @@ export function readParagraphs(root: Element, styles: Styles, { picture = PLACEH
   return paragraphs;
 }
 
+/** Reads the text boxes in a part of the file, each on its own, because they aren't in any paragraph's text. */
+export function readTextBoxes(part: Document, styles: Styles): Paragraph[][] {
+  const moves = findMoves(part.documentElement!);
+  const around = (el: Element): Element[] => {
+    const above = el.parentNode as Element | null;
+    return above?.nodeType === 1 ? [above, ...around(above)] : [];
+  };
+  return elements(part, "txbxContent").map((box) => ({ box, above: around(box) })).filter(({ above }) => !above.some(isRepeat)).map(({ box, above }) => {
+    const paragraphs = readParagraphs(box, styles);
+    const move = above.map((el) => moves.get(el)).find((one) => one);
+    const isCut = above.some((el) => isGone(el) && !isW(el, "moveFrom"));
+    const edit: Edit | undefined = isCut ? "deleted" : move && (move.isNewPlace ? "movedHere" : "movedAway");
+    if (!edit) return paragraphs;
+    const isLeft = edit === "movedHere";
+    const change = (step: Step): Step => ({ ...step, ...(!isLeft && { at: 0, isGone: true }), edit: step.isGone || (isLeft && step.edit) ? step.edit : edit, move: step.move ?? move });
+    return paragraphs.map((one) => ({ ...one, ...(!isLeft && { text: "", formats: [] }), steps: one.steps.map(change) }));
+  });
+}
+
 const COMMENT_ANCHORS = { commentRangeStart: "commentStart", commentRangeEnd: "commentEnd", commentReference: "comment" } as const;
 const isCommentAnchor = (el: Element) => el.namespaceURI === W && el.localName! in COMMENT_ANCHORS;
 const anchorStep = (el: Element, place: Place): Step => ({ kind: COMMENT_ANCHORS[el.localName as keyof typeof COMMENT_ANCHORS], id: attr(el, "id") ?? "", ...place });
@@ -216,7 +237,7 @@ function readParagraph(joined: Element[], styles: Styles, picture: string, moves
     const outside = { around, link };
     const edit = el.namespaceURI === W ? EDITS[name] : undefined;
     // What is deleted is read too, because a field can start or end there and an article comment can be on it.
-    if (edit) around = { isGone: around.isGone || isDeletion(el), edit: around.isGone && !isDeletion(el) ? around.edit : edit, move: moves.get(el) ?? around.move };
+    if (edit) around = { isGone: around.isGone || isDeletion(el), edit: around.isGone && !isDeletion(el) ? around.edit : edit, move: moves.get(el) ?? around.move, ...((around.wasInserted || name === "ins") && { wasInserted: true }) };
     if (isW(el, "hyperlink")) link = linkId(el) ?? link;
     childElements(el).forEach(visit);
     ({ around, link } = outside);

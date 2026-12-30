@@ -24,6 +24,8 @@ export interface SubDocRecord {
   unplacedScreenshots?: string[];
   /** Every comment the tool wrote, so that a later round can tell them from the ones people make in the sub doc. */
   comments?: RecordedComment[];
+  /** The lines in the part of the sub doc for the article comments that aren't in any entry. */
+  otherCommentLines?: string[];
 }
 
 export interface RecordedComment {

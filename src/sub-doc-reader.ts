@@ -247,7 +247,7 @@ class BodyReader {
     }
 
     const markers = this.settleMarkers(sections, markersOf);
-    const toolLines = [...this.indexLines(), ...SECTIONS.flatMap(({ title, about }) => [title, about]), ...EARLIER_WORDS];
+    const toolLines = [...this.indexLines(), ...SECTIONS.flatMap(({ title, about }) => [title, about]), ...EARLIER_WORDS, ...(this.record.otherCommentLines ?? []).map(oneLine)];
     const rows: [Element, StoredRow][] = [];
     const outsideRows: Content[] = [];
     const starts: Stored["starts"] = new Map();

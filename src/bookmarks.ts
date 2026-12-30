@@ -11,6 +11,14 @@ export interface Anchor {
   xml: string;
 }
 
+/** The runs of part of a text, with the anchors in it at their places. */
+export function runsWithAnchors(content: FormattedText, start: number, end: number, anchors: Anchor[], style?: string): string {
+  const inside = anchors.filter((one) => (one.isEnd ? start < one.at && one.at <= end : start <= one.at && one.at < end)).sort((a, b) => a.at - b.at || Number(b.isEnd) - Number(a.isEnd));
+  let at = start;
+  const before = inside.map((one) => formattedRuns(slice(content, at, (at = one.at)), style) + one.xml).join("");
+  return before + formattedRuns(slice(content, at, end), style);
+}
+
 /** The name of the bookmark on the index's heading. */
 export const INDEX = "Index";
 /** The name of the bookmark on an entry's heading, with the entry's position in the sub doc. */
@@ -56,12 +64,7 @@ export class Bookmarks {
       const [entry, another] = this.entries.filter((one) => one.number === footnote && !isDeleted(one));
       return entry && !another ? [{ start, end, entry }] : [];
     });
-    const runsOf = (start: number, end: number, style?: string) => {
-      const inside = anchors.filter((one) => (one.isEnd ? start < one.at && one.at <= end : start <= one.at && one.at < end)).sort((a, b) => a.at - b.at || Number(b.isEnd) - Number(a.isEnd));
-      let at = start;
-      const before = inside.map((one) => formattedRuns(slice(content, at, (at = one.at)), style) + one.xml).join("");
-      return before + formattedRuns(slice(content, at, end), style);
-    };
+    const runsOf = (start: number, end: number, style?: string) => runsWithAnchors(content, start, end, anchors, style);
     let lineStart = 0;
     return lines(content).map((line) => {
       const lineEnd = lineStart + line.text.length;
