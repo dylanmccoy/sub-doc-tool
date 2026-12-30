@@ -63,6 +63,8 @@ export interface RecordedSource extends FormattedText {
   qc: string[];
   /** The sign-offs the tool wrote in its row. Without them, it wrote a blank one for each person assigned. */
   signOffs?: SignOff[];
+  /** The lines that people wrote in the row of an old part, so that the lead is told when someone deletes it. Versions before 0.16.0 don't store them. */
+  notes?: string[];
   /** The fingerprint of each screenshot the tool put in the source's row, in order. */
   screenshots: string[];
 }
@@ -76,29 +78,35 @@ export const newRecord = (content: Omit<SubDocRecord, "format" | "toolVersion">)
 /** The sources that the BTL has now, without its old parts. */
 export const currentSources = <T extends Pick<RecordedSource, "oldPart">>(sources: T[]): T[] => sources.filter(({ oldPart }) => !oldPart);
 
-/** Reads what recordToXml wrote. The lead sees the message if it can't be used. */
-export function readRecord(json: string): SubDocRecord {
+/** Reads what recordToXml wrote, or gives nothing if it is damaged. Only one from a newer version stops the lead. */
+export function readRecord(json: string): SubDocRecord | undefined {
   let record: Partial<SubDocRecord> | null = null;
   try {
     record = JSON.parse(json);
   } catch {
-    // Handled below, like a record that has the wrong contents.
+    return undefined;
   }
-  if (typeof record?.format !== "number") throw damagedRecord();
+  if (typeof record?.format !== "number") return undefined;
   if (record.format > FORMATS.withOldParts) {
     throw new LeadError(
       `This sub doc was made with a newer version of the tool (${record.toolVersion}). Use that version or a later one.`,
     );
   }
-  if (!Array.isArray(record.footnotes) || !record.settings) throw damagedRecord();
-  return record as SubDocRecord;
+  const isSource = (one?: Partial<RecordedSource>) => one?.id && typeof one.text === "string" && [one.formats, one.cc, one.qc, one.screenshots].every(Array.isArray);
+  const isFootnote = (one?: Partial<RecordedFootnote>) =>
+    one?.id && typeof one.atl === "string" && typeof one.btl === "string" && one.formats && Array.isArray(one.sources) && one.sources.every(isSource);
+  const isWhole = Array.isArray(record.footnotes) && record.footnotes.every(isFootnote);
+  const hasComments = record.comments === undefined || (Array.isArray(record.comments) && record.comments.every((one) => typeof one?.id === "string"));
+  return isWhole && hasComments && Array.isArray(record.settings?.customFields) && typeof record.round === "number" ? (record as SubDocRecord) : undefined;
 }
 
-const damagedRecord = () =>
-  new LeadError(
-    "The information this tool stored in this sub doc is damaged, so the tool can't use it. Select an earlier copy of " +
-      "the sub doc.",
-  );
+/** Whether a newer version of the tool made a sub doc that this one can still read. */
+export function isFromNewerVersion({ toolVersion }: SubDocRecord): boolean {
+  const numbersOf = (one: string) => one.split(".").map((part) => parseInt(part, 10) || 0);
+  const [theirs, own] = [numbersOf(String(toolVersion)), numbersOf(version)];
+  const at = theirs.findIndex((number, i) => number !== (own[i] ?? 0));
+  return at >= 0 && theirs[at]! > (own[at] ?? 0);
+}
 
 /** Only plain characters are left as they are, so that nothing Word does to text or XML can change the rest. */
 export const recordToXml = (record: SubDocRecord) => {
