@@ -7,7 +7,7 @@ import { slice } from "./formatted-text";
 import { escape, formattedRuns, run } from "./markup";
 import type { RecordedComment } from "./record";
 import type { Span } from "./sentences";
-import { explanation, shorten, textOf, type StartedThread, type SubDocComments } from "./sub-doc-comments";
+import { explanation, normalId, shorten, type StartedThread, type SubDocComments, textOf } from "./sub-doc-comments";
 import { RELATIONSHIPS, W } from "./word-file";
 import { cutsWord } from "./words";
 
@@ -38,6 +38,7 @@ export class WrittenComments {
   readonly links: { id: string; address: string }[] = [];
   private readonly written: Written[] = [];
   private readonly usedIds: Set<string>;
+  private readonly numbers = new Map<Omit<ArticleComment, "id">, number>();
   private readonly keptIds = new Set<string>();
   private lastId = 0x10000000;
   private readonly started: SubDocComments["started"];
@@ -131,7 +132,7 @@ export class WrittenComments {
   unplaced(): { line: string; anchors: Anchor[] }[] {
     return [...this.waiting].map((id) => {
       const { words, isExplained } = this.started.get(id)!;
-      const line = isExplained ? "Answers that people wrote in an earlier sub doc" : words ? `Comment from the round ${this.previousRound} sub doc, on “${shorten(words)}”` : `Comment from the round ${this.previousRound} sub doc`;
+      const line = isExplained ? "Answers that people wrote in an earlier sub doc" : words ? `Sub doc comment from round ${this.previousRound}, on “${shorten(words)}”` : `Sub doc comment from round ${this.previousRound}`;
       return { line, anchors: toAnchors(this.startedOn(id, () => false)!, { start: 0, end: line.length }) };
     });
   }
@@ -150,7 +151,7 @@ export class WrittenComments {
       this.record.push({
         id: own,
         from,
-        ...(from === "article" && { articleIds: comment.durableIds }),
+        ...(from === "article" && { articleIds: comment.durableIds, number: this.numberOf(comment) }),
         author,
         ...(date && { date }),
         ...(dateUtc && { dateUtc }),
@@ -160,6 +161,11 @@ export class WrittenComments {
       });
     }
     return one;
+  }
+
+  private numberOf(comment: Omit<ArticleComment, "id">): number {
+    if (!this.numbers.has(comment)) this.numbers.set(comment, this.numbers.size + 1);
+    return this.numbers.get(comment)!;
   }
 
   private newId(): string {
@@ -263,6 +269,5 @@ function withSymbols(line: CommentParagraph, from: number, to: number, style?: s
 const withBreaks = (runs: string) => runs.replaceAll("\n", '</w:t><w:br/><w:t xml:space="preserve">');
 
 const hex = (id: number) => id.toString(16).toUpperCase().padStart(8, "0");
-const normalId = (id: string) => id.toUpperCase().padStart(8, "0");
 /** Word takes only these. */
 const isValidId = (id: string) => /^[0-7][0-9A-F]{7}$/.test(id) && id !== "00000000" && id !== "7FFFFFFF";

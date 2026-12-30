@@ -38,6 +38,8 @@ export interface RecordedComment {
   from: "article" | "tool";
   /** The IDs that Word keeps for an article comment in the article, if the draft has any. */
   articleIds?: string[];
+  /** Which of the draft's comments it is. One that is in two entries has the same number in both. Versions before 0.18.0 left this out. */
+  number?: number;
   /** Who wrote it, when, and what it says. Word gives a copied comment another ID, but keeps these. Versions before 0.18.0 left them out. */
   author?: string;
   date?: string;

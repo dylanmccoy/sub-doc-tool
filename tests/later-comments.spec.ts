@@ -54,7 +54,7 @@ function listed(subDoc: Uint8Array): string[] {
   const rows = section.match(/<w:tr>.*?<\/w:tr>/gs) ?? [];
   return rows.length > 0 ? rows.slice(1).map((row) => (row.match(/<w:tc>.*?<\/w:tc>/gs) ?? []).map(words).join(" | ")) : [words(section.slice(section.indexOf("</w:p>")))];
 }
-const NONE_NEW = (round: number) => [`None. Every article comment and reply in this draft was in the round ${round} draft too, with the same words.`];
+const NONE_NEW = (round: number) => [`None. The tool found no article comment or reply that is new, or that has other words than in round ${round}.`];
 
 test("the comments of the last draft are replaced by those of the new one, for four rounds", () => {
   const second = draftWith(p(on(2, t("Lamps")), t(" glow now."), fn(1)) + OILS + WAX, NOTES, comment(2, "Which?"));
@@ -145,6 +145,8 @@ test("an old sub doc that doesn't say which comments it had can't tell which are
   const { subDoc, newComments } = next(old);
   expect(listed(subDoc)).toEqual(["The tool can't tell which ones are new, because the round 1 sub doc doesn't say which ones it had. Look at all of them."]);
   expect(newComments).toBe(0);
+  expect(next(old).warnings.join()).toContain("The tool can't tell which article comments are new");
+  expect(next(old, PLAIN).warnings.join()).not.toContain("can't tell which");
   expect(readLinesUnder(next(subDoc).subDoc, "Unplaced")).toEqual([]);
   expect(listed(next(old, PLAIN).subDoc)).toEqual(NONE_NEW(1));
 });
@@ -218,7 +220,7 @@ test.describe("a comment that someone starts in the sub doc", () => {
     expect(ofPeople(subDoc)).toEqual([
       "FN 2 ATL: Oil burns. | Ana Lark: Mine",
       "FN 2 ATL: -> sub-doc-tool: In round 1, this sub doc comment was on “Oil burns.”.",
-      "Unplaced: Comment from the round 1 sub doc, on “snapshot” | Ana Lark: Old?",
+      "Unplaced: Sub doc comment from round 1, on “snapshot” | Ana Lark: Old?",
     ]);
     expect(warnings.join()).toContain("under “Unplaced”");
     stays(subDoc);
@@ -354,9 +356,12 @@ test.describe("comments that look the same", () => {
   });
 });
 
+/** Version 0.15.0 recorded only the IDs of a comment. */
+const asOlder = (subDoc: Uint8Array) => editPart(subDoc, "customXml/item1.xml", (xml) => xml.replace(/,"number":\d+,"author":"Editor A","date":"[^"]*","text":"Why\?"/, ""));
+
 test("a sub doc that says only which IDs its comments had still tells the copy of an article comment from someone's own", () => {
   const { subDoc: made } = createSubDoc({ draft: DRAFT });
-  const older = editPart(made, "customXml/item1.xml", (xml) => xml.replace(/,"author":"Editor A","date":"[^"]*","text":"Why\?"/, ""));
+  const older = asOlder(made);
   expect(readSubDoc(older).record.comments).toEqual([{ id: "10000001", from: "article", articleIds: ["10000001"] }]);
   const file = new CommentedFile(older);
   file.copy(file.find("tr", "glow", "FN 1"));
@@ -463,6 +468,67 @@ test.describe("an answer in the sub doc to an article comment", () => {
     expect(brief(subDoc)).toEqual(["FN 1 ATL: glow | Editor A: Why?", "FN 1 ATL: -> Editor A: Edited in the sub doc in round 1: Why now?"]);
     stays(subDoc);
   });
+});
+
+test("a sub doc that says only which IDs its comments had still tells which are edited or got a new ID", () => {
+  const older = asOlder(createSubDoc({ draft: DRAFT }).subDoc);
+  const at = (id: number, text: string) => draftWith(p(t("Lamps "), on(id, t("glow")), t(" now."), fn(1)) + OILS + WAX, NOTES, comment(id, text));
+  expect(readSubDoc(older).record.comments).toEqual([{ id: "10000001", from: "article", articleIds: ["10000001"] }]);
+  expect(listed(next(older, at(1, "Cut this?")).subDoc)).toEqual(["1 | Edited comment | Editor A | Cut this?"]);
+  expect(listed(next(older, at(9, "Why?")).subDoc)).toEqual(NONE_NEW(1));
+});
+
+test.describe("a draft whose comments have no IDs", () => {
+  const withoutIds = (draft: Uint8Array) => editPart(draft, "word/commentsIds.xml", (xml) => xml.replace(/<w16cid:commentId .*?\/>/g, ""));
+  const cite = (id: number) => comment(id, "Cite?");
+  const ONE = draftWith(p(on(1, t("Lamps")), t(" glow now."), fn(1)) + OILS + WAX, NOTES, cite(1));
+  const TWO = draftWith(p(on(1, t("Lamps")), t(" glow now."), fn(1)) + p(on(2, t("Oil")), t(" burns."), fn(2)) + WAX, NOTES, cite(1), cite(2));
+
+  test("keeps the answers with their comments, in an entry and under Other article comments", () => {
+    for (const [first, second] of [[withoutIds(DRAFT), withoutIds(DRAFT)], [withoutIds(DRAFT), DRAFT], [DRAFT, withoutIds(DRAFT)]] as const) {
+      const said = sayIn(createSubDoc({ draft: first }).subDoc, { text: "Because", replyTo: "Why?" });
+      const { subDoc } = next(said, second);
+      expect(brief(subDoc)).toEqual(["FN 1 ATL: glow | Editor A: Why?", "FN 1 ATL: -> Ana Lark: Because"]);
+      expect(listed(subDoc)).toEqual(NONE_NEW(1));
+      stays(subDoc, second);
+    }
+    const other = withoutIds(draftWith(OILS + p(on(1, t("Nobody cites this."))), NOTES, WHY));
+    const answered = sayIn(createSubDoc({ draft: other }).subDoc, { text: "Because", replyTo: "Why?" });
+    expect(brief(next(answered, other).subDoc)).toEqual(["Other article comments: Nobody cites this. | Editor A: Why?", "Other article comments: -> Ana Lark: Because"]);
+  });
+
+  test("lists a new comment that says the same as another, and keeps the answer to each apart", () => {
+    const { subDoc } = next(createSubDoc({ draft: withoutIds(ONE) }).subDoc, withoutIds(TWO));
+    expect(listed(subDoc)).toEqual(["2 | New comment | Editor A | Cite?"]);
+    const said = sayIn(subDoc, { text: "On oil", replyTo: "Cite?", after: "FN 2 ATL" });
+    expect(brief(next(said, withoutIds(TWO)).subDoc)).toEqual(["FN 1 ATL: Lamps | Editor A: Cite?", "FN 2 ATL: Oil | Editor A: Cite?", "FN 2 ATL: -> Ana Lark: On oil"]);
+  });
+});
+
+test("an article comment whose author has another name now isn't called edited or deleted", () => {
+  const said = sayIn(createSubDoc({ draft: DRAFT }).subDoc, { text: "Because", replyTo: "Why?" });
+  const draft = editPart(DRAFT, "word/comments.xml", (xml) => xml.replace('w:author="Editor A"', 'w:author="Author"'));
+  const { subDoc } = next(said, draft);
+  expect(brief(subDoc)).toEqual(["FN 1 ATL: glow | Author: Why?", "FN 1 ATL: -> Ana Lark: Because"]);
+  expect(listed(subDoc)).toEqual(NONE_NEW(1));
+  stays(subDoc, draft);
+});
+
+test("sub doc comments aren't lost when the markers, a heading or a table are gone", () => {
+  const said = sayIn(createSubDoc({ draft: DRAFT }).subDoc, { text: "Hm", on: "burns", after: "FN 2 ATL" }, { text: "Because", replyTo: "Why?" });
+  const withoutMarkers = editEntries(said, (xml) => xml.replace(/<w:bookmark(?:Start|End) [^>]*\/>/g, "").replace(/<w:tag [^>]*\/>/g, ""));
+  const file = new CommentedFile(said);
+  const heading = file.find("p", "FN 2", ["All footnotes", "FN 1 ATL"]);
+  heading.parentNode!.removeChild(heading);
+  const loose = new CommentedFile(said);
+  const row = loose.find("tr", "Oil burns.", "FN 1 ATL");
+  const table = row.parentNode!;
+  for (const line of Array.from(row.getElementsByTagNameNS("*", "p"))) table.parentNode!.insertBefore(line, table);
+  table.parentNode!.removeChild(table);
+  for (const damaged of [withoutMarkers, file.save(), loose.save()]) {
+    const { subDoc } = next(damaged);
+    expect(readShownComments(subDoc).filter(({ author }) => author === "Ana Lark").map(({ text }) => text.join()).sort()).toEqual(["Because", "Hm"]);
+  }
 });
 
 test("the invented pair: the list has exactly the comments that the key doesn't have in round 1", () => {

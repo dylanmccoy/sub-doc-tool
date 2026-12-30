@@ -138,12 +138,14 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
   ];
   placeAnswers(carryOver.previous.comments, entries, otherComments, record);
   const toPlace = current.filter(({ sources }) => sources.some((source) => source.oldPart && hasSourcing(source))).map((one) => headingParts(one)[0]);
+  const newComments = findNewComments(entries, otherComments, record.comments && carryOver.previous.comments.recorded);
   const warnings = [
     ...wrongFileWarnings(compared.map(({ change }) => change), deleted.length, record.round),
     ...(toPlace.length > 0 ? [`The BTL of these footnotes changed or may mean another source now, so someone has to move their earlier sourcing to the right source: ${toPlace.join(", ")}.`] : []),
+    ...(newComments ? [] : [`The tool can't tell which article comments are new, because the round ${record.round} sub doc doesn't say which ones it had. Look at all of them.`]),
     ...carryOver.warnings(),
   ];
-  return { entries, deletedEarlier: deletedEarlier.length, round, warnings, previous: carryOver.previous, newComments: findNewComments(entries, otherComments, record.comments) };
+  return { entries, deletedEarlier: deletedEarlier.length, round, warnings, previous: carryOver.previous, newComments };
 }
 
 /** Moves marks on a whole BTL to one of its parts. */

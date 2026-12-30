@@ -87,7 +87,7 @@ function needsAttention(entries: Entry[], bookmarks: Bookmarks, round: number): 
 /** They are apart from the labels, because a comment changes nothing in the article. */
 function listComments(newComments: NewComment[] | null, entries: Entry[], bookmarks: Bookmarks, round: number): string {
   if (!newComments) return text(`The tool can't tell which ones are new, because the round ${round - 1} sub doc doesn't say which ones it had. Look at all of them.`);
-  if (newComments.length === 0) return text(`None. Every article comment and reply in this draft was in the round ${round - 1} draft too, with the same words.`);
+  if (newComments.length === 0) return text(`None. The tool found no article comment or reply that is new, or that has other words than in round ${round - 1}.`);
   const linkTo = (id: string) => entries.flatMap((entry) => (entry.id === id ? [linkedNumber(entry, bookmarks)] : []));
   return indexTable(
     [

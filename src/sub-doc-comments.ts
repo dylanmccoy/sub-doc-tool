@@ -61,12 +61,18 @@ function sameTime(a: Dated, b: Dated): boolean {
 const asWritten = ({ author, date, dateUtc, paragraphs }: ArticleComment): Written => ({ author, date, dateUtc, text: textOf(paragraphs) });
 /** Word gives a comment another ID when someone copies the text it is on, but keeps who wrote it, when, and its words. */
 const isCopy = (a: Written, b: Written) => a.author === b.author && sameWords(a.text, b.text) && sameTime(a, b);
-const normalId = (id: string) => id.toUpperCase().padStart(8, "0");
+export const normalId = (id: string) => id.toUpperCase().padStart(8, "0");
 const shareId = (a: string[], b: string[]) => a.some((one) => b.some((other) => normalId(one) === normalId(other)));
 
 /** Versions before 0.18.0 recorded only the ID of a comment. */
 const writtenIn = ({ author, date, dateUtc, text }: RecordedComment): Written | undefined => (author !== undefined && text !== undefined ? { author, date, dateUtc, text } : undefined);
-const isSameArticleComment = (a: RecordedComment, b: RecordedComment) => shareId(a.articleIds ?? [], b.articleIds ?? []);
+/** Not every draft has IDs. Versions before 0.18.0 didn't record the number, so only the words are left then. */
+function isSameArticleComment(a: RecordedComment, b: RecordedComment): boolean {
+  if (a.number !== undefined && b.number !== undefined) return a.number === b.number;
+  if (a.articleIds?.length && b.articleIds?.length) return shareId(a.articleIds, b.articleIds);
+  const [one, other] = [writtenIn(a), writtenIn(b)];
+  return a === b || (one !== undefined && other !== undefined && isCopy(one, other));
+}
 
 /**
  * Finds the recorded comment that each article comment of the new draft is. Its ID decides. Only a comment whose ID is gone can be
@@ -206,7 +212,12 @@ export function placeAnswers(comments: SubDocComments, entries: Entry[], others:
       if (isNote && place.note && sameWords(first!.written.text, place.note.map(({ text }) => text).join("\n"))) add("noteAnswers", ...answers);
       else if (isNote) add("answers", explanation(`In ${round}, someone answered this tool's note beside this comment, which then said:`, ...lines(before)), ...answers);
       else {
-        const gone = before.filter((one) => !place.thread.some((now) => now.author === one.author && sameWords(textOf(now.paragraphs), one.text)));
+        const isThere = ({ recorded, written }: Answers["discussion"][number]) =>
+          place.thread.some((now) => {
+            const known = matched.get(now);
+            return known !== undefined && isSameArticleComment(known, recorded) && sameWords(textOf(now.paragraphs), written.text);
+          });
+        const gone = discussion.filter((one) => !isThere(one)).map(({ written }) => written);
         const change = gone.length > 0 ? [explanation(`In ${round}, this discussion also had these comments. They were edited or deleted in the article after that:`, ...lines(gone))] : [];
         add("answers", ...change, ...answers);
       }
@@ -230,7 +241,9 @@ export function findNewComments(entries: Pick<Entry, "id" | "comments">[], other
     thread.flatMap((comment, i): NewComment[] => {
       const known = matched.get(comment);
       const text = textOf(comment.paragraphs);
-      if (known && (known.text === undefined || sameWords(known.text, text))) return [];
+      // Without a number, the words were read from the sub doc, where a symbol can be another character.
+      const isUncertain = known?.text === undefined || (known.number === undefined && comment.paragraphs.some(({ symbols }) => symbols.length > 0));
+      if (known && (isUncertain || sameWords(known.text!, text))) return [];
       return [{ what: `${known ? "Edited" : "New"} ${i === 0 ? "comment" : "reply"}`, author: comment.author, text, footnoteIds }];
     }),
   );

@@ -325,7 +325,7 @@ export class CarryOver {
     }
     const written = [...[...started.values()].flatMap(({ thread }) => thread), ...answers.flatMap((one) => one.answers)];
     if (written.some(({ hasPicture }) => hasPicture)) {
-      warnings.push(`A picture in a comment that someone made in the round ${record.round} sub doc isn't carried over. The comment says “[image]” there.`);
+      warnings.push(`A picture in a sub doc comment from round ${record.round} isn't carried over. The comment says “[image]” there.`);
     }
     return warnings;
   }

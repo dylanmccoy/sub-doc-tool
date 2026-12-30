@@ -716,7 +716,7 @@ test("the tool's note is a comment of its own, without a date, and is resolved w
   expect(shown[1]).toMatchObject({ author: "sub-doc-tool", date: null, resolved: true });
   expect(shown[1]!.replyTo).toBeUndefined();
   expect(readSubDoc(subDoc).record.comments).toEqual([
-    { id: "10000001", from: "article", articleIds: ["10000001"], author: "Editor A", date: "2026-01-05T10:00:00Z", text: "Why?" },
+    { id: "10000001", from: "article", articleIds: ["10000001"], number: 1, author: "Editor A", date: "2026-01-05T10:00:00Z", text: "Why?" },
     { id: shown[1]!.durableId, from: "tool", about: "10000001", author: "sub-doc-tool", text: shown[1]!.text.join("\n").replaceAll("~~", "") },
   ]);
 });
