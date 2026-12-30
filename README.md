@@ -122,8 +122,8 @@ or cancel. The same list is on the page afterwards. Damage never makes the tool 
   when every other row of its entry is gone too, or when it was only emptied.
 - Changes to the draft's text, and dates that have no name, can't be read or update themselves, are listed too.
 - When the information the tool stores is missing or damaged, every footnote is labeled **Unsure**, and everything from the old sub doc
-  is under "Unplaced". Comments that the new draft has too aren't, but the tool can't tell which of the others were the article's, so
-  the lead has to look at those.
+  is under "Unplaced". Article comments that it recognizes in the new draft are in their entries, with the answers to them. The tool can't
+  tell which of the others were the article's, so the lead has to look at those.
 - A sub doc from a newer version of the tool gives a warning. If this version can't read it at all, no sub doc is made.
 
 The formatting of a name or date in a sign-off isn't kept, but a date that someone struck out doesn't count as done.

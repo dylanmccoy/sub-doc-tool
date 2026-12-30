@@ -25,6 +25,8 @@ export interface SubDocRecord {
   unplacedScreenshots?: string[];
   /** Every comment the tool wrote, so that a later round can tell them from the ones people make in the sub doc. */
   comments?: RecordedComment[];
+  /** The IDs of the comments that people wrote and the tool carried over. One can look the same as an article comment. Versions before 0.18.0 left this out. */
+  carriedComments?: string[];
   /** The article comments that the index lists as new. It is null if the round before didn't say which ones it had. */
   newComments?: NewComment[] | null;
   /** The lines in the part of the sub doc for the article comments that aren't in any entry. */

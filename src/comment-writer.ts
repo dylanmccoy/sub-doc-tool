@@ -34,6 +34,8 @@ export interface CommentXml {
 /** Writes article comments as Word comments, with the tool's notes beside them, and the comments that people made in the previous sub doc. */
 export class WrittenComments {
   readonly record: RecordedComment[] = [];
+  /** The IDs of the ones that people wrote, with the tool's words about them. */
+  readonly carried: string[] = [];
   /** The addresses that comments link to. */
   readonly links: { id: string; address: string }[] = [];
   private readonly written: Written[] = [];
@@ -138,7 +140,7 @@ export class WrittenComments {
     });
   }
 
-  /** Without a source, it is something that people wrote. Later rounds know that because it isn't recorded. */
+  /** Without a source, it is something that people wrote, or the tool about that. */
   private add(comment: Omit<ArticleComment, "id">, source?: Pick<RecordedComment, "from" | "about" | "place">, parent?: string): Written {
     const id = this.written.length;
     // The same comment can be in two entries, and Word needs a different ID for each.
@@ -159,7 +161,7 @@ export class WrittenComments {
         text: textOf(paragraphs),
         ...(hasSymbols && { hasSymbols }),
       });
-    }
+    } else this.carried.push(own);
     return one;
   }
 

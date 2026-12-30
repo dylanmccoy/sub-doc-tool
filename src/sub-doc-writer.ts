@@ -340,6 +340,7 @@ export function writeSubDoc(entries: Entry[], settings: SubDocSettings = {}, rou
     footnotes: entries.map(footnoteRecord),
     ...(previous?.unplacedScreenshots.length && { unplacedScreenshots: previous.unplacedScreenshots }),
     comments: comments.record,
+    ...(comments.carried.length > 0 && { carriedComments: comments.carried }),
     ...(listed !== undefined && { newComments: listed }),
     ...(otherComments.length > 0 && { otherCommentLines: otherComments.map(({ line }) => line) }),
   });

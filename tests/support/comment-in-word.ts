@@ -115,12 +115,20 @@ export class CommentedFile {
     return el;
   }
 
+  /** Word makes up a random one, which no other comment in the file has. */
+  private newDurableId(): string {
+    const used = new Set(all(this.parts.get("commentsIds")!, "commentId").map((el) => get(el, "durableId")));
+    let id = 0x50000000 + this.count;
+    while (used.has(id.toString(16).toUpperCase())) id += 1;
+    return id.toString(16).toUpperCase();
+  }
+
   private paraIdOf = (comment: Element) => get(all(comment, "p").at(-1), "paraId")!;
   private about = (part: Part, key: string, value: string | undefined) => Array.from(this.parts.get(part)!.documentElement!.childNodes).find((el) => get(el as Element, key) === value) as Element | undefined;
 
   private write(id: string, { text, author, date, dateUtc }: Required<Pick<Said, "text" | "author" | "date" | "dateUtc">>, parent?: string): void {
     const paraId = (0x30000000 + Number(id)).toString(16).toUpperCase();
-    const durableId = (0x50000000 + Number(id)).toString(16).toUpperCase();
+    const durableId = this.newDurableId();
     const add = (part: Part, name: string, values: Record<string, string | undefined>) => {
       const [prefix] = PARTS[part].root.split(":");
       const el = this.parts.get(part)!.createElementNS(PARTS[part].ns, `${prefix}:${name}`);
@@ -156,7 +164,7 @@ export class CommentedFile {
     for (const { old, comment, id, paraId } of copied) {
       const twin = comment.cloneNode(true) as Element;
       const own = paraIds.get(paraId)!;
-      const durableId = (0x50000000 + Number(id)).toString(16).toUpperCase();
+      const durableId = this.newDurableId();
       twin.setAttributeNS(W, "w:id", id);
       all(twin, "p").at(-1)!.setAttributeNS(W14, "w14:paraId", own);
       comment.parentNode!.appendChild(twin);

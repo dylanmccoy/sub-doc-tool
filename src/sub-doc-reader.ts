@@ -12,11 +12,11 @@ import { LeadError } from "./lead-error";
 import { readHeadingBookmark, readMarkerName, type SourceIds } from "./markers";
 import { closest, takeOutNestedRows } from "./nested-rows";
 import { isGone, readParagraphs, type Paragraph } from "./paragraphs";
-import { newRecord, readRecord, RECORD_NAMESPACE, type RecordedComment, type SubDocRecord } from "./record";
+import { newRecord, readRecord, RECORD_NAMESPACE, type SubDocRecord } from "./record";
 import { fingerprint } from "./screenshots";
 import { DONE, isDone, NOT_COUNTED, NOT_DONE, STRUCK_OUT, UPDATED, writtenSignOffs, type SignOff } from "./sign-offs";
 import { Styles } from "./styles";
-import { commentMarks, readCommentedWords, sortComments, type Commented, type SubDocComments } from "./sub-doc-comments";
+import { commentMarks, readCommentedWords, sortByDraft, sortComments, type Commented, type PlacedComment, type SubDocComments } from "./sub-doc-comments";
 import { attr, childElements, damaged, elements, findW, isW, valOf, W, WordFile } from "./word-file";
 import { cutsWord, findWords } from "./words";
 
@@ -44,8 +44,8 @@ export interface Stored {
   added: Map<Element, Content>;
   /** What people wrote in comments. */
   comments: SubDocComments;
-  /** The same, given what the tool wrote, for when the record is lost. */
-  commentsWithout: (recorded: RecordedComment[]) => SubDocComments;
+  /** The same without the record, going by the article comments of the new draft. */
+  commentsByDraft: (placed: PlacedComment[]) => SubDocComments;
   /** The rows that were inside another row. They are below it now. */
   nestedRows: Element[];
   /** The sign-offs in tables that people moved out of the rows. */
@@ -127,7 +127,7 @@ function acceptWithComments(body: Element): Commented {
   const onDeleted = new Set<string>();
   const moved = new Set<string>();
   const entryOf = new Map<string, string>();
-  const inOrder = commentMarks(body).map(({ id }) => id);
+  const paragraphs = new Map(commentMarks(body).map(({ el, id }) => [id, closest(el, "p")]));
   for (const { el, id } of commentMarks(body)) {
     let isInParagraph = true;
     let deletion: Element | undefined;
@@ -149,7 +149,7 @@ function acceptWithComments(body: Element): Commented {
   }
   acceptChanges(body);
   const after = readCommentedWords(body);
-  return { wordsOf: (id) => after.get(id) || before.get(id) || "", inOrder, onDeleted, moved, entryOf };
+  return { wordsOf: (id) => after.get(id) || before.get(id) || "", paragraphs, onDeleted, moved, entryOf };
 }
 
 const MOVES = ["ins", "moveFrom", "moveTo"];
@@ -260,13 +260,13 @@ class BodyReader {
 
   /** What people wrote in comments. */
   private readonly comments: SubDocComments;
-  private readonly commentsWithout: Stored["commentsWithout"];
+  private readonly commentsByDraft: Stored["commentsByDraft"];
 
   constructor(private readonly file: WordFile, private readonly record: SubDocRecord, commented: Commented) {
     this.styles = new Styles(file.related("styles"), true);
     const threads = readThreads(file, this.styles);
-    this.commentsWithout = (comments) => sortComments(threads, { comments, round: record.round }, commented);
-    this.comments = this.commentsWithout(record.comments ?? []);
+    this.comments = sortComments(threads, record, commented);
+    this.commentsByDraft = (placed) => sortByDraft(threads, placed, record.round, commented);
     this.headings = new Map(record.footnotes.map((one) => [one.id, headingParts(one).filter(Boolean).join(HEADING_GAP)]));
     this.headingBookmarks = new Map(
       elements(file.document, "bookmarkStart").flatMap((el) => {
@@ -340,7 +340,7 @@ class BodyReader {
         outside(paragraph, at >= 0 ? [] : paragraph.text.split("\n"));
       }
     }
-    return { rows: rows.map(([, { row }]) => row), outsideRows, stored: { file: this.file, body, rows: new Map(rows), starts, added, nestedRows, looseSignOffs: this.looseSignOffs(body, new Map(rows)), comments: this.comments, commentsWithout: this.commentsWithout, pageWords: this.pageWords() } };
+    return { rows: rows.map(([, { row }]) => row), outsideRows, stored: { file: this.file, body, rows: new Map(rows), starts, added, nestedRows, looseSignOffs: this.looseSignOffs(body, new Map(rows)), comments: this.comments, commentsByDraft: this.commentsByDraft, pageWords: this.pageWords() } };
   }
 
   /**

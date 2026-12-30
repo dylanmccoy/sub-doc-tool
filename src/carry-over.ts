@@ -13,7 +13,7 @@ import { isDone, writtenSignOffs, type SignOff } from "./sign-offs";
 import { findGoneSignOffs, type GoneSignOffs } from "./sign-off-lines";
 import { cellsIn, closest } from "./nested-rows";
 import { blocksIn, isToolLink, takeContent, trimBlanks } from "./sourcing";
-import { commentMarks, recordedIn, type PlacedComment, type SubDocComments } from "./sub-doc-comments";
+import { commentMarks, type PlacedComment, type SubDocComments } from "./sub-doc-comments";
 import { DRAWING, type Content, type StoredRow, type SubDoc, type SubDocRow } from "./sub-doc-reader";
 import { attr, childElements, elements, findW, isW, valOf, W, type WordFile } from "./word-file";
 import { wordsIn } from "./words";
@@ -139,7 +139,7 @@ export class CarryOver {
 
   /** Without the record, only the new draft shows which comments came from the article. */
   leaveOutArticleComments(placed: PlacedComment[]): void {
-    this.previous.comments = { ...this.subDoc.stored.commentsWithout(recordedIn(placed)), entryOf: new Map() };
+    this.previous.comments = { ...this.subDoc.stored.commentsByDraft(placed), entryOf: new Map() };
   }
 
   private findDamage(): void {
@@ -569,7 +569,7 @@ export class CarryOver {
     }
     if (this.subDoc.isRecordLost && (answers.length > 0 || [...started.values()].some(({ isExplained }) => !isExplained))) {
       warnings.push(
-        `The tool can't tell which comments in the round ${record.round} sub doc came from the article. The ones that the new draft has too are only there once. The others ` +
+        `The tool can't tell which comments in the round ${record.round} sub doc came from the article. It leaves out the ones that it recognizes in the new draft. The others ` +
           "are kept, also if they were edited or deleted in the article since then. Look for them under “Unplaced” and below the article comments.",
       );
     }

@@ -5,7 +5,7 @@ import { createSubDoc } from "../src/create-sub-doc";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
 import { gone, tracked } from "./fixtures/tracked-shapes";
 import { addComments, commentEnd, commentStart, type CommentToWrite } from "./known-answer/comments";
-import { CommentedFile, sayIn } from "./support/comment-in-word";
+import { CommentedFile, sayIn, tidyComments } from "./support/comment-in-word";
 import { editPart } from "./support/edit-word";
 import { readShownComments } from "./support/read-comments";
 
@@ -251,4 +251,67 @@ test("sub doc comments that look the same are both kept when a tracked change de
     row.getElementsByTagNameNS(row.namespaceURI!, "trPr")[0]!.appendChild(deletion);
     expect(readShownComments(next(file.save(), draft).subDoc).filter(({ author }) => author === "Ana Lark").map(({ entry }) => entry)).toEqual(["FN 1", "FN 2"]);
   }
+});
+
+test.describe("without the information that the tool stores", () => {
+  const lost = (subDoc: Uint8Array) => editPart(subDoc, "customXml/item1.xml", (xml) => xml.replace(/>[^<]+</, ">damaged<"));
+  const both = draftWith(LAMPS_1 + OIL_2 + WAX(), cite(1), cite(2));
+  const second = draftWith(LAMPS() + OIL_2 + WAX(), cite(2));
+  const answered = (draft: Uint8Array) => lost(answerEach(createSubDoc({ draft }).subDoc));
+  const kept = "Unplaced Lamps | Cite? -> To the first";
+
+  test("each answer stays with its comment, and one whose comment is gone keeps it under “Unplaced”", () => {
+    const [first, other] = ["FN 1 Lamps | Cite? -> To the first", "FN 2 Oil | Cite? -> To the second"];
+    for (const edit of [(draft: Uint8Array) => draft, withoutIds]) {
+      expect(threads(next(answered(edit(both)), edit(both)).subDoc)).toEqual([first, other]);
+      const third = next(answered(edit(both)), edit(second)).subDoc;
+      expect(threads(third)).toEqual([other, kept]);
+      expect(threads(next(third, edit(second)).subDoc)).toEqual([other, kept]);
+      // It still isn't the article's when the article has one like it again.
+      expect(threads(next(third, edit(both)).subDoc)).toEqual(["FN 1 Lamps | Cite?", other, kept]);
+      const edited = draftWith(LAMPS_1 + OIL_2 + WAX(), cite(1, { text: "Cite this?" }), cite(2));
+      expect(threads(next(answered(edit(both)), edit(edited)).subDoc)).toEqual(["FN 1 Lamps | Cite this?", other, kept]);
+    }
+  });
+
+  test("on the same words, only the ID shows which is which", () => {
+    const [one, two] = [p(on(1, t("Lamps")), t(" glow."), fn(1)), p(on(2, t("Lamps")), t(" burn."), fn(2))];
+    const [draft, left] = [draftWith(one + two + WAX(), cite(1), cite(2)), draftWith(p(t("Lamps glow."), fn(1)) + two + WAX(), cite(2))];
+    const [apart, ...rest] = threads(next(answered(draft), left).subDoc).reverse();
+    expect(rest).toEqual(["FN 2 Lamps | Cite? -> To the second"]);
+    expect(apart).toMatch(/^Unplaced .*can't tell whether it is that one.* -> To the first$/);
+    const unclear = threads(next(answered(withoutIds(draft)), withoutIds(left)).subDoc);
+    expect(unclear[0]).toBe("FN 2 Lamps | Cite?");
+    expect(unclear.slice(1).map((one) => one.replace(/^.*can't tell whether it is that one.* -> /, ""))).toEqual(["To the first", "To the second"]);
+  });
+
+  test("an answer to a note stays under “Unplaced”, and doesn't move to a note that says the same", () => {
+    const dim = (id: number, more: string, note: number) => p(on(id, tracked("del", gone("Dim ")), t("lamps")), t(more), fn(note));
+    const draft = draftWith(dim(1, " glow.", 1) + dim(2, " burn.", 2) + WAX(), cite(1), cite(2, { text: "Why?" }));
+    const file = new CommentedFile(createSubDoc({ draft }).subDoc);
+    file.answer(Array.from(file.document.getElementsByTagNameNS("*", "commentReference"))[1]!, { text: "On the note" });
+    let subDoc = lost(file.save());
+    for (let round = 0; round < 3; round++) {
+      subDoc = next(subDoc, draft).subDoc;
+      const answer = readShownComments(subDoc).filter(({ text }) => text.join() === "On the note");
+      expect(answer.map(({ entry }) => entry)).toEqual(["Unplaced"]);
+    }
+  });
+});
+
+test("a copied note whose comment was deleted isn't taken for the note of another comment", () => {
+  const dim = (id: number, more: string, note: number) => p(on(id, tracked("del", gone("Dim ")), t("lamps")), t(more), fn(note));
+  const draft = draftWith(dim(1, " glow.", 1) + dim(2, " burn.", 2) + WAX(), cite(1), cite(2, { text: "Why?" }));
+  const file = new CommentedFile(createSubDoc({ draft }).subDoc);
+  const row = file.find("tr", "lamps burn.", "FN 1 ATL");
+  const copy = file.copy(row);
+  file.remove(row);
+  const [comment, note] = Array.from(copy.getElementsByTagNameNS("*", "commentReference"));
+  file.answer(note!, { text: "On the note" });
+  comment!.parentNode!.removeChild(comment!);
+  const { subDoc } = next(tidyComments(file.save()), draft);
+  const shown = threads(subDoc).filter((one) => one.includes("On the note"));
+  expect(shown).toHaveLength(1);
+  expect(shown[0]).toMatch(/^FN 2 .*note beside an article comment, but the tool can't tell which comment that was/);
+  expect(shown[0]).not.toMatch(/Cite|didn't find/);
 });
