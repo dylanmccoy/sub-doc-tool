@@ -18,15 +18,15 @@ export interface Meaning {
   /** For each footnote that it refers to: what that one cites. */
   notes: Meaning[][];
   isUnknown?: boolean;
-  /** Whether an "Id." comes after a text such as "id. at 5, with Doe, Lamps 6", so that it can mean either source. */
-  isUnclear?: boolean;
+  /** For an "Id." after a text such as "id. at 5, with Doe, Lamps 6": that text, because the "Id." can mean either source. */
+  unclearAfter?: string;
 }
 
 /** What an "Id." means at some place in the article. */
 interface Last {
   meanings: Meaning[];
   page: string;
-  isUnclear?: boolean;
+  unclearAfter?: string;
 }
 
 const NOTHING: Last = { meanings: [], page: "" };
@@ -70,10 +70,10 @@ export class Meanings {
       const earlier = isPrevious ? lastSoFar() : NOTHING;
       const page = isPrevious && !ownPage(text) ? earlier.page : clean(numberless(text));
       const notes = [...mentionedFootnotes(text).map((number) => this.byNumber(number)), ...mentionedNeighbors(text).map((steps) => this.byPlace(place + steps))];
-      const meaning: Meaning = { words: clean(withoutPages(text)), written: clean(text), earlier: earlier.meanings, page: isPrevious && !ownPage(text) ? page : "", notes, isUnclear: earlier.isUnclear };
+      const meaning: Meaning = { words: clean(withoutPages(text)), written: clean(text), earlier: earlier.meanings, page: isPrevious && !ownPage(text) ? page : "", notes, unclearAfter: earlier.unclearAfter };
       cited.push(meaning);
       if (citesItself(text) || SHORT_FORM.test(clean(text))) last = { meanings: [meaning], page };
-      else if (isPrevious) last = { meanings: earlier.meanings, page, isUnclear: earlier.isUnclear || !PREVIOUS_ONE.test(withoutExplanation(meaning.words)) };
+      else if (isPrevious) last = { meanings: earlier.meanings, page, unclearAfter: ONLY_A_PLACE.test(withoutExplanation(meaning.words)) ? earlier.unclearAfter : `${earlier.unclearAfter ?? ""} ${meaning.words}` };
       // It isn't clear whether an "Id." after "See supra note 5" means that note or the source before it.
       else last = { meanings: [...lastSoFar().meanings, hasPlaceholder(text) ? this.unknown() : meaning], page: lastSoFar().page };
     }
@@ -143,6 +143,8 @@ function inFull(meaning: Meaning): Meaning {
   return isShort && note?.length === 1 ? inFull(note[0]!) : meaning;
 }
 
+/** "Id. § 6", "id. at 8, 9" or "id. at 8 n.3": nothing in it but a place in the source. */
+const ONLY_A_PLACE = /^(?:id|ibid|ibidem|idem)\.?(?:[\s\d#§¶*.,()&–-]|(?<!\p{L})(?:at|and|nn?|cmts?|arts?|cls?|chs?|pts?|secs?|paras?|pp?|[a-z]|[ivxlc]+)(?!\p{L}))*$/iu;
 const PREVIOUS_ONE = /^(?:id|ibid|ibidem|idem)\.?(?:,?\s+at\s+#)?$/i;
 /** "Doe, supra note 1, at 5", "Doe, Lamps, supra note 1" or "Doe (n 1) 5". Groups: the name, and a title that tells two works by Doe apart. */
 const NAMED_NOTE = /^(\p{Lu}[^,;(]*?)(?:,\s+([^,;(]+))??(?:,\s+supra\s+note\s+#(?:,\s+at\s+#)?|\s+\(n\s+#\)(?:\s+#)?)$/u;
@@ -150,7 +152,7 @@ const REFERS = /(?<!\p{L})(?:id|ibid|ibidem|idem|supra|infra|(?:foot)?notes?)(?!
 
 /** Without a semicolon, as in "Compare Doe, Lamps 5 (1801), with Doe, Oils 6 (1802)", it isn't certain which one a short form means. */
 const HAS_SEVERAL = /\(([^()]*\d{4})\).*\(([^()]*\d{4})\)|(?:,|\))\s+with\s/;
-const onlyOne = <T extends { words: string }>(citation: T | undefined): T | undefined => (citation && !HAS_SEVERAL.test(citation.words) ? citation : undefined);
+const onlyOne = <T extends { words: string }>(citation: T | undefined): T | undefined => (citation && !HAS_SEVERAL.test(withoutExplanation(citation.words)) ? citation : undefined);
 
 /**
  * The one full citation that a source stands for: its own, or the one that "Id." or "Doe, supra note 1" leads to. It gives
@@ -160,7 +162,7 @@ export function fullCitation(meaning: Meaning): { words: string; written: string
   const { words, written = words, earlier, notes, isUnknown } = meaning;
   const own = withoutExplanation(words);
   if (isUnknown || splitAtSemicolons(own).length > 1) return undefined;
-  if (PREVIOUS_ONE.test(own)) return earlier.length === 1 && !meaning.isUnclear ? onlyOne(fullCitation(earlier[0]!)) : undefined;
+  if (PREVIOUS_ONE.test(own)) return earlier.length === 1 && !meaning.unclearAfter ? onlyOne(fullCitation(earlier[0]!)) : undefined;
   const [, name, title = ""] = NAMED_NOTE.exec(own) ?? [];
   if (name && notes.length === 1) {
     // A source can be several citations that couldn't be cut up.
@@ -171,5 +173,5 @@ export function fullCitation(meaning: Meaning): { words: string; written: string
     const [named, another] = cited.filter((one) => findWords(one.words, name) >= 0 && findWords(one.words, title) >= 0);
     return named && !another && findWords(named.words.split(",")[0]!, name) >= 0 ? onlyOne(fullCitation(named)) : undefined;
   }
-  return earlier.length + notes.length > 0 || REFERS.test(own) || !/\d/.test(own) ? undefined : { words: own, written };
+  return earlier.length + notes.length > 0 || REFERS.test(own) || !/\d/.test(own) ? undefined : { words, written };
 }

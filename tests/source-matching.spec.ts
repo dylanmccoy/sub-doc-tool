@@ -22,12 +22,9 @@ type Case = [name: string, before: string, now: string, expected: string[], othe
 
 const SAME: Case[] = [
   ["a page of an article", `See ${DOE}; ${SMITH}.`, `See ${DOE.replace("9 (", "12 (")}; ${SMITH}.`, ["1* > 1", "2 > 2"]],
-  ["a page of a book", `See ${ROE}; ${SMITH}.`, `See ${ROE.replace("88", "91–92")}; ${SMITH}.`, ["1* > 1", "2 > 2"]],
-  ["the only source's page", `${ROE}.`, `${ROE.replace("88", "91")}.`, ["1* > 1"]],
   ["a page of a brief", "See Brief for Petitioner at 5, Smith v. Jones, 500 U.S. 1 (1991).", "See Brief for Petitioner at 9, Smith v. Jones, 500 U.S. 1 (1991).", ["1* > 1"]],
   ["a page after a page with a comma", "See Final Rule, 81 Lamp Reg. 12,345, 12,350 (Mar. 1, 2016).", "See Final Rule, 81 Lamp Reg. 12,345, 12,361 (Mar. 1, 2016).", ["1* > 1"]],
   ["a page of a short case", `See ${ROE}; Smith, 12 F.3d at 47.`, `See ${ROE}; Smith, 12 F.3d at 49.`, ["1 > 1", "2* > 2"], { before: [`${SMITH}.`], now: [`${SMITH}.`] }],
-  ["a page of a book with an edition", "See Moss, Wax 7 (2d ed. 1805).", "See Moss, Wax 9 (2d ed. 1805).", ["1* > 1"]],
   ["one page of a comparison", `Compare ${SMITH}, with ${DOE}.`, `Compare ${SMITH.replace("47", "49")}, with ${DOE}.`, ["1* > 1"]],
   ["a signal", `See ${DOE}; ${SMITH}.`, `But see ${DOE}; ${SMITH}.`, ["1* > 1", "2 > 2"]],
   ["the order", `See ${DOE}; ${SMITH}; ${MOSS}.`, `See ${MOSS}; ${DOE}; ${SMITH}.`, ["3* > 1", "1* > 2", "2 > 3"]],
@@ -41,14 +38,31 @@ const SAME: Case[] = [
   ["an explanation", `See ${DOE}; ${SMITH}.`, `See ${DOE}; ${SMITH} (holding that lamps are goods; citing nothing).`, ["1 > 1", "2* > 2"]],
   ["another explanation", `See ${DOE} (on file); ${SMITH}.`, `See ${DOE} (arguing that oil burns); ${SMITH}.`, ["1* > 1", "2 > 2"]],
   ["only the number of the note", `See ${SMITH}; Doe, supra note 1, at 9.`, `See ${SMITH}; Doe, supra note 2, at 9.`, ["1 > 1", "2 > 2"], { before: [`${DOE}.`], now: [`${MOSS}.`, `${DOE}.`] }],
-  ["an Id. behind the source whose page changed", `See ${ROE}; id. at 90.`, `See ${ROE.replace("88", "89")}; id. at 90.`, ["1* > 1", "2 > 2"]],
-  ["an Id. without a page behind the source whose page changed", `See ${ROE}; accord id.`, `See ${ROE.replace("88", "89")}; accord id.`, ["1* > 1", "2* > 2"]],
   ["two different pages of one book, cited in the other order", `See ${ROE}; ${ROE.replace("88", "91")}.`, `See ${ROE.replace("88", "91")}; ${ROE}.`, ["2* > 1", "1* > 2"]],
 ];
 
+/** These have a number where only a page can be. */
+const PAGES = [
+  ["Smith v. Jones, 5 F. Supp. 2d 12, 14 (D.N.J. 1975)", "14 (", "15 ("],
+  ["Smith v. Jones, 141 S. Ct. 45, 47 (1999)", "47 (", "49 ("],
+  ["Smith v. Jones, 5 Cal. 4th 45, 47 (1999)", "47 (", "49 ("],
+  ["Smith v. Jones, 2013 WL 111, at *3 (S.D.N.Y. 2013)", "*3", "*7"],
+  ["Jane Doe, Lamps, 12 Yale J.L. & Tech. 45, 47 (2010)", "47 (", "49 ("],
+  ["Ruth Roe, Glass and Oil, at 88 (1850)", "88", "91"],
+  ["Ruth Roe, Glass and Oil, p. 88 (1850)", "88", "91"],
+  ["Ruth Roe, Glass and Oil (Lamp Press 1850) 88", "88", "91"],
+] as const;
+SAME.push(
+  ...PAGES.map(([citation, page, another]): Case => [`the page in ${citation}`, `${citation}.`, `${citation.replace(page, another)}.`, ["1* > 1"]]),
+  ["an Id. behind the source whose page changed", `See ${DOE}; id. at 12.`, `See ${DOE.replace("9 (", "11 (")}; id. at 12.`, ["1* > 1", "2 > 2"]],
+  ["an Id. without a page behind the source whose page changed", `See ${DOE}; accord id.`, `See ${DOE.replace("9 (", "11 (")}; accord id.`, ["1* > 1", "2* > 2"]],
+  // The next "id." still means the same source.
+  ...["§ 6", "¶ 6", "at 8, 9", "at 8 n.3", "art. 6"].map((place): Case => [`another source, after two times Id.: ${place}`, `See Lamp Act § 5; id. ${place}; id. § 7; ${SMITH}.`, `See Lamp Act § 5; id. ${place}; id. § 7; ${SMITH.replace("47", "49")}.`, ["1 > 1", "2 > 2", "3 > 3", "4* > 4"]]),
+  ["another source, after an Id. in the footnote before", `See id. § 7; ${SMITH}.`, `See id. § 7; ${SMITH.replace("47", "49")}.`, ["1 > 1", "2* > 2"], { before: ["42 U.S.C. § 5.", "Id. § 6."], now: ["42 U.S.C. § 5.", "Id. § 6."] }],
+);
+
 const LISTS: Case[] = [
   // The tool keeps "A; B" without a signal in one row.
-  ["a list with another page", `${ROE}; ${MOSS}.`, `${ROE}; ${MOSS.replace("7", "8")}.`, ["1* > 1"]],
   ["a list in another order", `${ROE}; ${MOSS}.`, `${MOSS}; ${ROE}.`, ["1 > 1"]],
   ["a source added after a list", `${ROE}; ${MOSS}.`, `${ROE}; ${MOSS}; Nina Hale, Ice 9 (1807).`, ["1 > 1", "- > 2"]],
   ["a source added in a list", `${ROE}; ${MOSS}.`, `${ROE}; Nina Hale, Ice 9 (1807); ${MOSS}.`, ["1* > 1"]],
@@ -61,6 +75,10 @@ const LISTS: Case[] = [
 
 const NOT_SAME: Case[] = [
   ["another work by the same author", `See ${DOE}; ${SMITH}.`, `See Jane Doe, Oils, 8 Inv. L. Rev. 70 (1809); ${SMITH}.`, ["- > 1", "2 > 2", "1 to place"]],
+  // Nothing shows that the number after a title is a page.
+  ["the number after a title", `See ${ROE}; ${SMITH}.`, `See ${ROE.replace("88", "91")}; ${SMITH}.`, ["- > 1", "2 > 2", "1 to place"]],
+  ["the number after a title, and an Id. behind it", `See ${ROE}; id. at 90.`, `See ${ROE.replace("88", "89")}; id. at 90.`, ["- > 1", "- > 2", "1 to place", "2 to place"]],
+  ["the number after a title in a list", `${ROE}; ${MOSS}.`, `${ROE}; ${MOSS.replace("7", "8")}.`, ["- > 1", "1 to place"]],
   ["a similar title", `See Doe, Lamps 5 (1801); ${SMITH}.`, `See Doe, Lamps and Oils 5 (1801); ${SMITH}.`, ["- > 1", "2 > 2", "1 to place"]],
   ["another year", `See Doe, Lamps 5 (1801); ${SMITH}.`, `See Doe, Lamps 5 (1802); ${SMITH}.`, ["- > 1", "2 > 2", "1 to place"]],
   ["another case in the same reporter volume", `See ${DOE}; Smith v. Jones, 12 F.3d 45 (2d Cir. 1999).`, `See ${DOE}; Smith v. Brown, 12 F.3d 99 (2d Cir. 1999).`, ["1 > 1", "- > 2", "2 to place"]],
@@ -94,22 +112,38 @@ const NOT_SAME: Case[] = [
       ["Clean Lamp Act, Pub. L. No. 94-5, § 3, 90 Stat. 45, 46 (1976).", "Clean Lamp Act, Pub. L. No. 94-5, § 7, 90 Stat. 45, 48 (1976)."],
       ["15 U.S.C. 78, 79.", "15 U.S.C. 78, 91."],
       // A number that can be one of a series.
-      ...["Interview with Participant", "General Comment", "Policy Brief", "Lamp Office, Primer", "Oil Bank, Lamp Outlook", "Statement", "Ruling", "Harbor Fire", "Unlit, Lamps"].map((what) => [`${what} 12 (1975).`, `${what} 13 (1975).`]),
+      ...["Interview with Participant", "General Comment", "Policy Brief", "Lamp Office, Primer", "Oil Bank, Lamp Outlook", "Statement", "Ruling", "Harbor Fire", "Unlit, Lamps", "Cato Lamp Inst., Policy Analysis", "Lamp Comm'n, Primer", "Lamp Dep’t, Primer", "Solar Watch, Primer", "Jane Doe, Notebook", "Glow & Sachs, Lamp Outlook"].map((what) => [`${what} 12 (1975).`, `${what} 13 (1975).`]),
       ["Lamps at 50 (2014).", "Lamps at 60 (2014)."],
+      ["Lamp Office, Glow Norm 9001 (5th ed. 2015).", "Lamp Office, Glow Norm 9002 (5th ed. 2015)."],
+      ["Lamp Rules (Oil Board 1975) 12.", "Lamp Rules (Oil Board 1975) 13."],
+      ["Jane Doe, Lamps at 50, Lamp Post (2014).", "Jane Doe, Lamps at 60, Lamp Post (2014)."],
+      ["42 Inv. Cons. Stat. 5521, 5524 (1976).", "42 Inv. Cons. Stat. 5521, 5530 (1976)."],
+      ["5 Lamp Rules 12, 14 (1975).", "5 Lamp Rules 12, 15 (1975)."],
       // Several cases can start on one page.
+      ["Smith v. Reed, 500 U.S. 901 (1991).", "Smith, 500 U.S. 901 (1991)."],
       ["Smith v. United States, 500 U.S. 901 (1991).", "Smith v. Jones, 500 U.S. 901 (1991)."],
       ["State v. Hill, 500 P.2d 100 (1972).", "Hill v. Baker, 500 P.2d 100 (1972)."],
       ["Smith, 12 F.3d at 47.", "Smith, 12 F.3d at 101."],
       // Words in brackets that aren't an explanation.
       ["Minutes 5 (1801) (meeting of Mar. 1).", "Minutes 5 (1801) (meeting of June 9)."],
       ["Lamp Hearing (1801) (morning session).", "Lamp Hearing (1801) (evening session)."],
+      ["Minutes 5 (ruling of Mar. 1, 2016).", "Minutes 5 (ruling of June 9, 2016)."],
+      ["Lamp Hearing 5 (1801) (questioning by Judge Hill).", "Lamp Hearing 5 (1801) (questioning by Judge Reed)."],
+      ["Smith v. Jones, No. 12 Civ. 345 (S.D.N.Y. 2013) (denying stay).", "Smith v. Jones, No. 12 Civ. 345 (S.D.N.Y. 2013) (granting stay)."],
+      ["Letter from Doe to Roe (1801) (discussing lamps).", "Letter from Doe to Roe (1801) (discussing oil)."],
+      // One case in two reporters, by its initials or an abbreviation.
+      ["ABC v. DEF, 593 U.S. 67 (2021).", "Amber Barge v. Dock Fund, 141 S. Ct. 1341 (2021)."],
+      ["Nat'l Lamp Bd. v. Gen. Oil, 465 U.S. 822 (1984).", "National Lamp Board v. General Oil, 104 S. Ct. 1505 (1984)."],
+      ["Harbor Pact, Annex 5 (1997).", "Coastal Lamp Concord, Schedule 5 (1998)."],
       // A treaty can be cited by its short name, or in another series.
-      ["LTRIP, 18 L.N.T.S. 299 (1994).", "Agreement on Lamp Trade, 33 I.L.M. 1197 (1994)."],
+      ["LTC, 41 L.N.T.S. 27 (1931).", "Agreement on Lamp Trade, 7 I.L.M. 52 (1931)."],
     ] as [string, string][]
   ).map(([before, now]): Case => [`${before} > ${now}`, before, now, ["- > 1", "1 to place"]]),
   ["a short case whose full citation is another one now", `See ${ROE}; Smith, 12 F.3d at 47.`, `But see ${ROE}; Smith, 12 F.3d at 47.`, ["1* > 1", "- > 2", "2 to place"], { before: ["Smith v. Jones, 12 F.3d 45 (2d Cir. 1999)."], now: ["Smith v. Brown, 12 F.3d 99 (2d Cir. 1999)."] }],
   ["an Id. that leads to a comparison of two sources", `See ${ROE}; ${DOE}.`, `See ${ROE}; id. at 9.`, ["1 > 1", "- > 2", "2 to place"], { now: [`Compare ${MOSS}, with ${DOE}.`] }],
   ["a supra that leads to a comparison of two works by that name", `See ${DOE}; ${ROE}.`, `See Doe, supra note 1, at 9; ${ROE}.`, ["- > 1", "2 > 2", "1 to place"], { now: [`Compare ${DOE}, with Jane Doe, Oils 6 (1802).`] }],
+  ["a name and a page whose full citation is another one now", `See ${ROE}; Smith at 47.`, `But see ${ROE}; Smith at 47.`, ["- > 1", "1 to place"], { before: [`${SMITH}.`], now: ["Smith v. Brown, 14 F.3d 99 (2d Cir. 2001)."] }],
+  ["a case that is quoted by its initials now", `See ${DOE}; Amber Barge v. Dock Fund, 141 S. Ct. 1341 (2021).`, `See ${DOE} (quoting ABC v. DEF, 593 U.S. 67 (2021)).`, ["1* > 1", "2 to place"]],
   ["one source written as two", `${ROE}, and ${MOSS}.`, `See ${ROE}; ${MOSS}.`, ["- > 1", "- > 2", "1 to place"]],
   ["two sources written as one", `See ${SMITH}; ${MOSS}.`, `${SMITH}, and ${MOSS}.`, ["- > 1", "1 to place", "2 to place"]],
 ];
@@ -119,6 +153,7 @@ const REMOVED: Case[] = [
   ["the first one", `See ${DOE}; ${SMITH}.`, `See ${SMITH}.`, ["2* > 1", "1 removed"]],
   ["the middle one", `See ${DOE}; ${SMITH}; ${MOSS}.`, `See ${DOE}; ${MOSS}.`, ["1 > 1", "3 > 2", "2 removed"]],
   ["one while a different one was added", `See ${DOE}; ${SMITH}.`, `See ${DOE}; ${MOSS}.`, ["1 > 1", "- > 2", "2 removed"]],
+  ["a book while another one was added", `See ${DOE}; ${MOSS}.`, `See ${DOE}; Nina Hale, Ice 9 (1807).`, ["1 > 1", "- > 2", "2 to place"]],
   ["one while a similar one was added", `See ${DOE}; ${SMITH}.`, `See ${DOE}; Smith v. Brown, 14 F.3d 9 (2d Cir. 2001).`, ["1 > 1", "- > 2", "2 to place"]],
   ["a law while another source was added, which could be another way to cite it", "See 42 U.S.C. § 1983; Oil Act § 6.", "See Civil Rights Act of 1871 § 1; Oil Act § 6.", ["- > 1", "2 > 2", "1 to place"]],
   ["one of two pages of a book, which is still cited", `See ${ROE}; ${ROE.replace("88", "91")}.`, `See ${ROE}.`, ["1 > 1", "2 to place"]],

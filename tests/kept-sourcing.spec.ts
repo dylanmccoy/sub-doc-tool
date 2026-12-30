@@ -78,12 +78,12 @@ test("in every round, a screenshot stays with its source while others are added,
 });
 
 test("the line that asks to check the proof goes when someone deletes it, and comes back only when the citation changes again", () => {
-  const changed = next(editRow(round1(lamps(`${ROE}.`)), 0, prove("ROE")), lamps(`${ROE.replace("88", "91")}.`)).subDoc;
-  expect(rowsOf(changed)).toEqual([`${ROE.replace("88", "91")}. | CHECK | ROE`]);
+  const changed = next(editRow(round1(lamps(`${DOE}.`)), 0, prove("DOE")), lamps(`${DOE.replace("9 (", "12 (")}.`)).subDoc;
+  expect(rowsOf(changed)).toEqual([`${DOE.replace("9 (", "12 (")}. | CHECK | DOE`]);
   const checked = editRow(changed, 0, (row) => row.replace(paragraphWith("This part of the BTL changed after"), ""));
-  const third = next(checked, ICE, lamps(`${ROE.replace("88", "91")}.`)).subDoc;
-  expect(rowsOf(third, "FN 2")).toEqual([`${ROE.replace("88", "91")}. | ROE`]);
-  expect(rowsOf(next(third, ICE, lamps(`${ROE.replace("88", "95")}.`)).subDoc, "FN 2")).toEqual([`${ROE.replace("88", "95")}. | CHECK | ROE`]);
+  const third = next(checked, ICE, lamps(`${DOE.replace("9 (", "12 (")}.`)).subDoc;
+  expect(rowsOf(third, "FN 2")).toEqual([`${DOE.replace("9 (", "12 (")}. | DOE`]);
+  expect(rowsOf(next(third, ICE, lamps(`${DOE.replace("9 (", "14 (")}.`)).subDoc, "FN 2")).toEqual([`${DOE.replace("9 (", "14 (")}. | CHECK | DOE`]);
 });
 
 test("sourcing that someone moved to the right row stays there in every later round", () => {
@@ -94,7 +94,7 @@ test("sourcing that someone moved to the right row stays there in every later ro
   for (const [btl, rows] of [
     [`See ${ROE}; ${DOE}; ${TITLE}.`, [`See ${ROE};`, `${DOE};`, `${TITLE}. | MOSS`]],
     [`See ${TITLE}; ${ROE}.`, [`See ${TITLE}; | CHECK | MOSS`, `${ROE}.`]],
-    [`See ${ROE}; ${DOE}.`, [`See ${ROE};`, `${DOE}.`, `Old: See ${TITLE}; | NOT CITED | MOSS`]],
+    [`See ${ROE}; ${DOE}.`, [`See ${ROE};`, `${DOE}.`, `Old: See ${TITLE}; | TO PLACE | MOSS`]],
   ] as const) {
     subDoc = next(subDoc, lamps(btl)).subDoc;
     expect(rowsOf(subDoc)).toEqual(rows);
@@ -157,7 +157,7 @@ test.describe("rows that people split", () => {
       [`${ROE}; ${MOSS}.`, [`${ROE}; | ROE`, `${MOSS}. | MOSS`]],
       [`See ${MOSS}; ${SMITH}; ${ROE}.`, [`See ${MOSS}; | CHECK | MOSS`, `${SMITH};`, `${ROE}. | ROE`]],
       [`See ${SMITH}; ${ROE}.`, [`See ${SMITH};`, `${ROE}. | ROE`, `Old: See ${MOSS}; | NOT CITED | MOSS`]],
-      [`See ${SMITH}; ${ROE.replace("88", "90")}.`, [`See ${SMITH};`, `${ROE.replace("88", "90")}. | CHECK | ROE`, `Old: See ${MOSS}; | NOT CITED | MOSS`]],
+      [`See ${SMITH}; ${ROE.replace("88", "90")}.`, [`See ${SMITH};`, `${ROE.replace("88", "90")}.`, `Old: ${ROE}. | TO PLACE | ROE`, `Old: See ${MOSS}; | TO PLACE | MOSS`]],
     ] as const) {
       subDoc = next(subDoc, ICE, lamps(btl)).subDoc;
       expect(rowsOf(subDoc, "FN 2")).toEqual(rows);
@@ -167,9 +167,10 @@ test.describe("rows that people split", () => {
     }
   });
 
-  test("a page of one of them changed", () => {
+  test("a number of one of them changed that may not be a page", () => {
     const { subDoc, warnings } = next(split(), lamps(`${ROE}; ${MOSS.replace("7", "8")}.`));
-    expect([warnings, rowsOf(subDoc)]).toEqual([[], [`${ROE}; | ROE`, `${MOSS.replace("7", "8")}. | CHECK | MOSS`]]);
+    expect(warnings.join()).toContain("someone has to move their earlier sourcing to the right source: FN 1.");
+    expect(rowsOf(subDoc)).toEqual([`${ROE}; | ROE`, `${MOSS.replace("7", "8")}.`, `Old: ${MOSS}. | TO PLACE | MOSS`]);
   });
 
   test("when people split a comparison, only the row whose words changed has proof to check", () => {
@@ -177,11 +178,17 @@ test.describe("rows that people split", () => {
     const only = (words: string) => (row: string) => row.replace(/(BTL part 1 of 1.*?)Compare [^<]*/s, `$1${words}`);
     const signed = sign("Ana", "Oct 6, 2026");
     let subDoc = editRow(round1(lamps(COMPARE)), 0, (row) => signed(prove("SMITH")(only(`Compare ${SMITH},`)(row))) + signed(prove("DOE")(withoutBookmarks(only(`with ${DOE}.`)(row)))));
-    for (const file of [lamps(COMPARE.replace("9 (", "12 (")), lamps(COMPARE.replace("9 (", "12 ("))]) {
-      subDoc = next(subDoc, file).subDoc;
-      expect(sourcesOf(subDoc).map(({ proof }) => proof.map((line) => NAMES.get(line) ?? line))).toEqual([["SMITH"], ["CHECK", "DOE"]]);
+    const [another, third] = [COMPARE.replace("9 (", "12 ("), COMPARE.replace("9 (", "14 (")];
+    for (const btl of [another, another, third]) {
+      subDoc = next(subDoc, lamps(btl)).subDoc;
+      // The rows stay split, and nothing says that someone changed them.
+      expect(rowsOf(subDoc)).toEqual([`Compare ${SMITH}, | SMITH`, `with ${btl.split(", with ")[1]!} | CHECK | DOE`]);
       expect(findDamage(subDoc)).toEqual([]);
     }
+    // When both halves changed, nothing shows where to cut.
+    const both = next(subDoc, lamps(third.replace("47 (", "49 (").replace("14 (", "15 ("))).subDoc;
+    const whole = third.replace("47 (", "49 (").replace("14 (", "15 (");
+    for (const file of [both, next(both, ICE, lamps(whole)).subDoc]) expect(rowsOf(file, file === both ? "FN 1" : "FN 2")).toEqual([`${whole} | CHECK | SMITH`, `${whole} | CHECK | DOE`]);
     const other = next(subDoc, lamps(`Compare ${SMITH}, with ${MOSS}.`));
     expect(other.warnings.join()).toContain("someone has to move their earlier sourcing to the right source: FN 1.");
     expect(sourcesOf(other.subDoc)[0]!.proof.filter((line) => /SMITH|DOE/.test(line))).toEqual([]);

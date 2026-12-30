@@ -275,6 +275,11 @@ test("the new rows of a footnote that was new point to the rows below that someo
 test("a sub doc without old parts can still be read by the version that doesn't know them", () => {
   expect(readSubDoc(next(round1(), EDITED, OILS).subDoc).record.format).toBe(1);
   expect(readSubDoc(next(editRow(round1(), 0, type("Notes", "Ask Ana")), EDITED, OILS).subDoc).record.format).toBe(2);
+  // So would a source that is no longer cited, or what an old "Id." cited.
+  const noted = (btl: string, row: number) => editRow(round1(`Lamps glow. | ${btl}`, OILS), row, type("Notes", "Ask Ana"));
+  const withRemoved = next(noted("See Doe, Oils 5 (1803); Roe, Wicks 6 (1804).", 1), "Lamps glow. | See Doe, Oils 5 (1803).", OILS);
+  const withMeant = next(noted("See Doe, Oils 5 (1803); id. at 6.", 1), "Lamps glow. | See Roe, Wax 7 (1804); id. at 6.", OILS);
+  expect([withRemoved, withMeant].map(({ subDoc }) => readSubDoc(subDoc).record.format)).toEqual([3, 3]);
   // One with proof to check, which older versions would take for something typed.
   expect(readSubDoc(next(editRow(round1(LAMPS_AT_5, OILS), 0, prove("Page 5")), LAMPS_AT_5.replace("4, 5", "4, 6"), OILS).subDoc).record.format).toBe(3);
 });

@@ -1,6 +1,6 @@
 import { compare, divideLike } from "./comparer";
 import type { Footnote } from "./draft-reader";
-import { hasSourcing, NO_CONTENT, type AddedRow, type Entry, type EntrySource, type RowContent } from "./entry";
+import { hasSourcing, NO_CONTENT, type AddedRow, type Entry, type EntrySource, type PartOfBtl, type RowContent } from "./entry";
 import { EARLIER_PROOF, EDITED_PROOF, headingParts, NEW_PROOF, NO_PROOF, oldPartName } from "./entry-fields";
 import { CarryOver, type Previous } from "./carry-over";
 import { addMarks, keepMark, type Mark } from "./marks";
@@ -107,10 +107,13 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
       if (previous === undefined) return { text, formats, id: newIds.source(), signOffs, content: { ...NO_CONTENT, prompt, marks: wholeMarks } };
       const { source, signOffs: own, content, added } = old[previous]!;
       // People can split a citation over rows. Only the rows whose own words changed have proof to check.
-      const isPart = (row: AddedRow) => row.content.parts.some(({ sourceId }) => sourceId === source.id);
+      const partOf = (row: RowContent) => row.parts.find(({ sourceId }) => sourceId === source.id);
+      const isPart = (row: AddedRow) => partOf(row.content) !== undefined;
+      const newParts = divideAgain([content, ...added.map((row) => row.content)].flatMap((row) => partOf(row) ?? []), source.text, text);
+      const withNewPart = (row: RowContent) => ({ ...row, parts: row.parts.flatMap((part) => (part.sourceId === source.id ? (newParts.get(part) ?? []) : [part])) });
       const mustCheck = (own: RowContent, proof = [own]) => {
-        const part = own.parts.find(({ sourceId }) => sourceId === source.id);
-        const isOwnEdited = isEdited && !(part && text.startsWith(part.words, part.start));
+        const part = partOf(own);
+        const isOwnEdited = isEdited && !(part && newParts.get(part)?.words === part.words);
         return isOwnEdited && proof.some(({ rightSide, hasObjectOnLeft }) => rightSide.length > 0 || hasObjectOnLeft);
       };
       return {
@@ -119,12 +122,12 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
         id: source.id,
         signOffs: askAgain(own, true),
         content: {
-          ...content,
+          ...withNewPart(content),
           marks: [...marksOf(previous).flatMap((mark) => (mark.field === "BTL part" ? keepMark(mark, source.text, text) : [mark])), ...wholeMarks],
           prompt: content.prompt === EDITED_PROOF && !isAnyToPlace ? NO_PROOF : content.prompt,
           mustCheckProof: mustCheck(content, [content, ...added.filter((row) => !isPart(row)).map((row) => row.content)]) || stillToCheck(content, own),
         },
-        added: carryRows(added, true).map((row) => (isPart(row) && mustCheck(row.content) ? { ...row, content: { ...row.content, mustCheckProof: true } } : row)),
+        added: carryRows(added, true).map((row) => ({ ...row, content: { ...withNewPart(row.content), ...(isPart(row) && mustCheck(row.content) && { mustCheckProof: true }) } })),
       };
     });
     return [...rows, ...toPlace, ...earlier];
@@ -176,6 +179,22 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
     ...carryOver.warnings(),
   ];
   return { entries, deletedEarlier: deletedEarlier.length, round, warnings, previous: carryOver.previous };
+}
+
+/**
+ * What each row of a split citation has of its new text, when only the words of one row changed. Otherwise nothing shows where to cut it,
+ * and every row shows all of it. If only some rows did, the next round would take the others for lines that someone shortened.
+ */
+function divideAgain(parts: PartOfBtl[], before: string, now: string): Map<PartOfBtl, PartOfBtl> {
+  const shorter = Math.min(before.length, now.length);
+  let [first, last] = [0, 0];
+  while (first < shorter && before[first] === now[first]) first++;
+  while (last < shorter - first && before.at(-1 - last) === now.at(-1 - last)) last++;
+  const added = now.length - before.length;
+  const endOf = ({ start, words }: PartOfBtl) => start + words.length;
+  const changed = parts.find((part) => part.start <= first && before.length - last <= endOf(part));
+  if (!changed) return new Map();
+  return new Map(parts.map((part) => [part, part === changed ? { ...part, words: now.slice(part.start, endOf(part) + added) } : { ...part, start: part.start + (part.start > changed.start ? added : 0) }]));
 }
 
 /** Moves marks on a whole BTL to one of its parts. */
