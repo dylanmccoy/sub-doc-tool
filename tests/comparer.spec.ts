@@ -743,8 +743,7 @@ test("the reason says which parts were edited, and an Id. after an edited BTL ma
   expect(compare(before, now, 1).footnotes.map(({ change }) => `${change.label}: ${change.reason}`)).toEqual([
     "Changed: The BTL changed. The sentence changed",
     "Changed: “Id.” may refer to a different source now",
-    // Note 2 is new in its text, so nothing is said about it.
-    "Changed: The BTL changed",
+    "Changed: Note 2 may be a different footnote now, or cite something else",
   ]);
 });
 

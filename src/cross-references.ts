@@ -120,6 +120,52 @@ export function mentionedFootnotes(text: string): number[] {
   return [...found].sort((a, b) => a - b);
 }
 
+/** A single cross-reference or contiguous range of cross-references in a text. */
+export interface CrossReferenceRange {
+  start: number;
+  end: number;
+  /** Every footnote number covered by this reference or range, in order. */
+  numbers: number[];
+  /** Set when a range is too large to expand safely. */
+  isTooLarge?: boolean;
+}
+
+/**
+ * Groups the references from findCrossReferences into individual footnotes and expanded ranges, preserving their offsets.
+ * For example, "supra notes 1, 13–15" yields [1] and [13, 14, 15].
+ */
+export function crossReferenceRanges(text: string): CrossReferenceRange[] {
+  const ranges: CrossReferenceRange[] = [];
+  const refs = findCrossReferences(text);
+  refs.forEach((ref, i) => {
+    const previous = refs[i - 1];
+    if (previous && TO.test(text.slice(previous.end, ref.start))) {
+      const last = ranges.at(-1)!;
+      const from = last.numbers.at(-1)!;
+      last.end = ref.end;
+      if (ref.footnote > from && ref.footnote - from < 1000 && !last.isTooLarge) {
+        for (let n = from + 1; n <= ref.footnote; n++) last.numbers.push(n);
+      } else {
+        last.isTooLarge = true;
+      }
+      return;
+    }
+    ranges.push({ start: ref.start, end: ref.end, numbers: [ref.footnote] });
+  });
+  return ranges;
+}
+
+/** Blanks out the spans found by findCrossReferences so unlinked note mentions can be checked separately. */
+export function withoutCertainReferences(text: string): string {
+  let at = 0;
+  let result = "";
+  for (const { start, end } of findCrossReferences(text)) {
+    result += text.slice(at, start) + " ".repeat(end - start);
+    at = end;
+  }
+  return result + text.slice(at);
+}
+
 /**
  * Where the footnotes are that a text mentions by their place, in steps from its own: -1 for "the preceding note". For more
  * than one, as in "the next two notes", it is the nearest five, since the text doesn't always say how many.
