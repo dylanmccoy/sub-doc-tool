@@ -264,6 +264,17 @@ test("a wider comment around the new place of a move isn't taken for the copy", 
   }
 });
 
+test("a copied comment is there once, whatever was put between the moved words since", () => {
+  const added = [t("truly "), tracked("ins", tracked("del", gone("truly "))), tracked("ins", t("truly ")), ENDNOTE, FLOATING, tracked("del", ENDNOTE)];
+  for (const between of added) {
+    const body =
+      p(t("Lamps are "), move("moveFrom", "a", on(1, t("very dark "))), t("here."), fn(1)) + p(t("Oil is "), commentStart(2), move("moveTo", "a", t("very ")), between, move("moveTo", "a", t("dark ")), commentEnd(2), t("too."), fn(2));
+    const { shown, warnings } = make(draftWith(body, undefined, cite(1, 2)));
+    expect(brief(shown).filter(([, text]) => text === "Cite?")).toEqual([[expect.stringMatching(/^FN 2 ATL: very (truly )?dark$/), "Cite?"]]);
+    expect(warnings.join()).not.toContain("article comment");
+  }
+});
+
 test("a comment without words between two sentences isn't guessed to be on either", () => {
   for (const unshown of [HIDDEN, ENDNOTE, customFn(9)]) {
     for (const body of [p(t("Nobody cites this."), on(1, unshown), t(" Oil burns."), fn(1)), p(t("Lamps glow."), fn(1), on(1, unshown), t(" Oil burns."), fn(2))]) {

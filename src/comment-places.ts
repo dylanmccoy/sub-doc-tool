@@ -171,12 +171,16 @@ function isCopy(old: Located[], current: Located[], moves: Moves, notes: Map<str
   return inserted.every(({ edit }) => edit === "inserted") && isRecognizable(contents(inserted)) && contents(withoutSpaces(old)) === contents(inserted);
 }
 
-/** Whether a comment is exactly on a part of a move. Only what a tracked change put there later can be in it too. */
+/**
+ * Whether a comment is exactly on a part of a move. Anything can be between the moved words by now, but at their edges there is only
+ * what a tracked change put there. Other words show that the comment is a wider one.
+ */
 function isAt(to: Item[], covered: Located[], { current }: Moves): boolean {
   const move = current.find((one) => one.includes(stepOf(to[0]!)))!;
   const isInMove = (step: Item) => move.includes(step);
   const items = withoutSpaces(covered);
-  if (!items.every((step) => isInMove(step) || step.edit === "inserted" || step.move?.isNewPlace)) return false;
+  const between = runOf(to).filter(isItem).map(stepOf);
+  if (!items.every((step) => isInMove(step) || between.includes(step) || step.edit === "inserted" || step.move?.isNewPlace)) return false;
   const [one, other] = [withoutSpaces(to), items.filter(isInMove)];
   return one.length === other.length && one.every((item, i) => stepOf(item) === stepOf(other[i]!)) && contentOf(one).trim() === contentOf(other).trim();
 }
