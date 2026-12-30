@@ -144,7 +144,7 @@ export function sortByDraft(all: Thread[], placed: PlacedComment[], round: numbe
     if (at >= 0) match(thread, left.splice(at, 1)[0]!, "known");
     return at < 0;
   });
-  const fits = (one: RecordedComment, [first]: Thread) => looksLike(one, first) && [one.place!.words, one.place!.shown ?? one.place!.words].some((words) => sameWords(words, commented.wordsOf(first.id)));
+  const fits = (one: RecordedComment, [first]: Thread) => looksLike(one, first) && sameWords(one.place!.words, commented.wordsOf(first.id));
   for (const thread of others) {
     const alike = left.filter((one) => fits(one, thread));
     const rivals = others.filter((other) => alike.some((one) => fits(one, other)));

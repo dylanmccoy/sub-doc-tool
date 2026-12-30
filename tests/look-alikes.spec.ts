@@ -370,11 +370,17 @@ test.describe("a comment on a sentence with two footnotes", () => {
     }
   });
 
-  test("it is recognized without the stored information", () => {
-    const made = without();
-    const lost = editPart(sayIn(made, { text: "Mine", replyTo: "Cite?" }), "customXml/item1.xml", (xml) => xml.replace(/>[^<]+</, ">damaged<"));
-    const shown = readShownComments(next(withoutIds(lost), draft).subDoc);
-    expect(shown.filter(({ entry }) => entry === "Unplaced")).toEqual([]);
-    expect(shown.filter(({ text }) => text.join() === "Mine").map(({ replyTo }) => replyTo)).toEqual(["Cite?"]);
+  test("without the stored information, an answer goes to no comment on other words", () => {
+    const [LAMPS, TAR] = [cite(1), cite(2)];
+    const oil = t(" and oil burns.");
+    const tar = [on(2, t("Tar")), t(" drips."), fn(3)] as const;
+    const first = draftWith(p(on(1, t("Lamps")), t(" glow"), fn(1), oil, fn(2), t(" "), ...tar) + WAX(), LAMPS, TAR);
+    const made = createSubDoc({ draft: first, showFullSentence: false }).subDoc;
+    const lost = editPart(answerEach(made), "customXml/item1.xml", (xml) => xml.replace(/>[^<]+</, ">damaged<"));
+    // The comment on "Lamps" is gone, and the alike one on "Tar" is in the same sentence as FN 2 now.
+    const second = draftWith(p(...tar, oil, fn(2)) + WAX(), TAR);
+    const shown = readShownComments(next(lost, second).subDoc);
+    expect(shown.filter(({ entry, author }) => entry !== "Unplaced" && author === "Ana Lark")).toEqual([]);
+    expect(shown.filter(({ author }) => author === "Ana Lark")).toHaveLength(readShownComments(lost).filter(({ author }) => author === "Ana Lark").length);
   });
 });
