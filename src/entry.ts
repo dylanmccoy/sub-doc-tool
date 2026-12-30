@@ -1,5 +1,7 @@
+import type { Element } from "@xmldom/xmldom";
 import type { Footnote } from "./draft-reader";
 import type { FormattedText } from "./formatted-text";
+import type { Mark } from "./marks";
 import type { RecordedFootnote, RecordedSource } from "./record";
 import type { Screenshot } from "./screenshots";
 import { toSignOff, type SignOff } from "./sign-offs";
@@ -10,14 +12,58 @@ export interface Entry extends Omit<Footnote, "sources">, Pick<RecordedFootnote,
   cc: string[];
   /** The people assigned to the quote check. */
   qc: string[];
+  /** Rows that people put above the first source. */
+  added?: AddedRow[];
+  /** What people put between the heading and the rows, and below the rows. */
+  above?: Element[];
+  below?: Element[];
+  /** The fingerprints of the screenshots in those two. */
+  screenshotsAround?: string[];
 }
 
 export interface EntrySource extends FormattedText, Pick<RecordedSource, "id" | "signOffs"> {
-  /** What people typed in the custom fields, in the order of the lead's settings. */
-  customFields?: string[];
+  /** What people put in its row in an earlier round. */
+  content?: RowContent;
+  /** Rows that people added or split off below it. */
+  added?: AddedRow[];
   /** Goes on the right side of its row, in this order. */
   screenshots?: Screenshot[];
 }
+
+/** What people put in a row, as Word stored it. None of it is from the draft, and none of it is a sign-off. */
+export interface RowContent {
+  /** Between the fields from the draft and the sign-offs. */
+  aboveSignOffs: Element[];
+  /** Lines in the table of sign-offs that aren't sign-offs. */
+  oddLines: Element[];
+  belowSignOffs: Element[];
+  /** The custom fields and the notes, by name. The first element is the line with the name, without the name. */
+  fields: Map<string, Element[]>;
+  rightSide: Element[];
+  /** What the right side says where there is no screenshot. */
+  prompt?: string;
+  /** The background that people gave the left and right side. */
+  backgrounds: (Element | undefined)[];
+  /** The fingerprints of its screenshots, in order. */
+  screenshots: string[];
+  /** The widths of its left and right side, if it has two cells. */
+  widths?: [left: number, right: number];
+  /** What people marked in the fields from the draft. */
+  marks: Mark[];
+}
+
+export const NO_CONTENT: RowContent = { aboveSignOffs: [], oddLines: [], belowSignOffs: [], fields: new Map(), rightSide: [], backgrounds: [], screenshots: [], marks: [] };
+
+/** A row that people added, copied or split off. It has no source of its own. */
+export interface AddedRow {
+  content: RowContent;
+  /** Empty if it has none. */
+  signOffs: SignOff[];
+  /** The fields from the draft that it shows, because it was copied from the row of this source. */
+  shown: { sourceId: string; fields: string[] }[];
+}
+
+export const addedRowsOf = ({ added = [], sources }: Pick<Entry, "added" | "sources">) => [...added, ...sources.flatMap((source) => source.added ?? [])];
 
 /** The sign-offs in a source's row: its own, or a blank one for each person assigned to the entry. */
 export const signOffsOf = ({ cc, qc }: Pick<Entry, "cc" | "qc">, { signOffs }: Pick<EntrySource, "signOffs">, round: number): SignOff[] =>

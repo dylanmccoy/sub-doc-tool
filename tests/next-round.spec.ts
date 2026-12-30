@@ -82,7 +82,7 @@ test("the index lists every footnote with its old and new number, label, reason,
 
 test("the comparison uses what the previous sub doc stored, not the text that people can see and change", () => {
   const edited = editEntries(round1(), (xml) => xml.replaceAll("Lamps glow.", "Edited by mistake.").replaceAll("Moss, Tar 7", "Moss, Tar 77").replaceAll(">FN 3<", ">FN 30<"));
-  const labels = readBack(next(edited, LAMPS, OILS, WAX).subDoc).map(({ heading, fields }) => [heading, fields.ATL, fields.BTL]);
+  const labels = readBack(next(edited, LAMPS, OILS, WAX).subDoc, { hasSourcing: true }).map(({ heading, fields }) => [heading, fields.ATL, fields.BTL]);
   expect(labels).toEqual([
     ["FN 1   Unchanged   Nothing changed", ["Lamps glow."], ["See Doe, Oils 5 (1803); Roe, Wicks 6 (1804)."]],
     ["FN 2   Unchanged   Nothing changed", ["Oils burn."], ["Moss, Tar 7 (1805)."]],
@@ -183,12 +183,14 @@ for (const job of ["", "CC/QC", "CC (2nd)", "Cite check"]) {
   });
 }
 
-test("the lead is told about words between the entries, but not about an arrow on a screenshot", () => {
+test("words between the entries and an arrow on a screenshot are kept, so the lead needs no warning", () => {
   const first = createSubDoc({ draft: draftOf(OILS, WAX) }).subDoc;
   const beside = (xml: string, more: string) => xml.replace(/(<w:p>(?:(?!<w:p>).)*NoProof.*?)<\/w:p>/s, (_, line: string) => `${line}${more}</w:p>`);
   expect(next(editEntries(first, (xml) => beside(xml, "<w:r><w:pict/></w:r>")), OILS, WAX, ICE).warnings).toEqual([]);
   const between = editEntries(first, (xml) => xml.replace(/(<w:pStyle w:val="Heading2"\/>.*?<\/w:p>)/s, (all) => all + p(t("CC Dana Reed, Oct 7, 2026"))));
-  expect(next(between, OILS, WAX, ICE).warnings).toEqual([expect.stringMatching(/some may be missing or out of date: FN 1\.$/)]);
+  const { subDoc, warnings } = next(between, OILS, WAX, ICE);
+  expect(warnings).toEqual([]);
+  expect(readBack(subDoc, { hasSourcing: true })[0]!.above).toEqual(["CC Dana Reed, Oct 7, 2026"]);
 });
 
 test("a finished sign-off is asked for again when the sentence changed, and an unfinished one isn't doubled", () => {
@@ -247,21 +249,24 @@ test("nothing the tool wrote in a later round is taken for something people adde
   const { rows, outsideRows } = readSubDoc(subDoc);
   expect(outsideRows).toEqual([]);
   expect(rows.map(({ otherText, notes }) => [otherText, notes])).toEqual(rows.map(() => [[], ""]));
-  const typed = editBody(subDoc, (xml) => xml.replace(/(Its new version has an entry of its own\.<\/w:t><\/w:r><\/w:p>)/, (all) => all + p(t("Ask Ana about these."))));
+  const typed = editBody(subDoc, (xml) => xml.replace(/(has an entry of its own, without the sourcing\.<\/w:t><\/w:r><\/w:p>)/, (all) => all + p(t("Ask Ana about these."))));
   expect(readSubDoc(typed).outsideRows).toEqual([{ heading: "", otherText: ["Ask Ana about these."], screenshots: [], linkedPictures: [] }]);
 });
 
-test("the sub doc says that it isn't ready for real use, and where earlier proof is", () => {
+test("the sub doc says what isn't supported yet, and where the proof of an edited footnote is", () => {
   const { subDoc } = next(round1(), ICE, LAMPS);
   const words = readIndex(subDoc).filter((block) => typeof block === "string").join("\n");
   expect(words).toContain("It shows round 2 as it was when the round was created.");
-  expect(words).toContain("Don't use this sub doc for real work yet.");
+  expect(words).toContain("Don't use this sub doc for real work yet, and keep the earlier sub docs.");
+  expect(words).toContain("can't recognize a footnote that was edited");
+  expect(words).toContain("doesn't carry over sub doc comments");
+  expect(words).not.toMatch(/screenshots|\bnotes/);
   const proof = readBack(subDoc).map(({ sources }) => sources[0]!.proof[0]);
   expect(proof).toEqual([
+    expect.stringMatching(/^No proof yet\. If this footnote was edited, look for its proof under “Deleted footnotes” at the end\./),
     "No proof yet. Paste the screenshot over this line.",
-    expect.stringMatching(/^Screenshots and notes from earlier rounds aren't in this file\. Look in the earlier sub docs first\./),
-    "Screenshots and notes from earlier rounds aren't in this file. If there were any, they are in the earlier sub docs.",
-    "Screenshots and notes from earlier rounds aren't in this file. If there were any, they are in the earlier sub docs.",
+    "This row had no screenshot when the footnote was deleted.",
+    "This row had no screenshot when the footnote was deleted.",
   ]);
   expect(readIndex(round1()).join()).not.toContain("real work");
 });
@@ -277,11 +282,12 @@ test.describe("when it isn't certain which source a sign-off belongs to, the lea
     expect(signOffs(subDoc)[0]).toEqual(["FN 1", ["1 CC Ana Lark", "1 QC Ben Moss"], ["1 CC Ana Lark", "1 QC Ben Moss"]]);
   });
 
-  test("a row was copied without its bookmark, so the original is still certain, but the copy has names too", () => {
+  test("a row was copied without its bookmark, so the original is still certain and the copy stays below it", () => {
     const copy = (row: string) => row.replace(/<w:bookmark(?:Start|End)[^>]*>/g, "");
     const { subDoc, warnings } = next(editEntries(signed(), (xml) => xml.replace(rowsOf(xml)[0]!, (row) => row + copy(row))), LAMPS, OILS, WAX, ICE);
-    expect(warnings).toEqual(warning("FN 1"));
-    expect(signOffs(subDoc)[0]![1]).toEqual(["1 CC Di Reed: Oct 6, 2026", "1 QC Ben Moss"]);
+    expect(warnings).toEqual([]);
+    const [di, ana] = [["1 CC Di Reed: Oct 6, 2026", "1 QC Ben Moss"], ["1 CC Ana Lark", "1 QC Ben Moss"]];
+    expect(signOffs(subDoc)[0]).toEqual(["FN 1", di, di, ana]);
   });
 
   test("the line of one job was deleted", () => {
@@ -402,7 +408,13 @@ test("a sub doc that people edited in desktop Word can start a new round", () =>
   const previousSubDoc = readFileSync("tests/fixtures/worked-in.docx");
   const { footnotes } = readSubDoc(previousSubDoc).record;
   const { subDoc, warnings } = next(previousSubDoc, ...footnotes.map(({ atl, btl }) => `${atl} (all of it). | ${btl}`).reverse());
-  expect(warnings).toEqual([expect.stringContaining("some may be missing or out of date: FN 3, FN 4, FN 5, FN 6, text outside the entries.")]);
-  expect(signOffs(subDoc).find(([heading]) => heading === "FN 6 (was 1)")![1]).toEqual(["1 CC Di Reed: Oct 6, 2026", "1 QC Ben Moss: Oct 9, 2026", "2 CC -", "2 QC -"]); // Its ATL changed.
-  expect(readSubDoc(subDoc).outsideRows).toEqual([]);
+  expect(warnings).toEqual([expect.stringMatching(/some may be missing or out of date: FN 3, FN 5, FN 6\.$/)]);
+  const [first] = readBack(subDoc, { hasSourcing: true }).find(({ heading }) => heading.startsWith("FN 6 (was 1)"))!.sources;
+  // Its ATL changed.
+  expect(first!.signOffs.map(({ round, job, who, date }) => [round, job, who, date].join(" "))).toEqual([
+    "1 CC Di Reed Oct 6, 2026",
+    "1 QC Ben Moss Oct 9, 2026",
+    `2 CC ${NOBODY} [pick a date]`,
+    `2 QC ${NOBODY} [pick a date]`,
+  ]);
 });

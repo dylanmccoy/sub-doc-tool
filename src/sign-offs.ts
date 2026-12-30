@@ -8,7 +8,13 @@ export interface SignOff {
   date: string;
   /** The date Word has stored for it, such as "2026-10-06". Word doesn't always store one, and it can differ. */
   storedDate?: string;
+  /** The background that people gave some of its cells, by position. */
+  backgrounds?: Record<string, string>;
 }
+
+/** The background of a sign-off shows whether someone still has to do it. */
+export const NOT_DONE = "FFF8E5";
+export const DONE = "FFFFFF";
 
 export const JOBS: Job[] = ["CC", "QC"];
 

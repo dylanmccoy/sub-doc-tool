@@ -5,14 +5,17 @@ import { LABEL_COLORS, type Label } from "./labels";
 export const escape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** Word needs these in this order. */
-const formatting = ({ bold, italic, allCaps, smallCaps, strikethrough, doubleStrikethrough, underline, position }: Format) =>
+const formatting = ({ bold, italic, allCaps, smallCaps, strikethrough, doubleStrikethrough, underline, position, marks }: Format) =>
   (bold ? "<w:b/>" : "") +
   (italic ? "<w:i/>" : "") +
   (allCaps ? "<w:caps/>" : "") +
   (smallCaps ? "<w:smallCaps/>" : "") +
   (strikethrough ? "<w:strike/>" : "") +
   (doubleStrikethrough ? "<w:dstrike/>" : "") +
+  // A color and a highlight come before the underline, and a background after it.
+  (marks?.replace(/<w:shd .*/, "") ?? "") +
   (underline ? `<w:u w:val="${escape(underline)}"/>` : "") +
+  (marks ? (/<w:shd .*/.exec(marks)?.[0] ?? "") : "") +
   (position ? `<w:vertAlign w:val="${position}"/>` : "");
 export const run = (text: string, format: Format, style?: string) => {
   const properties = (style ? `<w:rStyle w:val="${style}"/>` : "") + formatting(format);
@@ -28,8 +31,11 @@ export const paragraph = (runs: string, style?: string) => `<w:p>${style ? `<w:p
 /** Word stores sizes as whole twentieths of a point. */
 export const inches = (count: number) => Math.round(count * 1440);
 
-export const cell = (width: number, content: string, background?: string) =>
-  `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/>${background ? `<w:shd w:val="clear" w:color="auto" w:fill="${background}"/>` : ""}</w:tcPr>${content}</w:tc>`;
+/** The background is a color, or the XML of one. */
+export const cell = (width: number, content: string, background?: string) => {
+  const shading = !background || background.startsWith("<") ? (background ?? "") : `<w:shd w:val="clear" w:color="auto" w:fill="${background}"/>`;
+  return `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/>${shading}</w:tcPr>${content}</w:tc>`;
+};
 /**
  * The widths are fixed, so that a large screenshot can't squeeze the other column. Word on the desktop goes by the cells
  * and Word in a browser by the grid, so both come from the same numbers.

@@ -9,6 +9,8 @@ export interface Format {
   /** Word's name for the kind of line, such as "single". */
   underline?: string;
   position?: "superscript" | "subscript";
+  /** The XML of a color, a highlight and a background that people added in a sub doc. A draft's aren't read. */
+  marks?: string;
 }
 
 /** The part of a text that has some formatting, as offsets into it. */

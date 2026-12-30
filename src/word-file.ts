@@ -3,7 +3,8 @@ import { strFromU8, unzipSync } from "fflate";
 import { LeadError } from "./lead-error";
 
 export const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-const STRICT_W = "http://purl.oclc.org/ooxml/wordprocessingml/main";
+/** Word's "Strict Open XML" format has the same contents under other names. */
+const withUsualNames = (xml: string) => xml.replace(/http:\/\/purl\.oclc\.org\/ooxml\/(\w+)\/(\w+)/g, "http://schemas.openxmlformats.org/$1/2006/$2");
 
 const notWord = (wanted: string) => new LeadError(`This isn't a Word document. Select the ${wanted}, saved as a Word Document (.docx).`);
 
@@ -13,7 +14,7 @@ export const damaged = () =>
       "(.docx), then select that copy.",
   );
 
-interface Link {
+export interface Link {
   id: string;
   type: string;
   target: string;
@@ -25,6 +26,7 @@ export class WordFile {
   readonly document: Document;
   private readonly documentPath: string;
   private documentLinks?: Map<string, Link>;
+  private contentTypes?: Element[];
 
   private constructor(private readonly files: Record<string, Uint8Array>, wanted: string) {
     const path = files["_rels/.rels"] && this.targets("", "officeDocument")[0];
@@ -74,6 +76,21 @@ export class WordFile {
     return link && { target: link.target, bytes: link.isExternal ? undefined : this.files[link.target] };
   }
 
+  /** Every link of the main document, or of another part. */
+  linksOf = (path = this.documentPath): Link[] => this.links(path);
+
+  /** A part as it is stored, with its type. */
+  partAt(path: string): { bytes: Uint8Array; type?: string } | undefined {
+    const bytes = this.files[path];
+    if (!bytes) return undefined;
+    this.contentTypes ??= this.files["[Content_Types].xml"] ? childElements(this.parse("[Content_Types].xml").documentElement!) : [];
+    const types = this.contentTypes;
+    const own = types.find((el) => el.getAttribute("PartName")?.toLowerCase() === `/${path}`.toLowerCase());
+    const extension = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+    const type = own ?? types.find((el) => el.getAttribute("Extension")?.toLowerCase() === extension);
+    return { bytes, type: type?.getAttribute("ContentType") ?? undefined };
+  }
+
   private targets(source: string, kind: string): string[] {
     return this.links(source)
       .filter((link) => link.type.endsWith(`/${kind}`) && !link.isExternal)
@@ -101,8 +118,7 @@ export class WordFile {
   private parse(path: string): Document {
     const bytes = this.files[path];
     if (!bytes) throw damaged();
-    // Word's "Strict Open XML" format has the same contents under another name.
-    const xml = strFromU8(bytes).replaceAll(STRICT_W, W);
+    const xml = withUsualNames(strFromU8(bytes));
     try {
       return new DOMParser({ onError: onErrorStopParsing }).parseFromString(xml, "text/xml");
     } catch {

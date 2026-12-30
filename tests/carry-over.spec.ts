@@ -1,0 +1,364 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { expect, test } from "@playwright/test";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
+import { createSubDoc } from "../src/create-sub-doc";
+import { readSubDoc } from "../src/sub-doc-reader";
+import { buildDraft, fn, p, t } from "./fixtures/draft";
+import { editBody, editEntries, editPart } from "./support/edit-word";
+import { NOBODY, readBack, readIndexTable } from "./support/read-back";
+import { findDamage, readPictures, readWords } from "./support/sourcing";
+import { stripes } from "./worked-in/sub-doc";
+
+const draftOf = (...footnotes: string[]) => {
+  const parts = footnotes.map((one) => one.split(" | ") as [string, string]);
+  return buildDraft({ body: parts.map(([sentence], i) => p(t(sentence), fn(i + 1))).join(""), footnotes: Object.fromEntries(parts.map(([, btl], i) => [i + 1, btl])) });
+};
+const LAMPS = "Lamps glow. | See Doe, Oils 5 (1803); Roe, Wicks 6 (1804).";
+const OILS = "Oils burn. | Moss, Tar 7 (1805).";
+const WAX = "Wax melts. | Reed, Wax 8 (1806).";
+const ICE = "Ice cracks. | Hale, Ice 9 (1807).";
+
+const NO_PROOF = "No proof yet. Paste the screenshot over this line.";
+/** Rows 0 and 1 are the sources of FN 1. Row 2 is FN 2. */
+const round1 = (...footnotes: string[]) =>
+  createSubDoc({ draft: draftOf(...(footnotes.length > 0 ? footnotes : [LAMPS, OILS])), cc: [{ person: "Ana Lark", footnotes: "1" }], customFields: ["Topic"] }).subDoc;
+const next = (previousSubDoc: Uint8Array, ...footnotes: string[]) => createSubDoc({ draft: draftOf(...footnotes), previousSubDoc });
+
+const ROW = /<w:tr><w:trPr><w:cantSplit\/><\/w:trPr>.*?(?=<w:tr><w:trPr><w:cantSplit\/>|<\/w:tbl><w:p><w:pPr><w:pStyle w:val="Heading2"\/>|<\/w:tbl><w:sectPr|<\/w:tbl><w:p><w:r><w:t>below)/gs;
+/** Changes one row of the entries. */
+const editRow = (subDoc: Uint8Array, nth: number, edit: (row: string) => string) =>
+  editEntries(subDoc, (xml) => {
+    let at = -1;
+    return xml.replace(ROW, (row) => (++at === nth ? edit(row) : row));
+  });
+/** Puts XML in the place of the line that asks for a screenshot. */
+const prove = (xml: string) => (row: string) => row.replace(/<w:p><w:pPr><w:pStyle w:val="NoProof"\/><\/w:pPr>.*?<\/w:p>/s, () => xml);
+/** Types right after the name of a field. */
+const type = (field: string, runs: string, more = "") => (row: string) =>
+  row.replace(new RegExp(`(>${field}</w:t></w:r><w:r><w:t xml:space="preserve"> {2}</w:t></w:r>)</w:p>`), (_, start: string) => `${start}${runs}</w:p>${more}`);
+const both = (...edits: ((row: string) => string)[]) => (row: string) => edits.reduce((left, edit) => edit(left), row);
+
+interface Shown {
+  crop?: string;
+  turn?: number;
+}
+const picture = (linkId: string, width: number, height: number, { crop = "", turn = 0 }: Shown = {}) =>
+  `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${width}" cy="${height}"/><wp:docPr id="1" name="Picture 1"/><a:graphic>` +
+  `<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name=""/><pic:cNvPicPr/></pic:nvPicPr>` +
+  `<pic:blipFill><a:blip r:embed="${linkId}"/>${crop && `<a:srcRect ${crop}/>`}<a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm${turn ? ` rot="${turn}"` : ""}><a:off x="0" y="0"/>` +
+  `<a:ext cx="${width}" cy="${height}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+
+const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+/** Adds files with links to them from the document. A link to the web has no contents. */
+function addFiles(subDoc: Uint8Array, added: Record<string, { type: string; target: string; contents?: Uint8Array; contentType?: string }>): Uint8Array {
+  const parts = unzipSync(subDoc);
+  const insert = (name: string, end: string, xml: string) => (parts[name] = new Uint8Array(strToU8(strFromU8(parts[name]!).replace(end, () => xml + end))));
+  for (const [id, { type: kind, target, contents, contentType }] of Object.entries(added)) {
+    insert("word/_rels/document.xml.rels", "</Relationships>", `<Relationship Id="${id}" Type="${REL}/${kind}" Target="${target}"${contents ? "" : ' TargetMode="External"'}/>`);
+    if (!contents) continue;
+    parts[`word/${target}`] = new Uint8Array(contents);
+    if (contentType) insert("[Content_Types].xml", "</Types>", `<Override PartName="/word/${target}" ContentType="${contentType}"/>`);
+  }
+  return zipSync(parts);
+}
+const screenshots = (subDoc: Uint8Array, ...seeds: number[]) =>
+  addFiles(subDoc, Object.fromEntries(seeds.map((seed) => [`rIdShot${seed}`, { type: "image", target: `media/shot${seed}.png`, contents: stripes(seed).bytes, contentType: "image/png" }])));
+
+const sourcesOf = (subDoc: Uint8Array, heading: string) => readBack(subDoc, { hasSourcing: true }).find((entry) => entry.heading.startsWith(heading))!.sources;
+const xmlOf = (subDoc: Uint8Array, part = "word/document.xml") => strFromU8(unzipSync(subDoc)[part]!);
+
+test("every screenshot in a row carries over in order, with its file, size, crop and rotation, and the words around it", () => {
+  const before = editRow(
+    screenshots(round1(), 1, 2, 3),
+    1,
+    prove(
+      p(t("Page 5:")) +
+        p(picture("rIdShot2", 2743200, 1371600, { crop: 'l="10000" t="5000" b="20000"' }), picture("rIdShot1", 914400, 457200)) +
+        p() +
+        p(t("left of it "), picture("rIdShot3", 7000000, 3000000, { turn: 5400000 }), t(" right of it")) +
+        p(picture("rIdShot2", 1000000, 500000)),
+    ),
+  );
+  const { subDoc, warnings } = next(before, ICE, LAMPS, OILS);
+  expect(warnings).toEqual([]);
+  expect(readPictures(before)).toHaveLength(4);
+  expect(readPictures(subDoc)).toEqual(readPictures(before));
+  expect(sourcesOf(subDoc, "FN 2 (was 1)").map(({ proof }) => proof)).toEqual([[NO_PROOF], ["Page 5:", "", "", "left of it  right of it", ""]]);
+  expect(findDamage(subDoc)).toEqual([]);
+  // The same file is only in the sub doc once, and the record knows the screenshots.
+  expect(Object.keys(unzipSync(subDoc)).filter((name) => name.endsWith(".png"))).toHaveLength(3);
+  const [source] = readSubDoc(subDoc).record.footnotes.find(({ number }) => number === 2)!.sources.slice(1);
+  expect(source!.screenshots).toHaveLength(4);
+});
+
+const LIST = (text: string) => `<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="3"/></w:numPr></w:pPr>${t(text)}</w:p>`;
+const NUMBERING = `<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="*"/></w:lvl></w:abstractNum><w:num w:numId="3"><w:abstractNumId w:val="0"/></w:num></w:numbering>`;
+const styled = (settings: string, text: string) => `<w:r><w:rPr>${settings}</w:rPr><w:t>${text}</w:t></w:r>`;
+const FORMATTED = styled('<w:rFonts w:ascii="Georgia"/><w:b/><w:color w:val="C00000"/><w:sz w:val="30"/><w:highlight w:val="yellow"/>', "Check this");
+const TABLE = `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="900"/><w:gridCol w:w="900"/></w:tblGrid><w:tr><w:tc>${p(t("Notes"))}</w:tc><w:tc>${p(t("CC"))}</w:tc></w:tr></w:tbl>`;
+const TEXT_BOX =
+  '<w:r><w:drawing><wp:inline><wp:extent cx="900000" cy="300000"/><wp:docPr id="1" name="Box"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">' +
+  `<wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:txbx><w:txbxContent>${p(t("In a box"))}</w:txbxContent></wps:txbx></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+
+test("notes and custom fields keep their formatting, lists, tables, links and text boxes", () => {
+  const files = addFiles(round1(), {
+    rIdWeb: { type: "hyperlink", target: "https://example.org/a?b=1&amp;c=2" },
+    rIdList: { type: "numbering", target: "numbering.xml", contents: strToU8(NUMBERING), contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml" },
+  });
+  const web = `<w:hyperlink r:id="rIdWeb">${t("the scan")}</w:hyperlink>`;
+  const before = editRow(files, 0, both(type("Notes", FORMATTED, LIST("One") + LIST("Two") + TABLE + p(t("See "), web, TEXT_BOX)), type("Topic", FORMATTED, p(t("Line two")))));
+  const { subDoc, warnings } = next(before, ICE, LAMPS, OILS);
+  expect(warnings).toEqual([]);
+  expect(findDamage(subDoc)).toEqual([]);
+  const { fields } = sourcesOf(subDoc, "FN 2 (was 1)")[0]!;
+  expect(fields.Topic).toEqual(["Check this", "Line two"]);
+  expect(fields.Notes).toEqual(["Check this", "One", "Two", expect.stringContaining("See the scan")]);
+
+  const xml = xmlOf(subDoc);
+  expect(xml.split(FORMATTED)).toHaveLength(3);
+  for (const same of [LIST("One"), LIST("Two"), TABLE]) expect(xml).toContain(same);
+  expect(xmlOf(subDoc, "word/numbering.xml")).toBe(NUMBERING);
+  expect(xmlOf(subDoc, "word/_rels/document.xml.rels")).toContain('Target="https://example.org/a?b=1&amp;c=2" TargetMode="External"');
+  expect(xml).toMatch(/<wps:txbx>.*In a box/s);
+  // It is still a note after another round.
+  expect(sourcesOf(next(subDoc, LAMPS, OILS).subDoc, "FN 1 (was 2)")[0]!.fields).toEqual({ ...fields, ATL: expect.anything() });
+});
+
+test("sourcing on a deleted footnote moves with its entry, and stays in later rounds", () => {
+  const before = editRow(screenshots(round1(), 1), 2, both(prove(p(picture("rIdShot1", 914400, 457200))), type("Notes", t("Ask Ana"))));
+  const second = next(before, LAMPS, ICE).subDoc;
+  const third = next(second, LAMPS, WAX).subDoc;
+  for (const subDoc of [second, third]) {
+    const deleted = readBack(subDoc, { hasSourcing: true }).find(({ fields }) => fields.ATL![0] === "Oils burn.")!;
+    expect(deleted).toMatchObject({ heading: expect.stringMatching(/^Old FN 2   Deleted/), sources: [{ fields: { Notes: ["Ask Ana"] }, proof: [""] }] });
+    expect(readPictures(subDoc)).toEqual(readPictures(before));
+    expect(findDamage(subDoc)).toEqual([]);
+  }
+  // A deleted row without a screenshot doesn't ask for one.
+  expect(sourcesOf(next(round1(), LAMPS, ICE).subDoc, "Old FN 2")[0]!.proof).toEqual(["This row had no screenshot when the footnote was deleted."]);
+});
+
+test("a changed footnote keeps its sourcing", () => {
+  const before = editRow(screenshots(round1(), 1), 2, both(prove(p(picture("rIdShot1", 914400, 457200))), type("Notes", t("Ask Ana"))));
+  const [source] = sourcesOf(next(before, LAMPS, "Most oils burn. | Moss, Tar 7 (1805).").subDoc, "FN 2   Changed");
+  expect(source).toMatchObject({ fields: { ATL: ["Most oils burn."], Notes: ["Ask Ana"] }, proof: [""] });
+});
+
+test.describe("rows that people added or split off", () => {
+  const added = (left: string, right: string) => `<w:tr><w:tc>${left}</w:tc><w:tc>${right}</w:tc></w:tr>`;
+  const headings = (subDoc: Uint8Array, heading: string) => sourcesOf(subDoc, heading).map(({ fields, proof }) => [Object.values(fields)[0]![0], proof[0]]);
+
+  test("stay in their entry without a marker, directly below the row they follow, in every round", () => {
+    const before = editRow(screenshots(round1(), 1), 0, (row) => row + added(p(t("Split off: Oils 6")), p(picture("rIdShot1", 914400, 457200), t("p. 6"))) + added(p(t("And Oils 7")), p(t("on loan"))));
+    let subDoc = before;
+    for (const drafts of [[ICE, LAMPS, OILS], [LAMPS, ICE, OILS], [WAX, LAMPS]]) {
+      const round = next(subDoc, ...drafts);
+      subDoc = round.subDoc;
+      expect(round.warnings).toEqual([]);
+      const heading = readBack(subDoc, { hasSourcing: true }).find(({ fields }) => fields.ATL![0] === "Lamps glow.")!.heading;
+      expect(headings(subDoc, heading)).toEqual([["Lamps glow.", NO_PROOF], ["Split off: Oils 6", "p. 6"], ["And Oils 7", "on loan"], ["Lamps glow.", NO_PROOF]]);
+      expect(readSubDoc(subDoc).rows.filter(({ heading: one }) => heading.startsWith(one)).map(({ markers }) => markers.length)).toEqual([1, 0, 0, 1]);
+      expect(readPictures(subDoc)).toEqual(readPictures(before));
+      expect(findDamage(subDoc)).toEqual([]);
+    }
+  });
+
+  test("a row above the first source stays there", () => {
+    const before = editRow(round1(), 0, (row) => added(p(t("Read this first")), p()) + row);
+    expect(headings(next(before, ICE, LAMPS, OILS).subDoc, "FN 2 (was 1)").map(([first]) => first)).toEqual(["Read this first", "Lamps glow.", "Lamps glow."]);
+  });
+
+  test("a copied row shows its source's current number, and its sign-offs still need attention", () => {
+    const copy = (row: string) => row.replace(/<w:bookmark(?:Start|End)[^>]*>/g, "").replace(/Ana Lark/, "Bo Finch");
+    const before = editRow(round1(), 0, (row) => row + copy(row));
+    let subDoc = before;
+    for (const drafts of [[ICE, LAMPS, OILS], [ICE, WAX, LAMPS, OILS]]) {
+      subDoc = next(subDoc, ...drafts).subDoc;
+      const number = drafts.length - 1;
+      const sources = sourcesOf(subDoc, `FN ${number} (was`);
+      expect(sources.map(({ footnote, signOffs }) => [footnote, signOffs[0]!.who])).toEqual(["Ana Lark", "Bo Finch", "Ana Lark"].map((who) => [`FN ${number}`, who]));
+      expect(readIndexTable(subDoc, "Needs attention this round").map(([who, job]) => [who, job].join())).toContain("Bo Finch,CC");
+      expect(findDamage(subDoc)).toEqual([]);
+    }
+  });
+
+  test("two rows that were merged keep everything, and the lead is told", () => {
+    const sides = (row: string) => /^(<w:tr>.*?<\/w:tcPr>)(.*)(<\/w:tc><w:tc><w:tcPr>(?:(?!<\/w:tcPr>).)*<\/w:tcPr>)(<w:p>(?:(?!<w:p>).)*<\/w:p>)<\/w:tc><\/w:tr>$/s.exec(row)!;
+    const before = editEntries(round1(), (xml) => {
+      const [first, second] = [...xml.matchAll(ROW)].map(([row]) => row) as [string, string];
+      const [a, b] = [sides(type("Notes", t("Note one"))(first)), sides(type("Notes", t("Note two"))(second))];
+      return xml.replace(first + second, () => `${a[1]}${a[2]}${b[2]}${a[3]}${a[4]}${b[4]}</w:tc></w:tr>`);
+    });
+    const { subDoc, warnings } = next(before, LAMPS, OILS, ICE);
+    expect(warnings).toEqual([expect.stringMatching(/some may be missing or out of date: FN 1\.$/)]);
+    const words = readWords(subDoc).join("\n");
+    for (const note of ["Note one", "Note two"]) expect(words).toContain(note);
+    expect(findDamage(subDoc)).toEqual([]);
+  });
+});
+
+test("sign-offs carry over with their names and dates, and people's own colors", () => {
+  const before = editRow(round1(), 0, (row) => row.replace(/w:fill="FFF8E5"\/>(?=(?:(?!<w:tc>).)*Ana Lark)/s, 'w:fill="DCFCE7"/>'));
+  const { subDoc } = next(next(before, ICE, LAMPS, OILS).subDoc, LAMPS, OILS);
+  expect(sourcesOf(subDoc, "FN 1 (was 2)")[0]!.signOffs).toEqual([{ round: "1", job: "CC", who: "Ana Lark", date: "[pick a date]" }, { round: "1", job: "QC", who: NOBODY, date: "[pick a date]" }]);
+  expect(xmlOf(subDoc).split('w:fill="DCFCE7"')).toHaveLength(2);
+});
+
+test("what someone put in the sign-offs that isn't one stays there", () => {
+  const line = `<w:tr>${["1", "CC (2nd)", "Dana Reed", "Oct 7, 2026"].map((words) => `<w:tc>${p(t(words))}</w:tc>`).join("")}</w:tr>`;
+  const before = editRow(round1(), 2, (row) => row.replace(/<w:tr>(?:(?!<w:tr>).)*?>QC<.*?<\/w:tr>/s, (all) => all + line));
+  const { subDoc } = next(before, LAMPS, OILS, ICE);
+  expect(sourcesOf(subDoc, "FN 2")[0]!.signOffs.map(({ job, who }) => `${job} ${who}`)).toEqual([`CC ${NOBODY}`, `QC ${NOBODY}`, "CC (2nd) Dana Reed"]);
+});
+
+test.describe("words that people typed in the draft's text", () => {
+  const leftOf = (subDoc: Uint8Array, heading: string) => Object.entries(sourcesOf(subDoc, heading)[0]!.fields).flatMap(([name, lines]) => lines.map((line) => `${name}: ${line}`));
+  const inAtl = (edit: (text: string) => string) => editRow(round1(), 2, (row) => row.replace("Oils burn.", edit));
+
+  test("at its end, are kept with a word on where they were, and only once", () => {
+    const second = next(inAtl((text) => `${text} (check the year)`), LAMPS, OILS, ICE).subDoc;
+    const third = next(second, LAMPS, OILS).subDoc;
+    for (const subDoc of [second, third]) {
+      const lines = leftOf(subDoc, "FN 2");
+      expect(lines).toContain("ATL: Oils burn.");
+      expect(lines.filter((line) => line.includes("check the year"))).toEqual(["BTL part 1 of 1: Someone added this to the ATL in round 1: (check the year)"]);
+    }
+  });
+
+  test("inside it, keep the whole line, and the draft's own text is there too", () => {
+    const lines = leftOf(next(inAtl(() => "Oils often burn."), LAMPS, OILS, ICE).subDoc, "FN 2");
+    expect(lines).toEqual(expect.arrayContaining(["ATL: Oils burn.", "BTL part 1 of 1: Someone changed this line in round 1: FN 2 ATL  Oils often burn."]));
+  });
+
+  test("a highlight on them goes back on the same words", () => {
+    const highlighted = '<w:r><w:rPr><w:highlight w:val="yellow"/></w:rPr><w:t xml:space="preserve">burn.</w:t></w:r>';
+    const before = editRow(round1(), 2, (row) => row.replace(t("Oils burn."), () => t("Oils ") + highlighted));
+    let { subDoc } = next(before, LAMPS, ICE, OILS);
+    expect(readBack(subDoc, { showFormatting: true })[2]!.fields.ATL).toEqual(["Oils {highlight=yellow:burn.}"]);
+    ({ subDoc } = next(subDoc, LAMPS, "Most oils will burn. | Moss, Tar 7 (1805)."));
+    expect(readBack(subDoc, { showFormatting: true })[1]!.fields.ATL).toEqual(["Most oils will {highlight=yellow:burn.}"]);
+    ({ subDoc } = next(subDoc, LAMPS, "Most oils dry. | Moss, Tar 7 (1805)."));
+    expect(readBack(subDoc, { showFormatting: true })[1]!.fields.ATL).toEqual(["Most oils dry."]);
+  });
+});
+
+test.describe("what people put outside the rows", () => {
+  const entry = (subDoc: Uint8Array, heading: string) => readBack(subDoc, { hasSourcing: true }).find((one) => one.heading.startsWith(heading))!;
+
+  test("stays in its entry, above or below the rows", () => {
+    const before = editEntries(round1(), (xml) =>
+      xml
+        .replace(/(<w:pStyle w:val="Heading2"\/>.*?<\/w:p>)/s, (all) => all + p(t("above FN 1")))
+        .replace(/(<\/w:tbl>)(?=<w:p><w:pPr><w:pStyle w:val="Heading2"\/>)/, (end) => end + p(t("below FN 1")))
+        .replace(/(FN 2<\/w:t><\/w:r>)/, (all) => all + t(" same as FN 1")),
+    );
+    const { subDoc, warnings } = next(before, ICE, OILS, LAMPS);
+    expect(warnings).toEqual([]);
+    expect(entry(subDoc, "FN 3 (was 1)")).toMatchObject({ above: ["above FN 1"], below: ["below FN 1"] });
+    expect(entry(subDoc, "FN 2   ")).toMatchObject({ above: ["same as FN 1"], below: [] });
+    expect(findDamage(subDoc)).toEqual([]);
+  });
+
+  test("in the index, goes to the entry on the same line, or in a part of its own", () => {
+    const before = editBody(round1(), (xml) => {
+      const at = xml.indexOf("All footnotes");
+      const cell = xml.slice(0, at) + xml.slice(at).replace(/(>Oils burn\.<\/w:t><\/w:r>)(<\/w:p>)/, (_, words: string, end: string) => words + end + p(t("Ask Bo")));
+      return cell.replace(/(<w:t xml:space="preserve">Needs attention this round<\/w:t><\/w:r><\/w:p>)/, (all) => all + p(t("Due on Friday")));
+    });
+    const { subDoc, warnings } = next(before, ICE, OILS, LAMPS);
+    expect(entry(subDoc, "FN 2   ").above).toEqual(["Someone put this in the index in round 1: Ask Bo"]);
+    expect(readWords(subDoc).slice(-3)).toEqual(["Unplaced", expect.stringContaining("Move each one to its entry"), "Due on Friday"]);
+    expect(warnings).toEqual([expect.stringContaining("under “Unplaced” at the end")]);
+    // It stays until someone moves it.
+    expect(readWords(next(subDoc, ICE, LAMPS).subDoc).at(-1)).toBe("Due on Friday");
+  });
+});
+
+test("tracked changes in a note are carried over as they look once they are accepted", () => {
+  const ins = (runs: string) => `<w:ins w:id="90" w:author="Bo" w:date="2026-10-06T00:00:00Z">${runs}</w:ins>`;
+  const del = (text: string) => `<w:del w:id="91" w:author="Bo" w:date="2026-10-06T00:00:00Z"><w:r><w:delText>${text}</w:delText></w:r></w:del>`;
+  const before = editRow(round1(), 2, type("Notes", t("Page ") + del("4") + ins(t("5")), `<w:p><w:pPr><w:rPr><w:ins w:id="92" w:author="Bo"/></w:rPr></w:pPr>${ins(t("New line"))}</w:p>`));
+  const { subDoc } = next(before, LAMPS, OILS, ICE);
+  expect(sourcesOf(subDoc, "FN 2")[0]!.fields.Notes).toEqual(["Page 5", "New line"]);
+  expect(findDamage(subDoc)).toEqual([]);
+});
+
+test("the lead is told which entries have sub doc comments, because those aren't carried over", () => {
+  const comment = '<w:commentRangeStart w:id="0"/>' + t("Ask Ana") + '<w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r>';
+  const { subDoc, warnings } = next(editRow(round1(), 2, type("Notes", comment)), LAMPS, ICE, OILS);
+  expect(warnings).toEqual(["Sub doc comments aren't carried over. Look at the ones in the round 1 sub doc: FN 2."]);
+  expect(sourcesOf(subDoc, "FN 3 (was 2)")[0]!.fields.Notes).toEqual(["Ask Ana"]);
+  expect(findDamage(subDoc)).toEqual([]);
+});
+
+test("a style with the ID or name of one of the tool's doesn't replace it", () => {
+  const own = '<w:style w:type="paragraph" w:styleId="ATL"><w:name w:val="Quote Block"/></w:style><w:style w:type="paragraph" w:styleId="Fld"><w:name w:val="ToFillIn2"/><w:basedOn w:val="ATL"/></w:style>';
+  const styled1 = editPart(round1(), "word/styles.xml", (xml) => xml.replace('w:styleId="ATL"', 'w:styleId="ATL1"').replace("</w:styles>", `${own}</w:styles>`));
+  const before = editRow(styled1, 2, type("Notes", t("Quoted:"), `<w:p><w:pPr><w:pStyle w:val="ATL"/></w:pPr>${t("words")}</w:p><w:p><w:pPr><w:pStyle w:val="Fld"/></w:pPr>${t("more")}</w:p>`));
+  const { subDoc } = next(before, LAMPS, OILS, ICE);
+  expect(findDamage(subDoc)).toEqual([]);
+  const nameOf = (text: string) => {
+    const id = new RegExp(`<w:pStyle w:val="([^"]*)"/></w:pPr>${t(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).exec(xmlOf(subDoc))![1];
+    return new RegExp(`w:styleId="${id}"[^>]*><w:name w:val="([^"]*)"`).exec(xmlOf(subDoc, "word/styles.xml"))![1];
+  };
+  expect([nameOf("words"), nameOf("more")]).toEqual(["Quote Block", "ToFillIn2"]);
+});
+
+test("a file inside the sub doc keeps the files it needs itself", () => {
+  const chart = '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:externalData r:id="rId1"/></c:chartSpace>';
+  const withChart = addFiles(round1(), { rIdChart: { type: "chart", target: "charts/chart1.xml", contents: strToU8(chart), contentType: "application/vnd.openxmlformats-officedocument.drawingml.chart+xml" } });
+  const parts = unzipSync(withChart);
+  parts["word/charts/_rels/chart1.xml.rels"] = strToU8(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/package" Target="../embeddings/book.xlsx"/></Relationships>`);
+  parts["word/embeddings/book.xlsx"] = strToU8("a workbook");
+  parts["[Content_Types].xml"] = strToU8(strFromU8(parts["[Content_Types].xml"]!).replace("</Types>", '<Default Extension="xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/></Types>'));
+  const drawing = '<w:r><w:drawing><wp:inline><wp:extent cx="900" cy="900"/><wp:docPr id="1" name="Chart"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rIdChart"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>';
+  const { subDoc } = next(editRow(zipSync(parts), 2, prove(p(drawing))), LAMPS, OILS, ICE);
+  expect(findDamage(subDoc)).toEqual([]);
+  expect(Object.values(unzipSync(subDoc)).filter((bytes) => ["a workbook", chart].includes(strFromU8(bytes)))).toHaveLength(2);
+});
+
+/** What the tool writes in other words in every round, or on purpose not at all. */
+const TOOLS_OWN = /^(?:(?:Old )?FN \d+(?: \(was \d+\))?(?: .*)?|.*Back to index.*|BTL part \d+ of \d+ .*|Full sentence .*|No proof yet\..*|pick a date|Unassigned: type a name)$/;
+
+/** Makes the next round, with one more footnote first, one that is gone and one whose sentence changed. */
+function nextOf(subDoc: Uint8Array) {
+  const live = readSubDoc(subDoc).record.footnotes.filter(({ change }) => change?.label !== "Deleted");
+  const kept = live.filter((_, i) => i !== 1).map(({ fullSentence, btl }, i) => [i === 2 ? `Now ${fullSentence}` : fullSentence, btl] as const);
+  const all = [["A new line.", "New, Thing 1 (1808)."] as const, ...kept];
+  return createSubDoc({ draft: buildDraft({ body: all.map(([sentence], i) => p(t(sentence), fn(i + 1))).join(""), footnotes: Object.fromEntries(all.map(([, btl], i) => [i + 1, btl])) }), previousSubDoc: subDoc }).subDoc;
+}
+
+/** Real sub docs never leave this computer, so these only run where there are some. */
+const LOCAL = "private/worked-in";
+const files = ["tests/fixtures/worked-in.docx", ...(existsSync(LOCAL) ? readdirSync(LOCAL).filter((name) => /^[^~].*\.docx$/.test(name)).map((name) => `${LOCAL}/${name}`) : [])];
+for (const file of files) {
+  test(`every image and note in the previous sub doc is in the next two: ${file}`, () => {
+    let before: Uint8Array = readFileSync(file);
+    for (const round of [2, 3]) {
+      const after = nextOf(before);
+      const sorted = (subDoc: Uint8Array) => readPictures(subDoc).map((one) => JSON.stringify(one)).sort();
+      expect(sorted(after), `the pictures in round ${round}`).toEqual(sorted(before));
+      const words = readWords(after).join("\n");
+      // The index has a new label and reason for each footnote in every round.
+      const labels = new Set(readSubDoc(before).record.footnotes.flatMap(({ change }) => [change?.label, change?.reason]));
+      const missing = readWords(before).map((line) => line.replace(/^– |^pick a date /, "")).filter((line) => !TOOLS_OWN.test(line) && !labels.has(line as never) && !words.includes(line));
+      expect(missing, `the words that round ${round} lost`).toEqual([]);
+      expect(findDamage(after), `the damage in round ${round}`).toEqual([]);
+      before = after;
+    }
+  });
+}
+
+test("a round 2 sub doc from version 0.9.0, which left sourcing out, is read right, and still says where the proof is", () => {
+  const before = readFileSync("tests/fixtures/round-2-from-0.9.0.docx");
+  const { rows, outsideRows } = readSubDoc(before);
+  expect([outsideRows, rows.flatMap(({ otherText }) => otherText)]).toEqual([[], []]);
+  const { subDoc, warnings } = next(before, LAMPS);
+  expect(warnings).toEqual([]);
+  expect(readBack(subDoc).flatMap(({ heading, sources }) => sources.map(({ proof }) => [heading.split("   ")[0], proof[0]]))).toEqual([
+    ["FN 1 (was 2)", expect.stringMatching(/Look in the earlier sub docs first\./)],
+    ["FN 1 (was 2)", expect.stringMatching(/Look in the earlier sub docs first\./)],
+    ["Old FN 1", "This row had no screenshot when the footnote was deleted."],
+    ["Old FN 2", expect.stringMatching(/they are in the earlier sub docs\.$/)],
+  ]);
+});
