@@ -131,7 +131,21 @@ export function readRecord(json: string): SubDocRecord | undefined {
   const isFootnote = (one?: Partial<RecordedFootnote>) =>
     one?.id && typeof one.atl === "string" && typeof one.btl === "string" && one.formats && Array.isArray(one.sources) && one.sources.every(isSource);
   const isWhole = Array.isArray(record.footnotes) && record.footnotes.every(isFootnote);
-  const hasComments = [record.comments, record.carriedComments].every((some) => some === undefined || (Array.isArray(some) && some.every((one) => typeof one?.id === "string")));
+  const isObj = (one: unknown): one is Record<string, unknown> => typeof one === "object" && one !== null && !Array.isArray(one);
+  const isText = (one: unknown) => one === undefined || typeof one === "string";
+  const isNumber = (one: unknown) => one === undefined || (typeof one === "number" && Number.isFinite(one));
+  const isSpan = (one: unknown) => isObj(one) && typeof one.start === "number" && Number.isFinite(one.start) && typeof one.end === "number" && Number.isFinite(one.end);
+  const isPlace = (one: unknown) => isObj(one) && typeof one.words === "string" && isText(one.footnoteId) && isText(one.field) && isNumber(one.start) && isText(one.shown);
+  const isComment = (one: unknown) =>
+    isObj(one) &&
+    typeof one.id === "string" &&
+    (one.from === undefined || one.from === "article" || one.from === "tool") &&
+    (one.articleIds === undefined || (Array.isArray(one.articleIds) && one.articleIds.every((id) => typeof id === "string"))) &&
+    isNumber(one.number) &&
+    [one.author, one.date, one.dateUtc, one.text, one.about, one.words].every(isText) &&
+    (one.symbols === undefined || (Array.isArray(one.symbols) && one.symbols.every(isSpan))) &&
+    (one.place === undefined || isPlace(one.place));
+  const hasComments = [record.comments, record.carriedComments].every((some) => some === undefined || (Array.isArray(some) && some.every(isComment)));
   return isWhole && hasComments && Array.isArray(record.settings?.customFields) && typeof record.round === "number" ? (record as SubDocRecord) : undefined;
 }
 

@@ -98,10 +98,35 @@ for (const version of ["0.15.0", "0.16.0"]) {
       });
 
       test("keeps what someone typed into the tool's note", () => {
-        const typed = editPart(made, "word/comments.xml", (xml) => xml.replace(/(sub-doc-tool.*?<w:t[^>]*>)/s, "$1Page 12 is wrong. "));
-        const { subDoc } = next(typed);
-        expect(threads(subDoc)).toEqual(madeWith({ 1: expect.stringMatching(/^FN 1 \| TOOL In the article.* -> TOOL Edited in the sub doc in round 1: Page 12 is wrong\. In the article/) as unknown as string }));
-        expect(threads(next(next(subDoc).subDoc).subDoc)).toEqual(threads(subDoc));
+        const edits: [name: string, change: (xml: string) => string, kept: string, isLostWhenGone?: boolean][] = [
+          ["before line 1", (xml) => xml.replace(/(sub-doc-tool.*?<w:t[^>]*>)/s, "$1Page 12 is wrong. "), "Page 12 is wrong."],
+          ["at the end of line 2", (xml) => xml.replace('deleted &quot;dim&quot;.', 'deleted &quot;dim&quot;. Page 12 is wrong.'), "Page 12 is wrong."],
+          ["after line 1's quote with quotes", (xml) => xml.replace("glow&quot;", 'glow&quot; see &quot;p. 12&quot;'), 'see "p. 12"', true],
+          ["inside line 1's quotes", (xml) => xml.replace("glow&quot;", "glow (CHECK P. 12)&quot;"), "(CHECK P. 12)", true],
+          ["after line 1's quote with a period", (xml) => xml.replace("glow&quot;", "glow&quot; see p. 12."), "see p. 12."],
+          ["in place of line 2", (xml) => xml.replace('Tracked changes deleted &quot;dim&quot;.', "CHECK."), "CHECK."],
+          ["on a new line after line 1", (xml) => xml.replace("glow&quot;", 'glow&quot;</w:t><w:br/><w:t xml:space="preserve">See &quot;p. 12&quot;'), 'See "p. 12"'],
+        ];
+        for (const [name, change, kept, isLostWhenGone] of edits) {
+          const typed = editPart(made, "word/comments.xml", change);
+          const { subDoc } = next(typed);
+          expect(threads(subDoc), name).toEqual(madeWith({ 1: expect.stringContaining(`-> TOOL Edited in the sub doc in round 1: `) as unknown as string }));
+          expect(threads(subDoc)[1], name).toContain(kept);
+          expect(threads(subDoc)[1], name).not.toMatch(/which then said:\s*\/?\s*$/);
+          expect(threads(next(next(subDoc).subDoc).subDoc), name).toEqual(threads(subDoc));
+          if (isLostWhenGone) continue;
+          const gone = next(typed, { lamps: LAMPS_ACCEPTED }).subDoc;
+          const about = threads(gone)[0]!;
+          expect(about, `${name} (note gone)`).toContain(`-> TOOL Edited in the sub doc in round 1: `);
+          expect(about, `${name} (note gone)`).toContain(kept);
+          expect(about, `${name} (note gone)`).not.toMatch(/which then said: \/ sub-doc-tool: (?:->|$)/);
+          if (name === "after line 1's quote with a period" || name === "on a new line after line 1") {
+            expect(about, `${name} (no blank or truncated quote)`).not.toContain("which then said:");
+          }
+          if (name === "at the end of line 2") {
+            expect(about, `${name} (full quote)`).toContain('Tracked changes deleted "dim". ->');
+          }
+        }
       });
 
       test("says that a comment may be edited, but not by whom", () => {

@@ -1281,7 +1281,18 @@ test.describe("the comments that the tool writes aren't damage", () => {
 
   test("the information that the tool stores is missing", () => {
     const broken = (from: string, to: string) => editPart(worked, RECORD, (xml) => xml.replace(from, to));
-    for (const lost of [withoutPart(worked), broken('"comments":[', '"comments":[7,'), broken('"comments":[', '"carriedComments":[7],"comments":[')]) {
+    for (const lost of [
+      withoutPart(worked),
+      broken('"comments":[', '"comments":[7,'),
+      broken('"comments":[', '"carriedComments":[7],"comments":[',),
+      broken('"comments":[{', '"comments":[{"id":"1","from":"article","symbols":[7]},{'),
+      broken('"comments":[{', '"comments":[{"id":"1","from":"article","symbols":"bad"},{'),
+      broken('"comments":[{', '"comments":[{"id":"1","from":"article","text":7},{'),
+      broken('"comments":[{', '"comments":[{"id":"1","from":"article","articleIds":[7]},{'),
+      broken('"comments":[{', '"comments":[{"id":"1","from":"article","place":7},{'),
+      broken('"comments":[{', '"comments":[{"id":"1","from":"article","author":7},{'),
+      broken('"comments":[{', '"comments":[{"id":"1","from":"article","number":"1"},{'),
+    ]) {
       const { subDoc } = again(lost);
       expect(damageOf(lost)).toEqual({ lost: "missing or damaged", unplaced: "They" });
       expect(missing(seen(lost), seen(subDoc))).toEqual([]);

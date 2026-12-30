@@ -1,7 +1,7 @@
 import type { ArticleComment, Thread } from "./article-comments";
 import { TOOL_AUTHOR } from "./entry-fields";
 import type { RecordedComment } from "./record";
-import { asWritten, isCopy, sameWords, shareId, textOf, normalId, type Commented, type PlacedComment } from "./sub-doc-comments";
+import { asWritten, isCopy, sameWords, shareId, normalId, type Commented, type PlacedComment } from "./sub-doc-comments";
 
 /** What only the new round knows: where its article comments are, and whose entry each comment of the sub doc is in. */
 export interface NewDraft {
@@ -15,7 +15,17 @@ interface Discussion {
 }
 
 /** What the tool wrote beside a comment, in every version before 0.18.0. */
-const NOTE = /In the article, this comment (?:was on ".*?"(?=\n|$)|wasn't on any words that the sub doc shows\.)(?:\nTracked changes [^\n]*\.)?(?:\nThis entry doesn't show all of the part of the article that the comment was on\.)?/s;
+const ITEM = '(?:".*?"|a space)';
+const LIST = `${ITEM}(?:(?:, | and )(?:${ITEM}|\\d+ others))*`;
+const CHANGE = `(?:deleted|inserted(?: and then deleted)?|moved(?: and then deleted)?) ${LIST}(?: (?:from somewhere else|within these words|somewhere else))?`;
+const TRACKED = `Tracked changes ${CHANGE}(?:(?:, | and )${CHANGE})*\\.`;
+const NOTE = new RegExp(`In the article, this comment (?:was on ".*?"(?=\\n|$)|wasn't on any words that the sub doc shows\\.)(?:\\n${TRACKED})?(?:\\nThis entry doesn't show all of the part of the article that the comment was on\\.)?`);
+
+/** The part of a tool note that the tool wrote, or empty when edits changed its shape so no clean quote can be taken. */
+function noteTextIn(text: string): string {
+  const matched = NOTE.exec(text)?.[0];
+  return matched && !text.replace(matched, "").includes("\nTracked changes ") ? matched : "";
+}
 
 /**
  * Versions before 0.18.0 recorded only the ID of each comment that the tool wrote, in order. This fills in the rest once, so that nothing
@@ -35,8 +45,20 @@ export function completeOlder(comments: RecordedComment[], all: Thread[], { word
   const fill = (one: RecordedComment, comment: ArticleComment, thread: Thread) => {
     known.set(comment.id, one);
     Object.assign(one, asWritten(comment), { place: { words: wordsOf(thread[0].id), footnoteId: now?.entryOf.get(thread[0].id) } });
-    // Nobody recorded what a note said, but its form shows what people typed before or after it.
-    if (one.from === "tool") one.text = NOTE.exec(textOf(comment.paragraphs))?.[0] ?? "";
+  };
+  /** The exact note the new draft writes beside this comment on the same footnote, when only one note fits. */
+  const draftNoteOf = (note: RecordedComment, article: RecordedComment): string | undefined => {
+    if (!now) return undefined;
+    const matches = now.placed.filter(({ place: { thread: [first] }, at }) => {
+      const isSame = article.articleIds?.length
+        ? shareId(article.articleIds, first.durableIds)
+        : article.author !== undefined && article.text !== undefined && isCopy({ author: article.author, date: article.date, dateUtc: article.dateUtc, text: article.text }, asWritten(first));
+      return isSame && (note.place?.footnoteId === undefined || at.footnoteId === note.place.footnoteId);
+    });
+    const exact = matches.filter(({ at }) => sameWords(at.shown ?? at.words, note.place?.words ?? ""));
+    const chosen = exact.length > 0 ? exact : matches;
+    const notes = [...new Set(chosen.flatMap(({ place }) => (place.note ? [place.note.map(({ text }) => text).join("\n")] : [])))];
+    return chosen.length > 0 && chosen.every(({ place }) => place.note) && notes.length === 1 ? notes[0] : undefined;
   };
   const isKnown = (thread: Thread) => thread.some(({ id }) => known.has(id));
   const looksLike = (thread: Thread, other: Thread) => isCopy(asWritten(thread[0]), asWritten(other[0]));
@@ -73,6 +95,8 @@ export function completeOlder(comments: RecordedComment[], all: Thread[], { word
       const note = moved && !byId.has(normalId(one.id)) ? noteBeside(moved) : undefined;
       if (note) fill(one, note[0], note);
       if (current) one.about = current.first.id;
+      // Nobody recorded what a note said. Use the new draft's exact note when it still has one, or the note's own form otherwise.
+      if (one.text !== undefined) one.text = (current && draftNoteOf(one, current.first)) ?? noteTextIn(one.text);
       continue;
     }
     const isThere = byId.has(normalId(one.id));

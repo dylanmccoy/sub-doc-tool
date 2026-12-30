@@ -479,7 +479,10 @@ export function placeAnswers(comments: SubDocComments, { placed, same }: FoundCo
       taken.set(first!.recorded, [...(taken.get(first!.recorded) ?? []), ...own]);
       const add = (to: "answers" | "noteAnswers", ...some: ArticleComment[]) => (place[to] = [...(place[to] ?? []), ...some]);
       if (isNote && place.note && sameWords(first!.written.text, place.note.map(({ text }) => text).join("\n"))) add("noteAnswers", ...own);
-      else if (isNote) add("answers", explanation(`In ${round}, someone ${did} this tool's note beside this comment, which then said:`, ...lines(said)), ...own);
+      else if (isNote) {
+        const quoted = first!.written.text ? [`In ${round}, someone ${did} this tool's note beside this comment, which then said:`, ...lines(said)] : [`In ${round}, someone ${did} this tool's note beside this comment.`];
+        add("answers", explanation(...quoted), ...own);
+      }
       else {
         const isThere = ({ recorded, written }: Answers["discussion"][number]) =>
           place.thread.some((now) => isSame(recorded, now) && sameWords(textOf(now.paragraphs), written.text));
@@ -495,8 +498,8 @@ export function placeAnswers(comments: SubDocComments, { placed, same }: FoundCo
     const draft = `${footnoteId === undefined ? "in" : "on this footnote in"} the round ${record.round + 1} draft`;
     const article = isUnclear ? `an article comment that looks the same as one ${draft}, but the tool can't tell whether it is that one` : `an article comment that the tool didn't find ${draft}`;
     const intro = !isNote ? `Someone ${did} ${article}.` : about ? `Someone ${did} this tool's note beside ${article}.` : isUncertain ? `Someone ${did} this tool's note beside an article comment, but the tool can't tell which comment that was.` : `Someone ${did} a note of this tool's that isn't here now.`;
-    const quoted = [...(isNote && written ? [written] : []), ...said];
-    comments.started.set(id, { thread: [explanation(`${intro} In ${round}, it said:`, ...lines(quoted)), ...answers], words: "", isExplained: true });
+    const quoted = [...(isNote && written ? [written] : []), ...said].filter(({ text }) => text !== "");
+    comments.started.set(id, { thread: [explanation(quoted.length > 0 ? `${intro} In ${round}, it said:` : intro, ...lines(quoted)), ...answers], words: "", isExplained: true });
   }
 }
 
