@@ -9,7 +9,7 @@ type Toggle = (typeof TOGGLES)[number];
 const ON_OFF = [...TOGGLES, "dstrike"] as const;
 type OnOff = (typeof ON_OFF)[number];
 /** What one place, such as a style, says about formatting. A setting it doesn't mention is missing. */
-type Settings = Partial<Record<OnOff, boolean> & Record<"u" | "vertAlign", string>>;
+type Settings = Partial<Record<OnOff, boolean> & Record<"u" | "vertAlign" | "color", string>>;
 
 /** Reads an on/off setting, which Word may write as 1, true or on. */
 export const isOn = (value: string | null, whenMissing: boolean) =>
@@ -23,6 +23,7 @@ function readSettings(parent: Element | undefined): Settings {
     const name = el.localName!;
     const value = attr(el, "val");
     if (ON_OFF.includes(name as OnOff)) settings[name as OnOff] = isOn(value, true);
+    else if (name === "color" && value) settings.color = value.toUpperCase();
     else if ((name === "u" || name === "vertAlign") && value) settings[name] = value;
   }
   return settings;
@@ -71,7 +72,7 @@ export class Styles {
       const byDefault = this.defaults[name] ?? false;
       return own[name] ?? (byParagraph[name] ?? byDefault) !== ((byCharacter[name] ?? byDefault) !== byDefault);
     };
-    const { dstrike, u, vertAlign } = { ...this.defaults, ...byParagraph, ...byCharacter, ...own };
+    const { dstrike, u, vertAlign, color } = { ...this.defaults, ...byParagraph, ...byCharacter, ...own };
     return {
       hidden: !this.showHidden && isSet("vanish"),
       format: {
@@ -81,6 +82,7 @@ export class Styles {
         ...(isSet("smallCaps") && { smallCaps: true }),
         ...(isSet("strike") && { strikethrough: true }),
         ...(dstrike && { doubleStrikethrough: true }),
+        ...(color && /^[0-9A-F]{6}$/.test(color) && { color }),
         ...(u && u !== "none" && { underline: u }),
         ...((vertAlign === "superscript" || vertAlign === "subscript") && { position: vertAlign }),
       },

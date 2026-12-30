@@ -25,15 +25,16 @@ const isOn = (settings: Element, name: string) => {
 };
 
 /** The formatting of a run that the draft didn't have there. */
-function addedFormat(run: Element, { bold, italic, underline, strikethrough, doubleStrikethrough }: Format): Format {
+function addedFormat(run: Element, { bold, italic, underline, strikethrough, doubleStrikethrough, color }: Format): Format {
   const settings = findW(run, "rPr");
   if (!settings) return {};
   const fill = attr(findW(settings, "shd") ?? settings, "fill");
+  const ink = valOf(settings, "color")?.toUpperCase();
   const extra =
-    (isOn(settings, "color") && valOf(settings, "color") !== "auto" ? `<w:color w:val="${escape(valOf(settings, "color")!)}"/>` : "") +
     (isOn(settings, "highlight") ? `<w:highlight w:val="${escape(valOf(settings, "highlight")!)}"/>` : "") +
     (fill && fill !== "auto" ? `<w:shd w:val="clear" w:color="auto" w:fill="${escape(fill)}"/>` : "");
   return {
+    ...(ink && ink !== "AUTO" && ink !== color && { color: ink }),
     ...(!bold && isOn(settings, "b") && { bold: true as const }),
     ...(!italic && isOn(settings, "i") && { italic: true as const }),
     ...(!underline && isOn(settings, "u") && { underline: valOf(settings, "u") ?? "single" }),

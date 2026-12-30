@@ -151,6 +151,12 @@ export class CarriedFile {
       for (const el of [...elements(holder, "fldChar"), ...elements(holder, "instrText")]) el.parentNode!.removeChild(el);
     }
     this.renameStyles(holder);
+    // A correction can keep a whole line from the last draft, including its comparison styles.
+    for (const style of elements(holder, "rStyle")) {
+      const id = attr(style, "val");
+      if (id === "ChangedReference") style.setAttributeNS(W, "w:val", "CrossReference");
+      if (id === "CurrentText" || id === "PreviousText") style.parentNode!.removeChild(style);
+    }
     this.renameBookmarks(holder);
     for (const sdt of elements(holder, "sdt")) {
       const settings = findW(sdt, "sdtPr");

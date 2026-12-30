@@ -9,7 +9,9 @@ export interface Format {
   /** Word's name for the kind of line, such as "single". */
   underline?: string;
   position?: "superscript" | "subscript";
-  /** The XML of a color, a highlight and a background that people added in a sub doc. A draft's aren't read. */
+  /** An explicit RGB text color. */
+  color?: string;
+  /** The XML of a highlight and a background that people added in a sub doc. */
   marks?: string;
   /** Character style for this round's comparison, only on the way to Word. */
   difference?: "PreviousText" | "CurrentText";

@@ -151,14 +151,18 @@ function entry(one: Entry, round: number, { showFullSentence = true, customField
   const copy = (elements: Element[] = []) => (elements.length > 0 ? carried!.blocks(elements) : "");
   const toolFieldsOf = (from: Entry, i: number, { marks, parts }: RowContent, places: CommentPlace[], marker?: Marker, only?: string[]) => {
     const part = parts.find(({ sourceId }) => sourceId === from.sources[i]!.id);
-    const fields = toolFields(from, from.sources, i, showFullSentence).filter(({ key }) => !only || only.includes(key));
-    for (const key of ["ATL", "BTL"]) {
+    const fields = toolFields(from, from.sources, i, { showFullSentence, customFields }).filter(({ key }) => !only || only.includes(key));
+    for (const key of ["ATL", "BTL"] as const) {
+      const before = key === "ATL" ? from.change?.previousAtl : from.change?.previousBtl;
+      if (!before) continue;
+      const text = key === "ATL" ? "atl" : "btl";
       const current = fields.find((field) => field.key === key);
       const previous = fields.find((field) => field.key === `Previous ${key}`);
       if (current && previous) {
-        const marked = differences(previous.content, current.content);
-        previous.content = marked.previous;
-        current.content = marked.current;
+        const marked = differences(before, { text: from[text], formats: from.formats[text] });
+        // An empty field shows an explanation, which isn't part of either draft.
+        if (before.text) previous.content = marked.previous;
+        if (from[text]) current.content = marked.current;
       }
     }
     const showsSentence = fields.some(({ key }) => key === "Full sentence");

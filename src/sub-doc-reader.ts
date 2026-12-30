@@ -492,7 +492,7 @@ class BodyReader {
     const footnote = this.record.footnotes.find(({ id }) => id === footnoteId);
     const index = footnote?.sources.findIndex(({ id }) => id === sourceId) ?? -1;
     if (!footnote || index < 0) return [];
-    const fields = toolFields(footnote, footnote.sources, index, this.record.settings.showFullSentence);
+    const fields = toolFields(footnote, footnote.sources, index, this.record.settings);
     return fields.flatMap(({ key: field, name, content }) => {
       let start = 0;
       return plainLines({ name, content }).map((text, i) => {

@@ -1,9 +1,10 @@
-import type { Document, Element } from "@xmldom/xmldom";
+import { DOMParser, type Document, type Element } from "@xmldom/xmldom";
 import { ENTRY_BOOKMARK, INDEX } from "./bookmarks";
 import { cutWords, explain, isBlank, offsetOf, wordsOf } from "./edit-paragraph";
 import { EditedLines } from "./edited-lines";
 import { CHECK_PROOF, NO_PROOF, OLD_PROMPTS, PROOF_PROMPTS } from "./entry-fields";
 import type { RowContent } from "./entry";
+import { run } from "./markup";
 import { readCommentedWords } from "./sub-doc-comments";
 import { fieldStart, type StoredRow } from "./sub-doc-reader";
 import { cellsIn, closest, isEmpty } from "./nested-rows";
@@ -119,6 +120,14 @@ export function takeContent(element: Element, stored: StoredRow, round: number, 
     } else place.push(...labeled(block, copy));
   }
   const { parts, otherLines } = edited.parts();
+  // The previous fields expire. Keep people's own marks as notes on the exact words they saw,
+  // without putting them on different text under the same label next round.
+  content.marks = edited.marks.filter(({ field, words, format }) => {
+    if (field !== "Previous ATL" && field !== "Previous BTL") return true;
+    const note = run(`Someone marked this in the ${field} in round ${round}: `, {}) + run(words, format);
+    content.aboveSignOffs.push(new DOMParser().parseFromString(`<w:p xmlns:w="${W}">${note}</w:p>`, "text/xml").documentElement!);
+    return false;
+  });
   content.parts = parts;
   content.aboveSignOffs.unshift(...otherLines);
 

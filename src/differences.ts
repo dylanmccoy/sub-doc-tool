@@ -39,15 +39,21 @@ export function differences(previous: FormattedText, current: FormattedText) {
   const [before, after] = [formatsOf(previous), formatsOf(current)];
   const old = new Uint8Array(previous.text.length).fill(1);
   const now = new Uint8Array(current.text.length).fill(1);
-  align(tokens(previous.text), tokens(current.text), (a, b) => {
+  const [left, right] = [tokens(previous.text), tokens(current.text)];
+  align(left, right, (a, b) => {
     for (let i = 0; i < a.word.length; i++) {
       if (sameFormat(before[a.index + i]!, after[b.index + i]!)) old[a.index + i] = now[b.index + i] = 0;
     }
   });
-  return { previous: shade(previous, old, "PreviousText"), current: shade(current, now, "CurrentText") };
+  return { previous: shade(previous, left, old, "PreviousText"), current: shade(current, right, now, "CurrentText") };
 }
 
-function shade(content: FormattedText, changed: Uint8Array, difference: "PreviousText" | "CurrentText"): FormattedText {
+function shade(content: FormattedText, words: Token[], changed: Uint8Array, difference: "PreviousText" | "CurrentText"): FormattedText {
+  // A paragraph break has no run in Word. Show a changed break on its first visible word.
+  words.forEach(({ index, word }, i) => {
+    const next = words[i + 1];
+    if (next && word.includes("\n") && changed.subarray(index, next.index).includes(1)) changed.fill(1, next.index, next.index + next.word.length);
+  });
   const result: FormattedText = { text: "", formats: [] };
   for (const { text, format } of pieces(content)) {
     let start = 0;

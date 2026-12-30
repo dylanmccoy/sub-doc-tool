@@ -55,8 +55,9 @@ the current one first. The new index and headings give each footnote a label, it
 - **Deleted**: no match in the new draft. Its entry goes in a section at the end, and stays there in later rounds.
 
 When the ATL or BTL changes, the first source row shows its previous text just below the current text. Green shading marks
-the new wording or formatting and pink shading marks the old. An addition has only green and a deletion only pink. For a
-very long rewrite the shading can cover the whole section between the first and last edit. The comparison lasts one round.
+the new wording or formatting and pink shading marks the old. A changed paragraph break marks the start of the next line.
+For a very long rewrite the shading can cover the whole section between the first and last edit. The comparison lasts one
+round. If someone highlights words in a previous field, a note keeps those words and the highlight when the field expires.
 Earlier sourcing stays in its own rows. A change elsewhere in the full sentence can give the entry a new label even when
 neither field changed and the lead turned off full sentences.
 
