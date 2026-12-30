@@ -57,8 +57,12 @@ interface Block {
 }
 type Located = Step & { block: Block };
 type TextStep = Extract<Located, { kind: "text" }>;
-/** Something a comment can be on. A part that was cut from a step knows which one. */
-type Item = Extract<Located, { kind: "text" | "mark" | "unshown" }> & { cutFrom?: Item };
+/** Something a comment can be on. A part that was cut from a step knows which one, and where in its text it starts. */
+type Item = Extract<Located, { kind: "text" | "mark" | "unshown" }> & Cut;
+interface Cut {
+  cutFrom?: Item;
+  cutAt?: number;
+}
 
 /** Where in the sub doc a comment goes, with the part of the article that it is on there. */
 type Target = Omit<PlacedThread, "thread" | "note" | "withoutSentence"> & { footnote: number; from: Part; withoutSentence?: Span & { from: Part } };
@@ -70,7 +74,7 @@ const THING = "\uFFFC";
 /** What is in some items, with a sign for each thing that isn't text, so that places in it can be compared. */
 const contentOf = (items: Item[]) => items.map((one) => (isText(one) ? one.text : `${THING}${one.kind === "unshown" ? one.text : ""}`)).join("");
 /** The step that an item is, or that it was cut from. */
-const stepOf = (one: Item) => one.cutFrom ?? one;
+const stepOf = <T extends Located>(one: T & Cut): T | Item => one.cutFrom ?? one;
 /** Whether a tracked change put something where it is, whatever happened to it after that. */
 const isAdded = (step: Located) => step.wasInserted || step.edit === "inserted" || step.move?.isNewPlace || step.edit === "movedHere";
 /** Whether content can be recognized. A sign is the same for every endnote mark and picture, so it takes more than that. */
@@ -317,7 +321,7 @@ const numberedMarks = ({ steps }: Block) => steps.filter((step) => step.kind ===
  */
 function citedWith(at: Located): { cited: CitedText[]; field: "atl" | "sentence" } {
   const { steps, cited } = at.block;
-  const index = steps.indexOf(at);
+  const index = steps.indexOf(stepOf(at));
   const marks = numberedMarks(at.block);
   const before = steps.slice(0, index).filter(isText).filter(({ isGone, text }) => !isGone && hasWord(text)).at(-1);
   const after = steps.slice(index).find((step): step is Item => !step.isGone && (isText(step) ? hasWord(step.text) : marks.includes(step)));
@@ -375,7 +379,7 @@ function beside(gone: TextStep[]): Target[] {
   const paragraphs = [new Map<Located, TextStep[]>(), new Map<Located, TextStep[]>()] as const;
   for (const step of gone) {
     const { steps } = step.block;
-    const start = steps[steps.slice(0, steps.indexOf(step)).map(({ kind }) => kind).lastIndexOf("break") + 1]!;
+    const start = steps[steps.slice(0, steps.indexOf(stepOf(step))).map(({ kind }) => kind).lastIndexOf("break") + 1]!;
     const same = paragraphs[isAdded(step) ? 1 : 0];
     same.set(start, [...(same.get(start) ?? []), step]);
   }
@@ -437,7 +441,7 @@ function citedAround(gone: TextStep[], at: Located): { one: CitedText; field?: S
       if (sharing.every(({ atl }) => isOthers(atl))) return sharing.map((one) => ({ one }));
       // Marks that shared an ATL can each have their own now.
       const { atl } = sharing.find((one) => one.atl.start <= at.at && at.at <= one.atl.end) ?? sharing[0]!;
-      return sharing.filter((one) => isSameSpan(one.atl, atl)).map((one) => ({ one, field: one.atl }));
+      return sharing.filter((one) => isSameSpan(one.atl, atl)).map((one) => ({ one, ...(!isOthers(atl) && { field: one.atl }) }));
     });
   };
 
@@ -474,7 +478,7 @@ interface ParagraphBefore {
  * The paragraph that something was in. For old words, that is what it had before the tracked changes. Added words were never there without the words that were added around them, so for them it is all the text.
  */
 function paragraphBefore({ steps }: Block, at: Located, gone: TextStep[], withAdded = gone.length > 0 && gone.every(isAdded)): ParagraphBefore {
-  const index = steps.indexOf(at);
+  const index = steps.indexOf(stepOf(at));
   const start = steps.slice(0, index).map(({ kind }) => kind).lastIndexOf("break") + 1;
   const length = steps.slice(start).findIndex(({ kind }, i) => kind === "break" && start + i >= index);
   let text = "";
@@ -484,16 +488,18 @@ function paragraphBefore({ steps }: Block, at: Located, gone: TextStep[], withAd
   let first: number | undefined;
   let last = 0;
   for (const step of steps.slice(start, length < 0 ? undefined : start + length)) {
-    if (step === at) position = text.length;
+    if (step === stepOf(at)) position = text.length;
     if (!withAdded && isAdded(step)) continue;
     if (step.kind === "mark" && !step.custom) marks.push({ offset: text.length, step });
     if (!isText(step)) continue;
     const from = text.length;
     text += step.text.replaceAll("\n", " ");
     if (!step.isGone) kept.push({ start: from, step });
-    if (gone.includes(step) && step.text.trim()) {
-      first ??= from + step.text.length - step.text.trimStart().length;
-      last = from + step.text.trimEnd().length;
+    for (const one of gone as (TextStep & Cut)[]) {
+      if (stepOf(one) !== step || !one.text.trim()) continue;
+      const partAt = from + (one.cutAt ?? 0);
+      first ??= partAt + one.text.length - one.text.trimStart().length;
+      last = partAt + one.text.trimEnd().length;
     }
   }
   if (first === undefined) return { text, marks, words: { start: position, end: position + 1 }, kept };
@@ -566,7 +572,7 @@ function cut(items: Item[], start: number, end: number): Item[] {
     if (from >= to) return [];
     if (!isText(step) || to - from === length) return [step];
     // What is gone takes up no room.
-    return [{ ...step, text: step.text.slice(from, to), at: step.isGone ? step.at : step.at + from, cutFrom: step }];
+    return [{ ...step, text: step.text.slice(from, to), at: step.isGone ? step.at : step.at + from, cutFrom: step, cutAt: from }];
   });
 }
 

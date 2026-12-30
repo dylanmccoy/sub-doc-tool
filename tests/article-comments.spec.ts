@@ -426,6 +426,29 @@ test("a comment on a word that was deleted after its text was moved is in the en
   expect(entries(two(tracked("del", gone("Oil burns.")), tracked("del", gone("Wax melts."))))).toEqual(["FN 1", "FN 3"]);
 });
 
+test("a comment in the old place of a move, on a part of what was deleted in the new place, is in the entry that has the rest", () => {
+  const notes = { 1: "One.", 2: "Two.", 3: "Three.", 4: "Four.", 5: "One." };
+  const stays = p(t("Lamps glow."), fn(3)) + p(t("Oil dims."), fn(4), move("moveTo", "a", t(" Hot "), tracked("del", gone("wax slowly often ")), t("melts away."), fn(5)));
+  const draftOf = (...sentence: string[]) => p(move("moveFrom", "a", ...sentence, fn(1)), t(" Wicks smoke."), fn(2)) + stays;
+  const cases: [name: string, body: string, place: string][] = [
+    ["first", draftOf(t(" Hot "), on(1, t("wax")), t(" slowly often melts away.")), "FN 4 ATL: melts"],
+    ["in the middle", draftOf(t(" Hot wax "), on(1, t("slowly")), t(" often melts away.")), "FN 4 ATL: melts"],
+    ["last", draftOf(t(" Hot wax slowly "), on(1, t("often")), t(" melts away.")), "FN 4 ATL: melts"],
+    ["ends inside", draftOf(t(" "), on(1, t("Hot wax")), t(" slowly often melts away.")), "FN 4 ATL: Hot"],
+    ["starts inside", draftOf(t(" Hot wax "), on(1, t("slowly often melts")), t(" away.")), "FN 4 ATL: melts"],
+  ];
+  for (const [name, body, place] of cases) expect([name, ...placesOf(body, undefined, notes)]).toEqual([name, place]);
+  // One deleted run can have the ends of two sentences, and the comment is on one of them.
+  const across = (...old: string[]) =>
+    p(move("moveFrom", "a", ...old, fn(1)), t(" Wicks smoke."), fn(2)) + p(t("Lamps glow."), fn(3)) + p(move("moveTo", "a", t("Oil dims"), tracked("del", gone(" now. Hot")), t(" wax melts."), fn(5)));
+  expect(placesOf(across(t("Oil dims now. "), on(1, t("Hot")), t(" wax melts.")), undefined, notes)).toEqual(["FN 3 ATL: wax"]);
+});
+
+test("a comment on a deleted sentence that two marks shared isn't in the entry of the footnote before them", () => {
+  const body = p(t("Oil dims."), fn(1), on(1, tracked("del", gone(" Lamps glow."))), fn(2), add(t(" Wax melts.")), fn(3));
+  expect(placesOf(body)).toEqual(["FN 2 ATL: Oil dims."]);
+});
+
 test("in random drafts with added and moved sentences, a comment is in exactly the entries whose sentences it touches", () => {
   let seed = 12;
   const random = (below: number) => (seed = (seed * 48271) % 2147483647) % below;
@@ -446,18 +469,36 @@ test("in random drafts with added and moved sentences, a comment is in exactly t
     const from = random(all.length);
     const to = Math.min(all.length - 1, from + (random(2) ? 0 : random(5)));
     const isAt = (one: { i: number; j: number }, i: number, j: number) => one.i === i && one.j === j;
+    // Word leaves a comment only in the old place of moved words if someone made it there later.
+    const isInOldPlace = all[from]!.i === all[to]!.i && made[all[from]!.i]!.kind === "moved" && random(2) === 0;
     let [body, paragraph, away] = ["", "", ""];
     made.forEach(({ kind, hasNote, startsParagraph, words }, i) => {
       if (startsParagraph && paragraph) [body, paragraph] = [body + p(paragraph), ""];
       const wrap = (xml: string) => (kind === "old" ? xml : by(tracked(kind === "added" ? "ins" : "moveTo", xml)));
-      const text = words.map(({ text, isCut, isAdded }, j) => {
-        const isLast = j === words.length - 1;
-        const run = isCut ? by(tracked("del", gone((j ? " " : "") + text))) : t((j ? " " : "") + text);
-        const word = kind === "old" && isAdded ? by(add(run)) : wrap(run);
-        return (isAt(all[from]!, i, j) ? commentStart(1) : "") + word + (isAt(all[to]!, i, j) ? commentEnd(1) : "") + (isLast ? wrap(isGone[i] ? tracked("del", gone(".")) : t(".")) : "");
+      const textAt = (j: number) => (j ? " " : "") + words[j]!.text;
+      const starts = (j: number) => (isAt(all[from]!, i, j) ? commentStart(1) : "");
+      const ends = (j: number) => (isAt(all[to]!, i, j) ? commentEnd(1) : "");
+      let [text, run] = ["", ""];
+      words.forEach(({ isCut, isAdded }, j) => {
+        run += textAt(j);
+        const next = words[j + 1];
+        // Words with the same changes can be stored together, unless a comment starts or ends between them.
+        const isTogether = next && next.isCut === isCut && (kind !== "old" || next.isAdded === isAdded) && (isInOldPlace || !(starts(j + 1) || ends(j))) && random(2) === 0;
+        if (isTogether) return;
+        const xml = isCut ? by(tracked("del", gone(run))) : t(run);
+        text += (kind === "old" && isAdded ? by(add(xml)) : wrap(xml)) + (isInOldPlace ? "" : ends(j)) + (next && !isInOldPlace ? starts(j + 1) : "");
+        run = "";
       });
-      paragraph += (paragraph ? wrap(t(" ")) : "") + text.join("") + (hasNote ? wrap(fn(i + 1)) : "");
-      if (kind === "moved") away += p(tracked("moveFrom", t(`${words.map((one) => one.text).join(" ")}.`), ...(hasNote ? [fn(i + 11)] : [])));
+      const ending = wrap(isGone[i] ? tracked("del", gone(".")) : t("."));
+      const place = (tag: "moveFrom" | "moveTo", xml: string) => {
+        const edge = (end: string, more = "") => `<w:${tag}Range${end} w:id="${(tag === "moveTo" ? 800 : 700) + i}"${more}/>`;
+        return edge("Start", ` w:author="Editor A" w:date="2026-01-01T00:00:00Z" w:name="move${i}"`) + xml + edge("End");
+      };
+      const sentence = (isInOldPlace ? "" : starts(0)) + text + ending + (hasNote ? wrap(fn(i + 1)) : "");
+      paragraph += (paragraph ? wrap(t(" ")) : "") + (kind === "moved" ? place("moveTo", sentence) : sentence);
+      if (kind !== "moved") return;
+      const old = isInOldPlace ? words.map((_, j) => starts(j) + t(textAt(j)) + ends(j)).join("") + t(".") : t(`${words.map((one) => one.text).join(" ")}.`);
+      away += p(place("moveFrom", tracked("moveFrom", old, ...(hasNote ? [fn(i + 11)] : []))));
     });
     body += p(paragraph) + away;
     const notes = Object.fromEntries(made.flatMap((_, i) => [[i + 1, `Note ${i}.`], [i + 11, `Note ${i}.`]]));
