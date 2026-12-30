@@ -22,10 +22,17 @@ underlining, small caps, all caps, strikethrough, superscript and subscript.
 
 Each sub doc also stores what a later round needs, where people don't see it: the text the tool read from the draft, an
 ID for every footnote and source that stays the same in every round, who was assigned, the settings, the round, the tool's
-version, and a fingerprint of each screenshot the tool put in. Sub docs made before version 0.8.0 don't have this, so they
-can't be used for later rounds.
+version, a fingerprint of each screenshot the tool put in, and which comments came from the article. Sub docs made before
+version 0.8.0 don't have this, so they can't be used for later rounds.
 
-Tracked changes are read as if they were all accepted, including the footnote numbers. Article comments are left out.
+Tracked changes are read as if they were all accepted, including the footnote numbers.
+
+Article comments on an ATL or a BTL are copied into the entry as Word comments on the same words, with their authors, dates,
+replies and resolved status. One on a footnote's mark goes on the whole ATL, and one on something else that the sub doc
+doesn't show, such as hidden text, goes on the whole ATL or BTL it is in. If a tracked change deleted all the commented
+words, the comment goes on the next word of their sentence, and if they were moved, it follows them. A second comment, from
+"sub-doc-tool", then shows what the article had. Article comments anywhere else, such as on several footnotes or on text
+without one, aren't copied yet. The page lists them after it makes the sub doc.
 
 ## Later rounds
 
@@ -60,8 +67,7 @@ sourcing. Tracked changes in the sub doc are accepted.
 The formatting of a name or date in a sign-off isn't kept, but a date that someone struck out doesn't count as done.
 
 Status: early version. Round 1 works. **Later rounds aren't ready for real use:** sub doc comments aren't carried over yet, and
-a footnote that was edited isn't recognized, so it is listed as Deleted, with its sourcing, and as New. Article comments are
-still to come.
+a footnote that was edited isn't recognized, so it is listed as Deleted, with its sourcing, and as New.
 
 ## Use it
 

@@ -4,8 +4,9 @@ import { version } from "../package.json";
 import { Bookmarks } from "./bookmarks";
 import { CarriedFile } from "./carried-file";
 import type { Previous } from "./carry-over";
+import { WrittenComments } from "./comment-writer";
 import { addedRowsOf, NO_CONTENT, signOffsOf, type AddedRow, type Entry, type EntrySource, type PartOfBtl, type RowContent } from "./entry";
-import { BACK_TO_INDEX, DELETED, deletedPrompt, GAP, HEADING_GAP, headingParts, NAME_STYLE, NEW_PROOF, NO_PROOF, NOTES, PROMPTS, SIGN_OFF_HEADER, toolFields, UNPLACED } from "./entry-fields";
+import { BACK_TO_INDEX, DELETED, deletedPrompt, GAP, HEADING_GAP, headingParts, NAME_STYLE, NEW_PROOF, NO_PROOF, NOTES, PROMPTS, SIGN_OFF_HEADER, toolFields, UNPLACED, type ToolField } from "./entry-fields";
 import { slice, type FormattedText } from "./formatted-text";
 import { writeIndex } from "./index-page";
 import { isDeleted, LABEL_COLORS } from "./labels";
@@ -136,20 +137,23 @@ interface Makers {
   controls: Controls;
   pictures: Pictures;
   bookmarks: Bookmarks;
+  comments: WrittenComments;
   /** There is nothing to carry over in round 1. */
   carried?: CarriedFile;
   entries: Entry[];
 }
 
 /** Every row of an entry, with what people put in it and around it. */
-function entry(one: Entry, round: number, { showFullSentence = true, customFields = [] }: SubDocSettings, { controls, pictures, bookmarks, carried, entries }: Makers): string {
+function entry(one: Entry, round: number, { showFullSentence = true, customFields = [] }: SubDocSettings, { controls, pictures, bookmarks, comments, carried, entries }: Makers): string {
   const copy = (elements: Element[] = []) => (elements.length > 0 ? carried!.blocks(elements) : "");
   const toolFieldsOf = (from: Entry, i: number, { marks, parts }: RowContent, marker?: Marker, only?: string[]) => {
+    // The ATL is in every row, and people can copy a row, but one copy of a comment is enough.
+    const anchorsIn = (key: ToolField["key"], { text }: FormattedText) => (marker && i === 0 ? comments.anchorsIn(from, key, text.length) : []);
     const part = parts.find(({ sourceId }) => sourceId === from.sources[i]!.id);
     const fields = toolFields(from, from.sources, i, showFullSentence).filter(({ key }) => !only || only.includes(key));
     const shorten = (key: string, content: FormattedText) =>
       key === "BTL part" && part && content.text.startsWith(part.words, part.start) ? shortened(content, part) : content;
-    return fields.map(({ key, name, content, style }, at) => field(name, bookmarks.linkedLines(shorten(key, addMarks(content, marks.filter((mark) => mark.field === key))), from), style, at === fields.length - 1 ? marker : undefined)).join("");
+    return fields.map(({ key, name, content, style }, at) => field(name, bookmarks.linkedLines(shorten(key, addMarks(content, marks.filter((mark) => mark.field === key))), from, anchorsIn(key, content)), style, at === fields.length - 1 ? marker : undefined)).join("");
   };
   /** Rows that people added only have the fields they had before. */
   const peoplesField = (name: string, { fields }: RowContent, isAdded: boolean) => {
@@ -278,12 +282,12 @@ const footnoteRecord = (entry: Entry): RecordedFootnote => {
  */
 export function writeSubDoc(entries: Entry[], settings: SubDocSettings = {}, round = 1, previous?: Previous): Uint8Array {
   const { showFullSentence = true, customFields = [] } = settings;
-  const record = newRecord({ round, settings: { showFullSentence, customFields }, footnotes: entries.map(footnoteRecord), ...(previous?.unplacedScreenshots.length && { unplacedScreenshots: previous.unplacedScreenshots }) });
   const bookmarks = new Bookmarks(entries);
   const controls = new Controls(bookmarks);
   const pictures = new Pictures();
+  const comments = new WrittenComments(entries);
   const carried = previous && new CarriedFile(previous, bookmarks, controls.newId, styles, ROOT);
-  const write = (some: Entry[]) => some.map((one) => entry(one, round, settings, { controls, pictures, bookmarks, carried, entries })).join("");
+  const write = (some: Entry[]) => some.map((one) => entry(one, round, settings, { controls, pictures, bookmarks, comments, carried, entries })).join("");
   const section = ({ title, about }: { title: string; about: string }) => paragraph(run(title, {}), "Heading2") + paragraph(run(about, {}));
   const deleted = entries.filter(isDeleted);
   const body =
@@ -294,6 +298,14 @@ export function writeSubDoc(entries: Entry[], settings: SubDocSettings = {}, rou
   // The links come first, because they are what copies the files.
   const carriedLinks = carried?.relationships ?? "";
   const { defaults, overrides } = contentTypes(carried);
+  const record = newRecord({
+    round,
+    settings: { showFullSentence, customFields },
+    footnotes: entries.map(footnoteRecord),
+    ...(previous?.unplacedScreenshots.length && { unplacedScreenshots: previous.unplacedScreenshots }),
+    ...(comments.record.length > 0 && { comments: comments.record }),
+  });
+  const commentParts = comments.parts();
   const parts: Record<string, string> = {
     "[Content_Types].xml": `<Types xmlns="${PACKAGE}/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
@@ -304,6 +316,7 @@ ${overrides}
 <Override PartName="/word/document.xml" ContentType="${WORD_TYPE}.document.main+xml"/>
 <Override PartName="/word/styles.xml" ContentType="${WORD_TYPE}.styles+xml"/>
 <Override PartName="/word/settings.xml" ContentType="${WORD_TYPE}.settings+xml"/>
+${commentParts.map(({ name, type }) => `<Override PartName="/word/${name}.xml" ContentType="${WORD_TYPE}.${type}+xml"/>`).join("")}
 <Override PartName="/customXml/itemProps1.xml" ContentType="application/vnd.openxmlformats-officedocument.customXmlProperties+xml"/>
 <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
 </Types>`,
@@ -316,6 +329,7 @@ ${overrides}
 <Relationship Id="rId2" Type="${OFFICE}/relationships/settings" Target="settings.xml"/>
 <Relationship Id="rId3" Type="${OFFICE}/relationships/customXml" Target="../customXml/item1.xml"/>
 ${pictures.files.map(({ name, linkId }) => `<Relationship Id="${linkId}" Type="${OFFICE}/relationships/image" Target="media/${name}"/>`).join("")}
+${commentParts.map(({ name, relationship }) => `<Relationship Id="rId_${name}" Type="${relationship}" Target="${name}.xml"/>`).join("")}
 ${carriedLinks}
 </Relationships>`,
     "customXml/item1.xml": recordToXml(record),
@@ -324,6 +338,10 @@ ${carriedLinks}
 <Relationship Id="rId1" Type="${OFFICE}/relationships/customXmlProps" Target="itemProps1.xml"/>
 </Relationships>`,
     "word/document.xml": `${rootWith(carried)}><w:body>${carried?.withLinks(body) ?? body}<w:sectPr><w:pgSz w:w="${PAGE.width}" w:h="${PAGE.height}" w:orient="landscape"/><w:pgMar w:top="${PAGE.margin}" w:right="${PAGE.margin}" w:bottom="${PAGE.margin}" w:left="${PAGE.margin}" w:header="${PAGE.margin}" w:footer="${PAGE.margin}" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+    ...Object.fromEntries(commentParts.map(({ name, xml }) => [`word/${name}.xml`, xml])),
+    ...(comments.links.length > 0 && {
+      "word/_rels/comments.xml.rels": `<Relationships xmlns="${PACKAGE}/relationships">${comments.links.map(({ id, address }) => `<Relationship Id="${id}" Type="${OFFICE}/relationships/hyperlink" Target="${escape(address)}" TargetMode="External"/>`).join("")}</Relationships>`,
+    }),
     "word/styles.xml": styles.replace("</w:styles>", () => `${carried?.styles ?? ""}</w:styles>`).replace(/^<w:styles xmlns:w="[^"]*"/, () => rootWith(carried).replace("<w:document", "<w:styles")),
     // Without the first setting, Word opens the file in Compatibility Mode. The second is Word's
     // option “Do not compress images in file”: a compressed screenshot would no longer match its fingerprint.
