@@ -1,6 +1,7 @@
 import type { Element } from "@xmldom/xmldom";
 import type { Footnote } from "./draft-reader";
-import type { ToolField } from "./entry-fields";
+import { isBlank } from "./edit-paragraph";
+import { EARLIER_PROOF, EDITED_PROOF, NEW_PROOF, NO_PROOF, type ToolField } from "./entry-fields";
 import type { FormattedText } from "./formatted-text";
 import type { Mark } from "./marks";
 import type { RecordedFootnote, RecordedSource } from "./record";
@@ -22,7 +23,7 @@ export interface Entry extends Omit<Footnote, "sources">, Pick<RecordedFootnote,
   screenshotsAround?: string[];
 }
 
-export interface EntrySource extends FormattedText, Pick<RecordedSource, "id" | "signOffs"> {
+export interface EntrySource extends FormattedText, Pick<RecordedSource, "id" | "signOffs" | "oldPart"> {
   /** What people put in its row in an earlier round. */
   content?: RowContent;
   /** Rows that people added or split off below it. */
@@ -71,6 +72,15 @@ export interface PartOfBtl {
 }
 
 export const NO_CONTENT: RowContent = { aboveSignOffs: [], oddLines: [], belowSignOffs: [], fields: new Map(), rightSide: [], backgrounds: [], screenshots: [], marks: [], parts: [] };
+
+/** Whether people put anything in a source's row or below it, or it says where to look for that. Sign-offs alone don't count. */
+export function hasSourcing({ added = [], content }: EntrySource): boolean {
+  if (!content) return added.length > 0;
+  const { aboveSignOffs, oddLines, belowSignOffs, fields, rightSide, backgrounds, marks, parts, prompt } = content;
+  const saysNothing = [undefined, NO_PROOF, EDITED_PROOF, NEW_PROOF, EARLIER_PROOF].includes(prompt);
+  const blocks = [...aboveSignOffs, ...belowSignOffs, ...[...fields.values()].flat(), ...rightSide];
+  return !saysNothing || !blocks.every(isBlank) || added.length + oddLines.length + backgrounds.filter(Boolean).length + marks.length + parts.length > 0;
+}
 
 /** What a row had in the previous sub doc. Unless it is a source's own, people added, copied or split it off. */
 export interface AddedRow {

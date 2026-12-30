@@ -32,6 +32,12 @@ const NAMED_SHORT_FORM = /^(?!<note>)(?:(?!(?:[Ss]upra|[Ii]nfra)(?!\p{L})).)+(?:
 /** Words for the source cited just before. */
 export const PREVIOUS_SOURCE = /(?<!\p{L})(?:id\.|id(?=,?\s+at\s)|ibid|ibidem|idem)(?!\p{L})/iu;
 
+/** Whether a footnote's "Id." can refer to a source in an earlier one, because nothing before it in its own certainly names one. */
+export function refersToEarlier(sources: { text: string }[]): boolean {
+  const named = sources.findIndex(({ text }) => citesItself(text));
+  return sources.slice(0, named < 0 ? undefined : named + 1).some(({ text }) => PREVIOUS_SOURCE.test(text));
+}
+
 /** A stretch of a footnote, up to a semicolon or the end of a sentence. */
 interface Stretch {
   start: number;
@@ -87,8 +93,8 @@ const ALSO = "(?:\\s+(?:also|generally|especially|particularly|in\\s+particular|
 const EG = "(?:e\\.\\s?g\\.|eg|for\\s+example)";
 const ENDS_SIGNAL = "(?![\\p{L}\\p{N}]),?\\s*";
 const SEE = `(?:but\\s+)?(?:see|cf\\.?)${ALSO}`;
-const SIGNAL = `(?:(?:${SEE}|accord|contra|compare)(?:,?\\s*${EG})?|${EG})${ENDS_SIGNAL}`;
-const FIRST_SIGNAL = new RegExp(`^${SIGNAL}`, "iu");
+export const SIGNAL = `(?:(?:${SEE}|accord|contra|compare)(?:,?\\s*${EG})?|${EG})${ENDS_SIGNAL}`;
+export const FIRST_SIGNAL = new RegExp(`^${SIGNAL}`, "iu");
 /** A signal after other words. A capital there is part of a name, as in "The Lamp Accord". */
 const LATER_SIGNAL = new RegExp(`(?<![\\p{L}\\p{N}.])(?:${SEE}(?:,?\\s*${EG})?|${EG})${ENDS_SIGNAL}`, "gu");
 /** The end of a sentence before a signal. In some styles the signal isn't capitalized: "Lamp (n 3) 4. cf Wick (n 5)". */

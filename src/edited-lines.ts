@@ -1,6 +1,6 @@
 import type { Element } from "@xmldom/xmldom";
 import { cutWords, explain, isBlank, trimWords, wordsOf } from "./edit-paragraph";
-import { NAME_STYLE, type ToolField } from "./entry-fields";
+import { NAME_STYLE, OLD_PART, type ToolField } from "./entry-fields";
 import type { PartOfBtl } from "./entry";
 import { readMarks, type Mark } from "./marks";
 import { fieldNameOf, type StoredRow, type ToolLine } from "./sub-doc-reader";
@@ -154,5 +154,6 @@ const startsWithName = (p: Element) => valOf(findW(elements(p, "r").find((run) =
 /** Which field a line is from, by its name. Someone can have changed the number in it. */
 function keyOf(words: string): ToolField["key"] | undefined {
   if (/^(?:Old )?FN\b.{0,12}\bATL\b/.test(words)) return "ATL";
+  if (words.startsWith(OLD_PART)) return "BTL part";
   return (["BTL part", "BTL", "Full sentence"] as const).find((name) => words.startsWith(name));
 }
