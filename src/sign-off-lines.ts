@@ -16,7 +16,9 @@ export interface GoneSignOffs {
   restored: Map<string, { signOff: SignOff; isElsewhere: boolean }[]>;
   /** By footnote, the lines that were in rows that people added. */
   added: Map<string, { signOff: SignOff; fate: "gone" | "copyGone" | "unsure" }[]>;
-  /** By source, the finished lines in its own row that the tool didn't write there, and that are in another row too. */
+  /** By source, the finished lines of an old part whose row is gone, that are nowhere else. */
+  notMoved: Map<string, { signOff: SignOff }[]>;
+  /** By source, the finished lines in its own row that the tool didn't write there, and that are in another row now, or were at the start of the round. */
   pasted: Map<string, { signOff: SignOff }[]>;
 }
 
@@ -81,6 +83,19 @@ export function findGoneSignOffs(lines: SignOffLine[], { footnotes, writtenIn, o
   claimSame(rowless, isBlank, [isInItsRows, isInItsEntry]);
 
   const isSameJob = (a: SignOff, b: SignOff) => a.round === b.round && a.job === b.job;
+  // The sub doc asks people to move what was finished for an old part of the BTL to the footnote's other rows, or they type it there.
+  const oldParts = new Set(footnotes.flatMap((footnote) => footnote.sources.flatMap(({ id, oldPart }) => (oldPart ? [id] : []))));
+  const isMoved = (one: SignOff, footnoteId: string, row: SubDocRow | undefined) => {
+    // While the old row is there, only a line that counts in another one shows that someone moved it.
+    const isThere = (line: SignOffLine) => line.row !== undefined && line.row !== row && isIn(footnoteId, line) && !(row && line.isExtra);
+    return isDone(one) && (claim((line) => isThere(line) && isSameLine(line.signOff, one)) ?? claim((line) => isThere(line) && isSameJob(line.signOff, one) && line.signOff.name === one.name && isDone(line.signOff))) !== undefined;
+  };
+  for (const { source, footnoteId, row } of sources) if (row && oldParts.has(source.id)) left.set(source.id, left.get(source.id)!.filter((one) => !isMoved(one, footnoteId, row)));
+  const notMoved = sources.flatMap(({ source, row }, i) => {
+    if (row || !oldParts.has(source.id)) return [];
+    const group = rowless[sources.slice(0, i).filter((one) => !one.row).length]!;
+    return [[source.id, group.signOffs.filter((one) => isDone(one) && !isMoved(one, group.id, undefined)).map((signOff) => ({ signOff }))] as const];
+  });
   for (const { source, row } of sources) {
     // Someone filled in an unfinished line, took it over, or corrected a finished one. The surest go first.
     for (const isFor of [(a: SignOff, b: SignOff) => a.name === b.name, (a: SignOff) => a.name === "", (a: SignOff) => !isDone(a), (a: SignOff, b: SignOff) => a.date === b.date]) {
@@ -105,7 +120,8 @@ export function findGoneSignOffs(lines: SignOffLine[], { footnotes, writtenIn, o
   /** Nobody filled it in this round, if the same one was finished elsewhere before. */
   const wasAnothers = (sourceId: string, { signOff }: SignOffLine) =>
     wasDone.some(({ id, signOffs }) => id !== sourceId && signOffs.some((one) => isSameLine(one, signOff))) && !wasDone.some(({ id, signOffs }) => id === sourceId && signOffs.some((one) => isSameLine(one, signOff)));
-  const pasted = sources.map(({ source, row }) => [source.id, lines.filter((line) => row && isOwn(line, row) && isDone(line.signOff) && isInOtherRow(line, row) && (unclaimed.has(line) || wasAnothers(source.id, line)))] as const);
+  const isForOldPart = (footnoteId: string, { signOff }: SignOffLine) => sources.some((one) => one.footnoteId === footnoteId && oldParts.has(one.source.id) && writtenIn(one.source).some((line) => isSameLine(line, signOff)));
+  const pasted = sources.map(({ source, footnoteId, row }) => [source.id, lines.filter((line) => row && isOwn(line, row) && isDone(line.signOff) && !isForOldPart(footnoteId, line) && (wasAnothers(source.id, line) || (isInOtherRow(line, row) && unclaimed.has(line))))] as const);
 
   /** Whether a line that stands for nothing else can be this one, moved or changed. */
   const canBe = (one: SignOff, footnoteId: string) =>
@@ -119,6 +135,7 @@ export function findGoneSignOffs(lines: SignOffLine[], { footnotes, writtenIn, o
     return isInAnother(one) ? "unsure" : "gone";
   };
   return {
+    notMoved: new Map(notMoved),
     pasted: new Map(pasted),
     restored: new Map(sources.flatMap(({ source, footnoteId, row }) => (row ? [[source.id, left.get(source.id)!.map((signOff) => ({ signOff, isElsewhere: canBe(signOff, footnoteId) }))]] : []))),
     added: new Map(added.map(({ id, signOffs }) => [id, signOffs.map((signOff) => ({ signOff, fate: fateOf(signOff, id) }))])),

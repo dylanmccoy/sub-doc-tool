@@ -490,12 +490,18 @@ class BodyReader {
     const found = new Map<Element, SignOff | undefined>();
     const lines = visible(row).filter((el) => isW(el, "tr"));
     const tableOf = (line: Element) => line.parentNode as Element;
-    // People can have a table of their own with "CC" in it, and it has no such header.
-    const withHeader = new Set(lines.filter(this.isHeader).map(tableOf));
     for (const line of lines) {
-      if (withHeader.size > 0 && !withHeader.has(tableOf(line))) continue;
       const signOff = this.readSignOff(line);
       if (signOff || this.isHeader(line)) found.set(line, signOff);
+    }
+    const withHeader = new Set(lines.filter(this.isHeader).map(tableOf));
+    if (withHeader.size > 0) {
+      const [own, another] = markers.filter(({ isCopy }) => !isCopy);
+      for (const table of new Set([...found.keys()].map(tableOf))) {
+        if (withHeader.has(table)) continue;
+        const inTable = [...found].filter(([line]) => tableOf(line) === table);
+        if (!this.areSignOffs(inTable.flatMap(([, signOff]) => signOff ?? []), another ? undefined : own)) inTable.forEach(([line]) => found.delete(line));
+      }
     }
     const tables = [...new Set([...found.keys()].map(tableOf))];
     const signOffsIn = (table: Element) => [...found].flatMap(([line, signOff]) => (signOff && tableOf(line) === table ? [signOff] : []));
@@ -513,7 +519,12 @@ class BodyReader {
     /** The source whose marker is right above each table. */
     const above = new Map<Element, string | undefined>();
     let last: string | undefined;
+    /** The first table below the marker that stays with the row. */
+    let first: Element | undefined;
+    let isBelow = false;
     for (const el of visible(row)) {
+      isBelow ||= isW(el, "bookmarkStart") && own !== undefined && readMarkerIn(el)?.sourceId === own.sourceId;
+      if (isBelow && tables.some(({ table }) => table === el)) first ??= el;
       last = (isW(el, "bookmarkStart") || isW(el, "sdtPr") ? readMarkerIn(el)?.sourceId : undefined) ?? last;
       if (isW(el, "tbl")) above.set(el, last);
     }
@@ -524,6 +535,7 @@ class BodyReader {
     /** Whether a row that isn't a copy of this one has the same finished sign-off. */
     const isInAnother = (one: SignOff) => [...(this.finished.get(keyOf(one)) ?? [])].some((other) => other !== row && !isCopy(other));
     const isInSignOff = (table: Element) => tables.some((other) => other.table !== table && elements(other.table, "tbl").includes(table));
+    const movable = own ? this.finishedForOldParts(own.sourceId) : new Set<string>();
     const ranked = tables
       .filter(({ table }) => !isMarked(table, row) && !isInSignOff(table))
       .map(({ table, signOffs }) => {
@@ -538,13 +550,15 @@ class BodyReader {
           return at >= 0;
         }).length;
         const isAnothers = own !== undefined && above.get(table) !== undefined && above.get(table) !== own.sourceId;
-        // With several tables, one without any of the source's finished work can be for anything.
-        const isUncertain = tables.length > 1 && ownCount === 0 && signOffs.some(isDone) && this.writtenIn(own?.sourceId).some(isDone);
+        // With several tables, one that isn't in the place of the row's own, and has none of the source's finished work, can be for anything.
+        const finished = this.writtenIn(own?.sourceId).filter(isDone);
+        const isCorrected = finished.some((line) => signOffs.some((one) => one.round === line.round && one.job === line.job && (one.name === line.name || one.date === line.date)));
+        const isUncertain = tables.length > 1 && table !== first && ownCount === 0 && signOffs.some(isDone) && finished.length > 0 && !isCorrected;
         return {
           table,
           // A copied line can bring another marker, so the sign-offs decide.
-          isPossible: !isUncertain && !(own && this.isPastedOver(own.sourceId, signOffs, isInAnother)) && (!isAnothers || ownCount > otherCount || (ownCount === otherCount && copies === 0 && tables.length === 1)),
-          rank: [ownCount, askedCount * 2 - signOffs.length, +!isAnothers, +(own !== undefined && above.get(table) === own.sourceId), -copies],
+          isPossible: !isUncertain && !(own && this.isAnothersTable(own.sourceId, signOffs, isInAnother)) && (!isAnothers || ownCount > otherCount || (ownCount === otherCount && copies === 0 && tables.length === 1)),
+          rank: [ownCount, askedCount * 2 - signOffs.filter((one) => !movable.has(keyOf(one))).length, +!isAnothers, +(own !== undefined && above.get(table) === own.sourceId), +(table === first), -copies],
         };
       })
       .filter(({ isPossible }) => isPossible);
@@ -552,21 +566,52 @@ class BodyReader {
   }
 
   /**
-   * Whether another row's table took the place of this source's. It has none of the source's finished sign-offs. All the
-   * finished work in it is from others or from jobs that nobody was asked to do there.
+   * Whether a table is another source's, such as one that was pasted over this source's. It isn't if it has something of this
+   * source's, and one other source must explain all of the rest. What was finished for an old part of the same BTL can be
+   * there, because the sub doc asks people to move it.
    */
-  private isPastedOver(sourceId: string, signOffs: SignOff[], isInAnother: (one: SignOff) => boolean): boolean {
+  private isAnothersTable(sourceId: string, signOffs: SignOff[], isInAnother: (one: SignOff) => boolean): boolean {
     const written = this.writtenIn(sourceId);
-    const done = signOffs.filter(isDone);
-    const others = new Set(this.record.footnotes.flatMap(({ sources, added }) => [...sources.filter(({ id }) => id !== sourceId).flatMap(({ id }) => this.writtenIn(id)), ...(added?.signOffs ?? [])]).filter(isDone).map(keyOf));
-    const own = new Set(this.namedIn(sourceId));
-    if (done.length === 0 || signOffs.some((one) => own.has(keyOf(one)))) return false;
-    /** It is there, or was at the start of the round, for something else. */
-    const isAnothers = (one: SignOff) => others.has(keyOf(one)) || (written.some(isDone) && isInAnother(one));
-    const isAsked = ({ round, job }: SignOff) => written.some((one) => one.round === round && one.job === job);
-    // What the source had is gone, and what is there instead was never asked for there. The row that it is from can be gone too.
-    if (written.some(isDone) && !done.some(isAsked)) return true;
-    return done.some((one) => isAnothers(one) && (written.some(isDone) || !isAsked(one))) && done.every((one) => isAnothers(one) || Number(one.round) === this.record.round);
+    const named = new Set(this.namedIn(sourceId));
+    if (written.length === 0 || !signOffs.some(isDone) || signOffs.some((one) => named.has(keyOf(one)))) return false;
+    const movable = this.finishedForOldParts(sourceId);
+    const others = this.record.footnotes.flatMap(({ sources, added }) => [...sources.filter(({ id }) => id !== sourceId).map(({ id }) => this.writtenIn(id)), added?.signOffs ?? []]);
+    const wasElsewhere = new Set(others.flat().filter(isDone).map(keyOf));
+    const isSameJob = (a: SignOff) => (b: SignOff) => a.round === b.round && a.job === b.job;
+    /** Someone filled in a line, took it over or corrected it. A finished one doesn't turn into one that is somewhere else. */
+    const isOwn = (one: SignOff) => {
+      const asked = written.filter(isSameJob(one));
+      return asked.some((line) => !isDone(line)) || (asked.length > 0 && !(isDone(one) && (wasElsewhere.has(keyOf(one)) || isInAnother(one))));
+    };
+    if (!signOffs.some(isOwn)) return true;
+    const finished = written.filter(isDone);
+    const lostAll = finished.length > 0 && !finished.some((one) => signOffs.some(isSameJob(one)));
+    if (signOffs.every((one) => isOwn(one) || movable.has(keyOf(one))) && !(lostAll && signOffs.some((one) => isDone(one) && isInAnother(one)))) return false;
+    const keys = new Set(signOffs.map(keyOf));
+    return others.some((lines) => {
+      const done = lines.filter(isDone).map(keyOf);
+      const open = lines.filter((one) => !isDone(one));
+      return done.every((key) => keys.has(key)) && signOffs.every((one) => done.includes(keyOf(one)) || open.some(isSameJob(one)));
+    });
+  }
+
+  /** What was finished for the old parts of the BTL that a source is in now. */
+  private finishedForOldParts(sourceId: string): Set<string> {
+    const sources = this.record.footnotes.find((one) => one.sources.some(({ id }) => id === sourceId))?.sources ?? [];
+    return new Set(sources.filter(({ id, oldPart }) => oldPart && id !== sourceId).flatMap(({ id }) => this.writtenIn(id)).filter(isDone).map(keyOf));
+  }
+
+  /**
+   * Whether lines without the names of the columns are sign-offs. People can have a table of their own with "CC" in it, but
+   * it has no finished work for a round, no line that the tool wrote for someone, and not all of the row's own requests.
+   */
+  private areSignOffs(signOffs: SignOff[], own: Marker | undefined): boolean {
+    const known = new Set(this.record.footnotes.flatMap(({ sources, added }) => [...sources.flatMap(({ id }) => this.namedIn(id)), ...(added?.signOffs ?? []).filter(({ name }) => name).map(keyOf)]));
+    const asked = this.writtenIn(own?.sourceId);
+    return (
+      signOffs.some((one) => known.has(keyOf(one)) || (isDone(one) && /^\d+$/.test(one.round))) ||
+      (asked.length > 0 && asked.every((line) => signOffs.some((one) => one.round === line.round && one.job === line.job)))
+    );
   }
 
   /** The sign-offs that the tool wrote in a source's row. */

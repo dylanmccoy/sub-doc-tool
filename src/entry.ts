@@ -1,12 +1,13 @@
 import type { Element } from "@xmldom/xmldom";
 import type { Footnote } from "./draft-reader";
-import { isBlank } from "./edit-paragraph";
+import { isBlank, wordsOf } from "./edit-paragraph";
 import { EARLIER_PROOF, EDITED_PROOF, LOST_PROOF, NEW_PROOF, NO_PROOF, type ToolField } from "./entry-fields";
 import type { FormattedText } from "./formatted-text";
 import type { Mark } from "./marks";
 import type { RecordedFootnote, RecordedSource } from "./record";
 import type { Screenshot } from "./screenshots";
 import { writtenSignOffs, type SignOff } from "./sign-offs";
+import { elements, isW } from "./word-file";
 
 export interface Entry extends Omit<Footnote, "sources">, Pick<RecordedFootnote, "id" | "change"> {
   sources: EntrySource[];
@@ -81,6 +82,14 @@ export function hasSourcing({ added = [], content }: EntrySource): boolean {
   const blocks = [...aboveSignOffs, ...belowSignOffs, ...[...fields.values()].flat(), ...rightSide];
   return !saysNothing || !blocks.every(isBlank) || added.length + oddLines.length + backgrounds.filter(Boolean).length + marks.length + parts.length > 0;
 }
+
+/** The lines that people wrote in a row, each once, without what the tool says about where they were. */
+export function notesOf({ aboveSignOffs, oddLines, belowSignOffs, fields, rightSide }: RowContent): string[] {
+  const blocks = [...aboveSignOffs, ...oddLines, ...belowSignOffs, ...[...fields.values()].flat(), ...rightSide];
+  const lines = blocks.flatMap((block) => (isW(block, "p") ? [block] : elements(block, "p"))).map((p) => oneSpace(wordsOf(p)).replace(/^Someone [^:]* in round \d+: /, ""));
+  return [...new Set(lines.filter(Boolean))];
+}
+export const oneSpace = (words: string) => words.replace(/\s+/g, " ").trim();
 
 /** What a row had in the previous sub doc. Unless it is a source's own, people added, copied or split it off. */
 export interface AddedRow {

@@ -2,8 +2,8 @@ import type { Element } from "@xmldom/xmldom";
 import { unwrap } from "./accept-changes";
 import { ENTRY_BOOKMARK } from "./bookmarks";
 import { cutWords, explain, isBlank, trimWords, wordsOf } from "./edit-paragraph";
-import { NO_CONTENT, type AddedRow, type Entry, type EntrySource, type PartOfBtl } from "./entry";
-import { addDamage, describeDamage, type Damage } from "./damage";
+import { NO_CONTENT, oneSpace, type AddedRow, type Entry, type EntrySource, type PartOfBtl } from "./entry";
+import { addDamage, describeDamage, missingScreenshots, type Damage } from "./damage";
 import { BACK_TO_INDEX, EARLIER_WORDS, HEADING_GAP, headingParts, MISSING_PROOF, nameInHeading, NOTES, OLD_PROMPTS, SECTIONS, sourceName, UNPLACED } from "./entry-fields";
 import { NONE } from "./index-page";
 import { isDeleted } from "./labels";
@@ -73,6 +73,8 @@ export class CarryOver {
   private readonly gone?: GoneSignOffs;
   /** Old parts of a BTL without an own row that come back, because nobody shows that they were placed. */
   private readonly keptOldParts = new Set<string>();
+  /** The names of the old parts whose rows someone deleted, by source. What is in them doesn't come back. */
+  private readonly deletedOldParts = new Map<string, string>();
   /** The footnotes with a row that was an old part's, before someone emptied its left side. */
   private readonly emptiedOldParts = new Set<string>();
   /** The footnotes that a row without any marker can be for. */
@@ -152,8 +154,8 @@ export class CarryOver {
         const part = sourceName(footnote, i);
         const own = this.own.get(id)?.[1];
         if (!own) {
-          // Someone who placed the sourcing for an old part deletes its row, and that is no damage.
-          if (oldPart && !isSeen.has(id) && !isAllGone && !this.emptiedOldParts.has(footnote.id)) return;
+          // Someone who placed what still fits of an old part deletes its row. Only what is nowhere else then is worth a word.
+          if (oldPart && !isSeen.has(id) && !isAllGone && !this.emptiedOldParts.has(footnote.id)) return this.deletedOldParts.set(id, part);
           if (oldPart) this.keptOldParts.add(id);
           const isMissing = !isSeen.has(id) && !this.unidentified.has(footnote.id);
           return addDamage(this.damage, isMissing ? "missingRows" : "unclearRows", part + this.whereElse(id, name));
@@ -169,6 +171,14 @@ export class CarryOver {
     const rows = [...this.subDoc.stored.rows.values()].filter(({ row, shown }) => [...row.markers, ...shown].some((one) => one.sourceId === sourceId));
     const names = new Set(rows.map(({ row }) => this.placeOf.get(row)?.footnoteId).map((id) => (id ? this.nameOf(id) : "“Unplaced”")));
     return names.size > 0 && !names.has(ownName) ? ` (now in ${[...names].join(" and ")})` : "";
+  }
+
+  /** What was in a deleted row of an old part and is nowhere in the sub doc now, in words. */
+  private goneWithOldPart({ id, notes }: RecordedSource, hasLostScreenshot: boolean): string[] {
+    const lines = elements(this.subDoc.stored.body, "p").map((p) => oneSpace(wordsOf(p)));
+    const signOffs = (this.gone!.notMoved.get(id) ?? []).map(({ signOff }) => inWords(signOff));
+    const isGone = notes?.some((note) => !lines.some((line) => line.includes(note)));
+    return [...(hasLostScreenshot ? ["a screenshot"] : []), ...(isGone ? ["notes"] : []), ...signOffs, ...(notes ? [] : ["notes, if there were any"])];
   }
 
   private writtenIn = (source: RecordedSource) => writtenSignOffs(source, this.subDoc.record.round);
@@ -187,7 +197,7 @@ export class CarryOver {
 
   private describeGoneSignOffs(footnote: RecordedFootnote): void {
     const say = (kind: keyof Damage, name: string, some: { signOff: SignOff }[]) => {
-      const words = some.map(({ signOff: { job, round, name: who } }) => `${job} of round ${round} by ${who || "nobody yet"}`);
+      const words = some.map(({ signOff }) => inWords(signOff));
       if (some.length > 0) addDamage(this.damage, kind, `${name}: ${words.join(" and ")}`);
     };
     footnote.sources.forEach(({ id }, i) => {
@@ -512,7 +522,13 @@ export class CarryOver {
       const known = record.footnotes.map((footnote) => headingParts(footnote)[0]).filter((name) => names.has(name));
       return [...new Set([...known, ...names])].join(", ");
     };
-    const warnings = describeDamage(this.subDoc, this.damage, this.nameOfRow, this.keepsRow, (row) => this.placeOf.get(row)?.isRow === true);
+    const { inRows, inDeletedOldParts } = missingScreenshots(this.subDoc, this.deletedOldParts);
+    for (const source of record.footnotes.flatMap(({ sources }) => sources)) {
+      const name = this.deletedOldParts.get(source.id);
+      const gone = name ? this.goneWithOldPart(source, inDeletedOldParts.has(source.id)) : [];
+      if (gone.length > 0) addDamage(this.damage, "lostOldParts", `${name}: ${inList(gone)}`);
+    }
+    const warnings = describeDamage(this.subDoc, this.damage, inRows, this.nameOfRow, (row) => this.placeOf.get(row)?.isRow === true);
     if (this.unclear.size > 0) {
       warnings.push(
         `The tool wasn't certain about every sign-off and custom field in the round ${record.round} sub doc. Compare these entries with it, because ` +
@@ -529,7 +545,7 @@ export class CarryOver {
       const names = inOrder(new Set(stored.commentedHeadings.map(nameIn)));
       warnings.push(
         this.subDoc.isRecordLost
-          ? `Comments in the round ${record.round} sub doc aren't carried over, and the tool can't tell which ones came from the article. The ones on an ATL or a BTL in the new draft are copied from there. Look at the others: ${names}.`
+          ? `Comments in the round ${record.round} sub doc aren't carried over, and the tool can't tell which ones came from the article. The ones in the new draft are copied from there. Look at the others: ${names}.`
           : `Sub doc comments aren't carried over. Look at the ones in the round ${record.round} sub doc: ${names}.`,
       );
     }
@@ -537,6 +553,8 @@ export class CarryOver {
   }
 }
 
+const inWords = ({ job, round, name }: SignOff) => `${job} of round ${round} by ${name || "nobody yet"}`;
+const inList = (some: string[]) => [some.slice(0, -1).join(", "), some.at(-1)!].filter(Boolean).join(" and ");
 const nameIn = (heading: string) => nameInHeading(heading) || "text outside the entries";
 
 /** A copy of a paragraph that looks like normal text, wherever it was. */

@@ -63,6 +63,8 @@ export interface RecordedSource extends FormattedText {
   qc: string[];
   /** The sign-offs the tool wrote in its row. Without them, it wrote a blank one for each person assigned. */
   signOffs?: SignOff[];
+  /** The lines that people wrote in the row of an old part, so that the lead is told when someone deletes it. Versions before 0.16.0 don't store them. */
+  notes?: string[];
   /** The fingerprint of each screenshot the tool put in the source's row, in order. */
   screenshots: string[];
 }

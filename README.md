@@ -95,9 +95,14 @@ or cancel. The same list is on the page afterwards. Damage never makes the tool 
   the same round, because nothing shows that they were there.
 - A row that someone pasted inside another row becomes a row of its own, and one that was cut goes back to its entry.
 - Only a row's own table of sign-offs counts. One that came with something pasted there, or that was pasted over the row's own, stays
-  in the row, and a line above it says that it doesn't count. So a source never gets the sign-offs of another one without a word.
-- A row for an old part of a BTL that someone deleted doesn't come back and isn't called damage, because that is how people clear it after
-  placing what still fits. It comes back when every other row of its entry is gone too, or when it was only emptied.
+  in the row, and a line above it says that it doesn't count. That is also so for finished lines without the names of the columns. A
+  table is the row's own if it still has something that was asked for or finished there, unless all of it can be from one other source.
+  What was finished for an old part of the same BTL can be in it too.
+- When a table was pasted over one with the same rounds and jobs, and nothing in that one was finished at the start of the round, the
+  tool can't tell them apart. The pasted sign-offs then count, and the lead isn't told.
+- A row for an old part of a BTL that someone deleted doesn't come back, because that is how people clear it after placing what still
+  fits. If its screenshot, notes or finished sign-offs aren't anywhere else in the sub doc, the lead is told which. The row comes back
+  when every other row of its entry is gone too, or when it was only emptied.
 - Changes to the draft's text, and dates that have no name, can't be read or update themselves, are listed too.
 - When the information the tool stores is missing or damaged, every footnote is labeled **Unsure**, and everything from the old sub doc
   is under "Unplaced".
