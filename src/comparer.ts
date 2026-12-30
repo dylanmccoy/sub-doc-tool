@@ -1,4 +1,4 @@
-import { crossReferenceRanges, findCrossReferences, mentionedFootnotes, mentionedNeighbors, withoutCertainReferences } from "./cross-references";
+import { crossReferenceRanges, findCrossReferences, mentionedFootnotes, mentionedNeighbors, unlinkedMentionedFootnotes } from "./cross-references";
 import type { Footnote } from "./draft-reader";
 import { sameFormat, sameFormats, slice, withoutColors, type FormattedText, type FormatSpan } from "./formatted-text";
 import { DELETED_TITLE, type Change } from "./labels";
@@ -235,13 +235,17 @@ class Differences {
     );
   }
 
+  /** The single place of a footnote number in a round, or `undefined` if missing or duplicated. */
+  private findUnique(round: Footnote[], number: number): number | undefined {
+    const [first, duplicate] = round.flatMap((one, i) => (one.number === number ? [i] : []));
+    return duplicate === undefined ? first : undefined;
+  }
+
   /** Whether an old footnote number and a new footnote number point to the same footnote, still citing its sources. */
   private isSameRefPair(oldNumber: number, newNumber: number): boolean {
     if (oldNumber === newNumber) return this.isSameNote(oldNumber);
-    const [b, ...moreBefore] = this.before.flatMap((one, i) => (one.number === oldNumber ? [i] : []));
-    const [n, ...moreNow] = this.now.flatMap((one, i) => (one.number === newNumber ? [i] : []));
-    if (moreBefore.length + moreNow.length > 0 || b === undefined || n === undefined) return false;
-    return this.isSameTarget(b, n);
+    const [b, n] = [this.findUnique(this.before, oldNumber), this.findUnique(this.now, newNumber)];
+    return b !== undefined && n !== undefined && this.isSameTarget(b, n);
   }
 
   /** Cross-reference numbers in `nowText` that may point to a different footnote than in `beforeText`, with their spans when aligned. */
@@ -262,8 +266,8 @@ class Differences {
             }
           }
         }
-        // Any reference outside findCrossReferences (such as "fn. 1" or "supra, note 1") kept the same wording and number.
-        for (const number of mentionedFootnotes(withoutCertainReferences(nowText))) {
+        // Any reference outside crossReferenceRanges (such as "fn. 1", "supra, note 1", or a trailing list item) kept the same wording and number.
+        for (const number of unlinkedMentionedFootnotes(nowText)) {
           if (!this.isSameNote(number)) changed.push({ number, start: 0, end: 0, unlinked: true });
         }
         return changed;
@@ -292,10 +296,10 @@ class Differences {
 
   /** Whether a number belongs to the same footnote in both rounds, or to none. */
   private isSameNote(number: number): boolean {
-    const [b, ...moreBefore] = this.before.flatMap((one, i) => (one.number === number ? [i] : []));
-    const [n, ...moreNow] = this.now.flatMap((one, i) => (one.number === number ? [i] : []));
-    if (moreBefore.length + moreNow.length > 0) return false;
-    return b === undefined ? n === undefined : n !== undefined && this.isSameTarget(b, n);
+    const [hasBefore, hasNow] = [this.before.some((one) => one.number === number), this.now.some((one) => one.number === number)];
+    if (!hasBefore && !hasNow) return true;
+    const [b, n] = [this.findUnique(this.before, number), this.findUnique(this.now, number)];
+    return b !== undefined && n !== undefined && this.isSameTarget(b, n);
   }
 
   /** Whether the footnote so many steps from a matched one is the same in both rounds, or there is none in either. */
@@ -349,7 +353,7 @@ class Differences {
         ? false
         : btlRefs.some((ref) =>
             ref.unlinked
-              ? mentionedFootnotes(sameWording ? withoutCertainReferences(source.text) : source.text).includes(ref.number)
+              ? (sameWording ? unlinkedMentionedFootnotes(source.text) : mentionedFootnotes(source.text)).includes(ref.number)
               : ref.start < end && ref.end > start,
           );
       return (

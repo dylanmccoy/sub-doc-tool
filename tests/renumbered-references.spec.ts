@@ -415,4 +415,58 @@ test.describe("attacker scenarios: cross-reference edge cases", () => {
       expect(entry.needsNewSignOffs).toEqual([false]);
     });
   }
+
+  test("a trailing list item that findCrossReferences did not parse is still caught when it points to a different footnote (STD-1)", () => {
+    const before = footnotes(
+      `A. | ${DOE}.`,
+      `B. | ${ROE}.`,
+      `C. | ${MOSS}.`,
+      `D. | ${HALE}.`,
+      "Ref. | See supra notes 1, 2, and 4 discussing lamps.",
+    );
+    // Insert a new FN 1 AND a duplicate-text FN 4 (shifting old FN 4 to FN 6), so meanSame alone wouldn't catch the shifted trailing 4.
+    const now = footnotes(
+      "New. | Added 1 (1800).",
+      `A. | ${DOE}.`,
+      `B. | ${ROE}.`,
+      `New dup. | ${HALE}.`,
+      `C. | ${MOSS}.`,
+      `D. | ${HALE}.`,
+      "Ref. | See supra notes 2, 3, and 4 discussing lamps.",
+    );
+    const last = compare(before, now, 1).footnotes.at(-1)!;
+    expect(last.change.label).toBe("Changed");
+    expect(last.change.reason).toContain("Note 4");
+    expect(last.needsNewSignOffs).toEqual([true]);
+
+    // Same bug when a sibling source (split into its own row) validly renumbers onto the same number 4.
+    const beforeSib = footnotes(
+      `A. | ${DOE}.`,
+      `B. | ${ROE}.`,
+      `C. | ${MOSS}.`,
+      `D. | ${HALE}.`,
+      "Ref. | See supra notes 1, 2, and 4 discussing lamps; supra note 3.",
+    );
+    const nowSib = footnotes(
+      "New. | Added 1 (1800).",
+      `A. | ${DOE}.`,
+      `B. | ${ROE}.`,
+      `New dup. | ${HALE}.`,
+      `C. | ${MOSS}.`,
+      `D. | ${HALE}.`,
+      "Ref. | See supra notes 2, 3, and 4 discussing lamps; supra note 5.",
+    );
+    beforeSib[4]!.sources = [
+      { text: "See supra notes 1, 2, and 4 discussing lamps; ", formats: [] },
+      { text: "supra note 3.", formats: [] },
+    ];
+    nowSib[6]!.sources = [
+      { text: "See supra notes 2, 3, and 4 discussing lamps; ", formats: [] },
+      { text: "supra note 5.", formats: [] },
+    ];
+    const lastSib = compare(beforeSib, nowSib, 1).footnotes.at(-1)!;
+    expect(lastSib.change.label).toBe("Changed");
+    expect(lastSib.change.reason).toContain("Note 4");
+    expect(lastSib.needsNewSignOffs).toEqual([true, false]);
+  });
 });

@@ -113,20 +113,56 @@ const TO = /^\s*(?:to|through|[-\u2010-\u2015\u2212])\s*$/;
  */
 export function mentionedFootnotes(text: string): number[] {
   const found = new Set<number>();
-  const addAll = (numbers: { footnote: number; isEndOfRange: boolean }[]) =>
-    numbers.forEach(({ footnote, isEndOfRange }, i) => {
-      const from = isEndOfRange ? numbers[i - 1]!.footnote : footnote;
-      const to = isEndOfRange && footnote < from ? endOfRange(from, String(footnote)) : footnote;
-      for (let number = Math.min(from, to); number <= to && to - from < 1000; number++) found.add(number);
-    });
   const certain = findCrossReferences(text);
-  addAll(certain.map(({ start, footnote }, i) => ({ footnote, isEndOfRange: i > 0 && TO.test(text.slice(certain[i - 1]!.end, start)) })));
-  for (const [, isPlural, list] of [...text.matchAll(ANY_NOTE), ...text.matchAll(SHORT_NOTE)]) {
-    // After "note", a comma leads to a page, as in "note 3, 5".
-    const numbers = Array.from(list!.matchAll(/(\D*)(\d+)/g), ([, gap, digits]) => ({ footnote: Number(digits), isEndOfRange: TO.test(gap!) }));
-    addAll(isPlural ? numbers : numbers.slice(0, numbers[1]?.isEndOfRange ? 2 : 1));
+  addExpanded(found, certain.map(({ start, footnote }, i) => ({ footnote, isEndOfRange: i > 0 && TO.test(text.slice(certain[i - 1]!.end, start)) })));
+  for (const one of rawNoteMentions(text)) addExpanded(found, one.numbers);
+  return [...found].sort((a, b) => a - b);
+}
+
+/**
+ * Footnote numbers matched by the broader note patterns whose spans were not already covered by `crossReferenceRanges`.
+ * Catches both unlinked forms (like "fn. 3" or "supra, note 3") and trailing items where `findCrossReferences` stopped early.
+ */
+export function unlinkedMentionedFootnotes(text: string): number[] {
+  const found = new Set<number>();
+  const covered = crossReferenceRanges(text);
+  for (const { numbers } of rawNoteMentions(text)) {
+    const uncovered = numbers.filter((entry, i) => {
+      const spanStart = entry.isEndOfRange ? numbers[i - 1]!.start : entry.start;
+      return !covered.some((range) => range.start <= spanStart && entry.end <= range.end);
+    });
+    if (uncovered.length > 0) addExpanded(found, uncovered.map((entry, i) => ({ ...entry, isEndOfRange: entry.isEndOfRange && i > 0 && numbers[i - 1] === uncovered[i - 1] })));
   }
   return [...found].sort((a, b) => a - b);
+}
+
+interface RawMentionNumber {
+  footnote: number;
+  isEndOfRange: boolean;
+  start: number;
+  end: number;
+}
+
+function addExpanded(found: Set<number>, numbers: { footnote: number; isEndOfRange: boolean }[]): void {
+  numbers.forEach(({ footnote, isEndOfRange }, i) => {
+    const from = isEndOfRange ? numbers[i - 1]!.footnote : footnote;
+    const to = isEndOfRange && footnote < from ? endOfRange(from, String(footnote)) : footnote;
+    for (let number = Math.min(from, to); number <= to && to - from < 1000; number++) found.add(number);
+  });
+}
+
+function rawNoteMentions(text: string): { numbers: RawMentionNumber[] }[] {
+  return [...text.matchAll(ANY_NOTE), ...text.matchAll(SHORT_NOTE)].map((match) => {
+    const [, isPlural, list] = match;
+    const listStart = match.index + match[0].length - list!.length;
+    // After "note", a comma leads to a page, as in "note 3, 5".
+    const numbers: RawMentionNumber[] = Array.from(list!.matchAll(/(\D*)(\d+)/g), (m) => {
+      const [, gap, digits] = m;
+      const end = listStart + m.index + m[0].length;
+      return { footnote: Number(digits), isEndOfRange: TO.test(gap!), start: end - digits!.length, end };
+    });
+    return { numbers: isPlural ? numbers : numbers.slice(0, numbers[1]?.isEndOfRange ? 2 : 1) };
+  });
 }
 
 /** A single cross-reference or contiguous range of cross-references in a text. */
@@ -162,17 +198,6 @@ export function crossReferenceRanges(text: string): CrossReferenceRange[] {
     ranges.push({ start: ref.start, end: ref.end, numbers: [ref.footnote] });
   });
   return ranges;
-}
-
-/** Blanks out the spans found by findCrossReferences so unlinked note mentions can be checked separately. */
-export function withoutCertainReferences(text: string): string {
-  let at = 0;
-  let result = "";
-  for (const { start, end } of findCrossReferences(text)) {
-    result += text.slice(at, start) + " ".repeat(end - start);
-    at = end;
-  }
-  return result + text.slice(at);
 }
 
 /**
