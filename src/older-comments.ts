@@ -46,20 +46,6 @@ export function completeOlder(comments: RecordedComment[], all: Thread[], { word
     known.set(comment.id, one);
     Object.assign(one, asWritten(comment), { place: { words: wordsOf(thread[0].id), footnoteId: now?.entryOf.get(thread[0].id) } });
   };
-  /** The exact note the new draft writes beside this comment on the same footnote, when only one note fits. */
-  const draftNoteOf = (note: RecordedComment, article: RecordedComment): string | undefined => {
-    if (!now) return undefined;
-    const matches = now.placed.filter(({ place: { thread: [first] }, at }) => {
-      const isSame = article.articleIds?.length
-        ? shareId(article.articleIds, first.durableIds)
-        : article.author !== undefined && article.text !== undefined && isCopy({ author: article.author, date: article.date, dateUtc: article.dateUtc, text: article.text }, asWritten(first));
-      return isSame && (note.place?.footnoteId === undefined || at.footnoteId === note.place.footnoteId);
-    });
-    const exact = matches.filter(({ at }) => sameWords(at.shown ?? at.words, note.place?.words ?? ""));
-    const chosen = exact.length > 0 ? exact : matches;
-    const notes = [...new Set(chosen.flatMap(({ place }) => (place.note ? [place.note.map(({ text }) => text).join("\n")] : [])))];
-    return chosen.length > 0 && chosen.every(({ place }) => place.note) && notes.length === 1 ? notes[0] : undefined;
-  };
   const isKnown = (thread: Thread) => thread.some(({ id }) => known.has(id));
   const looksLike = (thread: Thread, other: Thread) => isCopy(asWritten(thread[0]), asWritten(other[0]));
   const isInSamePlace = (thread: Thread, other: Thread) => now?.entryOf.get(thread[0].id) === now?.entryOf.get(other[0].id) && sameWords(wordsOf(thread[0].id), wordsOf(other[0].id));
@@ -95,8 +81,8 @@ export function completeOlder(comments: RecordedComment[], all: Thread[], { word
       const note = moved && !byId.has(normalId(one.id)) ? noteBeside(moved) : undefined;
       if (note) fill(one, note[0], note);
       if (current) one.about = current.first.id;
-      // Nobody recorded what a note said. Use the new draft's exact note when it still has one, or the note's own form otherwise.
-      if (one.text !== undefined) one.text = (current && draftNoteOf(one, current.first)) ?? noteTextIn(one.text);
+      // Nobody recorded what a note said, so its own form shows what people typed around it without misreading the next draft's note as an edit.
+      if (one.text !== undefined) one.text = noteTextIn(one.text);
       continue;
     }
     const isThere = byId.has(normalId(one.id));

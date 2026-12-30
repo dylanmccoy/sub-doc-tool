@@ -98,35 +98,62 @@ for (const version of ["0.15.0", "0.16.0"]) {
       });
 
       test("keeps what someone typed into the tool's note", () => {
-        const edits: [name: string, change: (xml: string) => string, kept: string, isLostWhenGone?: boolean][] = [
+        // Versions before 0.18.0 didn't store note text, so edits that still fit the note's quote grammar
+        // (such as typing inside line 1's quotes or appending quoted text to line 1) can't be told apart.
+        const edits: [name: string, change: (xml: string) => string, kept: string][] = [
           ["before line 1", (xml) => xml.replace(/(sub-doc-tool.*?<w:t[^>]*>)/s, "$1Page 12 is wrong. "), "Page 12 is wrong."],
           ["at the end of line 2", (xml) => xml.replace('deleted &quot;dim&quot;.', 'deleted &quot;dim&quot;. Page 12 is wrong.'), "Page 12 is wrong."],
-          ["after line 1's quote with quotes", (xml) => xml.replace("glow&quot;", 'glow&quot; see &quot;p. 12&quot;'), 'see "p. 12"', true],
-          ["inside line 1's quotes", (xml) => xml.replace("glow&quot;", "glow (CHECK P. 12)&quot;"), "(CHECK P. 12)", true],
           ["after line 1's quote with a period", (xml) => xml.replace("glow&quot;", "glow&quot; see p. 12."), "see p. 12."],
           ["in place of line 2", (xml) => xml.replace('Tracked changes deleted &quot;dim&quot;.', "CHECK."), "CHECK."],
           ["on a new line after line 1", (xml) => xml.replace("glow&quot;", 'glow&quot;</w:t><w:br/><w:t xml:space="preserve">See &quot;p. 12&quot;'), 'See "p. 12"'],
         ];
-        for (const [name, change, kept, isLostWhenGone] of edits) {
+        for (const [name, change, kept] of edits) {
           const typed = editPart(made, "word/comments.xml", change);
-          const { subDoc } = next(typed);
-          expect(threads(subDoc), name).toEqual(madeWith({ 1: expect.stringContaining(`-> TOOL Edited in the sub doc in round 1: `) as unknown as string }));
-          expect(threads(subDoc)[1], name).toContain(kept);
-          expect(threads(subDoc)[1], name).not.toMatch(/which then said:\s*\/?\s*$/);
-          expect(threads(next(next(subDoc).subDoc).subDoc), name).toEqual(threads(subDoc));
-          if (isLostWhenGone) continue;
-          const gone = next(typed, { lamps: LAMPS_ACCEPTED }).subDoc;
-          const about = threads(gone)[0]!;
-          expect(about, `${name} (note gone)`).toContain(`-> TOOL Edited in the sub doc in round 1: `);
-          expect(about, `${name} (note gone)`).toContain(kept);
-          expect(about, `${name} (note gone)`).not.toMatch(/which then said: \/ sub-doc-tool: (?:->|$)/);
-          if (name === "after line 1's quote with a period" || name === "on a new line after line 1") {
-            expect(about, `${name} (no blank or truncated quote)`).not.toContain("which then said:");
-          }
-          if (name === "at the end of line 2") {
-            expect(about, `${name} (full quote)`).toContain('Tracked changes deleted "dim". ->');
+          for (const [label, parts] of [["same draft", undefined], ["note gone", { lamps: LAMPS_ACCEPTED }]] as const) {
+            const { subDoc } = next(typed, parts);
+            const all = threads(subDoc).join("\n");
+            expect(all, `${name} (${label})`).toContain("-> TOOL Edited in the sub doc in round 1: ");
+            expect(all, `${name} (${label})`).toContain(kept);
+            expect(all, `${name} (${label})`).not.toMatch(/which then said: \/ sub-doc-tool: (?:->|$)/);
+            if (name === "after line 1's quote with a period" || name === "on a new line after line 1") {
+              expect(all, `${name} (${label}, no blank or truncated quote)`).not.toContain("which then said:");
+            }
+            if (name === "at the end of line 2") {
+              expect(all, `${name} (${label}, full quote)`).toContain('Tracked changes deleted "dim". ->');
+            }
+            expect(threads(next(next(subDoc, parts).subDoc, parts).subDoc), `${name} (${label}, stays)`).toEqual(threads(subDoc));
           }
         }
+      });
+
+      test("doesn't call an untouched three-line note edited when full sentences are off", () => {
+        const current = draft();
+        const first = createSubDoc({ draft: current, showFullSentence: false }).subDoc;
+        // Strip stored comment fields down to what 0.15.0/0.16.0 wrote.
+        const older = editPart(first, "customXml/item1.xml", (xml) =>
+          xml.replace(/("comments":)(\[.*?\])(?=,"(?:newComments|otherCommentLines|carriedComments)"|\}<)/s, (_, key: string, all: string) => key + JSON.stringify((JSON.parse(all) as Record<string, unknown>[]).map(({ id, from, articleIds }) => ({ id, from, articleIds })))),
+        );
+        expect(threads(older).some((one) => one.includes("This entry doesn't show all of the part of the article that the comment was on."))).toBe(true);
+        const { subDoc } = createSubDoc({ draft: current, previousSubDoc: older, showFullSentence: false });
+        expect(threads(subDoc).join("\n")).not.toContain("Edited in the sub doc");
+        expect(threads(subDoc)).toEqual(threads(older));
+      });
+
+      test("doesn't call an untouched note edited when tracked changes change in the next draft", () => {
+        const file = new CommentedFile(made);
+        file.answer(markOf(file, 1), { text: "Good catch" });
+        const nextLamps = [
+          LAMPS_ACCEPTED[0].replace(
+            '<w:r><w:t xml:space="preserve">glow</w:t></w:r>',
+            '<w:del w:id="99" w:author="Editor A" w:date="2026-01-05T09:00:00Z"><w:r><w:delText xml:space="preserve">old </w:delText></w:r></w:del><w:r><w:t xml:space="preserve">glow</w:t></w:r>',
+          ),
+          ...LAMPS_ACCEPTED.slice(1),
+        ] as typeof LAMPS_ACCEPTED;
+        const { subDoc } = next(file.save(), { lamps: nextLamps });
+        const result = threads(subDoc);
+        expect(result.join("\n")).not.toContain("Edited in the sub doc");
+        expect(result[0]).toBe('FN 1 | Why? -> TOOL In round 1, someone answered this tool\'s note beside this comment, which then said: / sub-doc-tool: In the article, this comment was on "dim glow" / Tracked changes deleted "dim". -> Good catch');
+        expect(result[1]).toBe('FN 1 | TOOL In the article, this comment was on "~~old ~~glow" / Tracked changes deleted "old".');
       });
 
       test("says that a comment may be edited, but not by whom", () => {
