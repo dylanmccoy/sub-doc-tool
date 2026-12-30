@@ -27,3 +27,6 @@ interface Word {
 /** The words of a text, without the "and" and the marks between them, which people leave out when they split a citation. */
 export const wordsIn = (text: string): Word[] =>
   Array.from(text.matchAll(/[\p{L}\p{N}]+/gu), ({ 0: word, index }) => ({ word: word.toLowerCase(), start: index, end: index + word.length })).filter(({ word }) => word !== "and");
+
+/** Whether words in a text start or end inside a longer word. */
+export const cutsWord = (text: string, start: number, length: number): boolean => isInWord(text, start) || isInWord(text, start + length);

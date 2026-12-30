@@ -26,7 +26,7 @@ export function describeDamage(subDoc: SubDoc, damage: Damage, lostScreenshots: 
     messages.push(
       "The information that this tool stores in a sub doc is missing or damaged, so it can't match anything to the new draft. If you have an " +
         "earlier copy of this round, use that one. Without it, every footnote is labeled Unsure, with blank sign-offs, and everything from the " +
-        `current sub doc goes under “Unplaced” at the end. Full sentences are shown, even if you had turned them off. The new one is round ${round + 1}, because this one looks like round ${round}.`,
+        `current sub doc goes under “Unplaced” at the end, except article comments that the tool recognizes in the new draft and the answers to them. Full sentences are shown, even if you had turned them off. The new one is round ${round + 1}, because this one looks like round ${round}.`,
     );
   }
   if (isFromNewerVersion(record)) {

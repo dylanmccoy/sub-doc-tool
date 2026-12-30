@@ -55,12 +55,22 @@ export interface RowContent {
   marks: Mark[];
   /** What it says of each part of the BTL that people left only some of. */
   parts: PartOfBtl[];
+  /** The comments that people started on something in the row. */
+  comments: CommentPlace[];
   /** The sign-offs of each table in it that doesn't count. */
   notCounted?: SignOff[][];
   /** Whether a screenshot or something like it is on the left side, such as in the notes. */
   hasObjectOnLeft?: boolean;
   /** Whether the citation changed after the proof was added, and someone has to check that the proof still fits. */
   mustCheckProof?: boolean;
+}
+
+/** Where a sub doc comment was in a row. */
+export interface CommentPlace {
+  /** What the previous sub doc calls it. */
+  id: string;
+  /** The field from the draft that it was in, if people hadn't changed that line, and the words there that it was on. */
+  on?: { sourceId: string; field: ToolField["key"]; start: number; words: string; /** It was also on something else. */ isPart: boolean; /** It started or ended inside a word. */ isInWord: boolean };
 }
 
 /** People split a row by leaving some of its part of the BTL in each new row. */
@@ -76,7 +86,7 @@ export interface PartOfBtl {
   lines: Element[];
 }
 
-export const NO_CONTENT: RowContent = { aboveSignOffs: [], oddLines: [], belowSignOffs: [], fields: new Map(), rightSide: [], backgrounds: [], screenshots: [], marks: [], parts: [] };
+export const NO_CONTENT: RowContent = { aboveSignOffs: [], oddLines: [], belowSignOffs: [], fields: new Map(), rightSide: [], backgrounds: [], screenshots: [], marks: [], parts: [], comments: [] };
 
 /** Whether people put anything in a source's row or below it, or it says where to look for that. Sign-offs alone don't count. */
 export function hasSourcing({ added = [], content }: EntrySource): boolean {

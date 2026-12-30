@@ -1,6 +1,6 @@
 import { compare, divideLike } from "./comparer";
-import type { Footnote } from "./draft-reader";
-import { hasSourcing, NO_CONTENT, type AddedRow, type Entry, type EntrySource, type PartOfBtl, type RowContent } from "./entry";
+import type { Draft, Footnote } from "./draft-reader";
+import { hasSourcing, NO_CONTENT, type AddedRow, type CommentPlace, type Entry, type EntrySource, type PartOfBtl, type RowContent } from "./entry";
 import { EARLIER_PROOF, EDITED_PROOF, headingParts, LOST_PROOF, NEW_PROOF, NO_PROOF, oldPartName } from "./entry-fields";
 import { CarryOver, type Previous } from "./carry-over";
 import { addMarks, keepMark, type Mark } from "./marks";
@@ -10,15 +10,27 @@ import { footnoteId, sourceId } from "./markers";
 import { currentSources, type RecordedFootnote, type RecordedSource, type SubDocRecord } from "./record";
 import { isWorkedOn, JOBS, lastAsked, toSignOff, type SignOff } from "./sign-offs";
 import { mayCiteSame, mayHaveAdded, type SourceMatches } from "./source-matcher";
+import { findNewComments, matchComments, placeAll, placeAnswers, type NewComment } from "./sub-doc-comments";
 import type { SubDoc } from "./sub-doc-reader";
 import { wordsIn } from "./words";
+
+export interface NextRound {
+  entries: Entry[];
+  deletedEarlier: number;
+  round: number;
+  warnings: string[];
+  previousWarnings: string[];
+  previous: Previous;
+  /** Nothing if the previous sub doc doesn't say which article comments it had. */
+  newComments?: NewComment[];
+}
 
 /**
  * Makes the entries of the next round from the previous sub doc and the footnotes of the new draft. Sign-offs and sourcing
  * follow their sources, also when the BTL changed. What people did for a source that is gone, or that can't be found with certainty,
- * stays in the entry. Sub doc comments don't follow yet.
+ * stays in the entry. Sub doc comments follow what they are on.
  */
-export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Entry[]; deletedEarlier: number; round: number; warnings: string[]; previousWarnings: string[]; previous: Previous } {
+export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" | "otherComments">, subDoc: SubDoc): NextRound {
   const { record } = subDoc;
   const round = record.round + 1;
   const before = record.footnotes.filter((one) => !isDeleted(one));
@@ -35,11 +47,16 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
     currentSources(sources).flatMap((source): OldSource[] => {
       const rows = carryOver.splitRows(source);
       if (!rows) return [{ source, ...carryOver.contentOf(source) }];
-      return rows.map(({ start, end, isOwn, signOffs, ...row }) => ({
-        ...row,
-        signOffs: [...signOffs, ...JOBS.filter((job) => !signOffs.some((one) => one.job === job)).flatMap((job) => toSignOff(record.round, job, []))],
-        source: { ...source, ...slice(source, start, end), ...(!isOwn && { id: newIds.source() }) },
-      }));
+      return rows.map(({ start, end, isOwn, signOffs, content, ...row }) => {
+        const id = isOwn ? source.id : newIds.source();
+        const comments = isOwn ? content.comments : content.comments.map((one) => (one.on?.sourceId === source.id ? { ...one, on: { ...one.on, sourceId: id } } : one));
+        return {
+          ...row,
+          content: { ...content, comments },
+          signOffs: [...signOffs, ...JOBS.filter((job) => !signOffs.some((one) => one.job === job)).flatMap((job) => toSignOff(record.round, job, []))],
+          source: { ...source, ...slice(source, start, end), id },
+        };
+      });
     });
   const divided = before.map(({ sources }) => divide(sources));
   const { footnotes: compared, deleted } = compare(before.map((one, i) => ({ ...one, sources: divided[i]!.map(({ source }) => source) })), footnotes, record.round);
@@ -51,8 +68,8 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
     const { signOffs, content, added } = carryOver.contentOf(source);
     return { ...text, id: source.id, content: { ...content, mustCheckProof: stillToCheck(content, signOffs) }, signOffs: askAgain(signOffs, isChanged), added: carryRows(added, isChanged) };
   };
-  /** An old part's row also stays when it shows who had it, or when a copy of it needs its text. */
-  const isNeeded = (old: EntrySource) => hasSourcing(old) || carryOver.isUsed(old.id) || (old.signOffs ?? []).some(({ name, date }) => name || date);
+  /** An old part's row also stays when it shows who had it, when a comment is on it, or when a copy of it needs its text. */
+  const isNeeded = (old: EntrySource) => hasSourcing(old) || (old.content?.comments.length ?? 0) > 0 || carryOver.isUsed(old.id) || (old.signOffs ?? []).some(({ name, date }) => name || date);
   /** The sourcing for old parts of the BTL is for nobody to check again, and it is gone once someone placed all of it. */
   const carryOld = (sources: RecordedSource[]): EntrySource[] =>
     sources.flatMap((source) => {
@@ -82,6 +99,9 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
     const marksOf = (i: number) => [...old[i]!.content.marks.filter(({ field }) => field !== "BTL"), ...marksInPart(gone, parts, i)];
 
     const isKept = new Set(now.flatMap(({ previous }) => previous ?? []));
+    // The new text is the place for a comment on the ATL, full sentence or BTL from a row that has no source now.
+    const isOnText = ({ on }: CommentPlace) => on !== undefined && on.field !== "BTL part" && on.field !== "Meant";
+    const movedComments = now.length > 0 ? old.flatMap(({ content }, i) => (isKept.has(i) ? [] : content.comments.filter(isOnText))) : [];
     const toPlace = old
       .flatMap(({ source: { id, text, formats }, signOffs, content, added }, i): (EntrySource & { content: RowContent })[] => {
         if (isKept.has(i)) return [];
@@ -93,7 +113,7 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
           ...(removed.has(i) && { isRemoved: true as const }),
           ...(meant.has(i) && { meant: meant.get(i)! }),
           signOffs: signOffs.filter((one) => !shared.includes(one.job) || !lastAsked(signOffs, one.job).includes(one)),
-          content: { ...content, marks: marksOf(i), mustCheckProof: false },
+          content: { ...content, comments: now.length > 0 ? content.comments.filter((one) => !isOnText(one)) : content.comments, marks: marksOf(i), mustCheckProof: false },
           added: carryRows(added, false).map((row) => ({ ...row, content: { ...row.content, mustCheckProof: false } })),
         }];
       })
@@ -106,7 +126,11 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
     const prompt = isAnyToPlace ? EDITED_PROOF : (pointer ?? NO_PROOF);
     const rows = now.map(({ previous, isEdited, text, formats }, i): EntrySource => {
       const wholeMarks = i === 0 ? marks.filter(fits) : [];
-      if (previous === undefined) return { text, formats, id: newIds.source(), signOffs, content: { ...NO_CONTENT, prompt, marks: wholeMarks } };
+      if (previous === undefined) {
+        const id = newIds.source();
+        const own = i === 0 ? movedComments.map((one) => ({ ...one, on: { ...one.on!, sourceId: id } })) : [];
+        return { text, formats, id, signOffs, content: { ...NO_CONTENT, prompt, marks: wholeMarks, comments: own } };
+      }
       const { source, signOffs: own, content, added } = old[previous]!;
       // People can split a citation over rows. Only the rows whose own words changed have proof to check.
       const partOf = (row: RowContent) => row.parts.find(({ sourceId }) => sourceId === source.id);
@@ -125,6 +149,7 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
         signOffs: askAgain(own, true),
         content: {
           ...withNewPart(content),
+          comments: i === 0 ? [...content.comments, ...movedComments.map((one) => ({ ...one, on: { ...one.on!, sourceId: source.id } }))] : content.comments,
           marks: [...marksOf(previous).flatMap((mark) => (mark.field === "BTL part" ? keepMark(mark, source.text, text) : [mark])), ...wholeMarks],
           prompt: content.prompt === EDITED_PROOF && !isAnyToPlace ? NO_PROOF : content.prompt,
           mustCheckProof: mustCheck(content, [content, ...added.filter((row) => !isPart(row)).map((row) => row.content)]) || stillToCheck(content, own),
@@ -178,12 +203,19 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
     ...deleted.map(({ previous, change }) => carryDeleted(before[previous]!, change)),
     ...deletedEarlier,
   ];
+  const placed = placeAll(entries, otherComments);
+  carryOver.sortCommentsBy(placed);
+  const { comments } = carryOver.previous;
+  const found = matchComments(comments, placed);
+  placeAnswers(comments, found, record);
   const toPlace = current.filter(({ sources }) => sources.some(hasToBePlaced)).map((one) => headingParts(one)[0]);
+  const newComments = record.comments ? findNewComments(found) : found.placed.length === 0 ? [] : undefined;
   const warnings = [
     ...wrongFileWarnings(compared.map(({ change }) => change), deleted.length, record.round),
     ...(toPlace.length > 0 ? [`The BTL of these footnotes changed or may mean another source now, so someone has to move their earlier sourcing to the right source: ${toPlace.join(", ")}.`] : []),
+    ...(newComments ? [] : [`The tool can't tell which article comments are new, because the round ${record.round} sub doc doesn't say which ones it had. Look at all of them.`]),
   ];
-  return { entries, deletedEarlier: deletedEarlier.length, round, warnings, previousWarnings: carryOver.warnings(), previous: carryOver.previous };
+  return { entries, deletedEarlier: deletedEarlier.length, round, warnings, previousWarnings: carryOver.warnings(), previous: carryOver.previous, newComments };
 }
 
 /**

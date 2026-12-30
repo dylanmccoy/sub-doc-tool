@@ -8,6 +8,7 @@ import type { Label } from "./labels";
 import { LeadError } from "./lead-error";
 import { footnoteId, sourceId } from "./markers";
 import { nextRound } from "./next-round";
+import type { NewComment } from "./sub-doc-comments";
 import { readSubDoc } from "./sub-doc-reader";
 import { writeSubDoc, type SubDocSettings } from "./sub-doc-writer";
 
@@ -50,6 +51,8 @@ export interface CreateSubDocResult {
   deletedEarlier: number;
   /** How many of the other footnotes have each label. It is empty in round 1. */
   labels: Partial<Record<Label, number>>;
+  /** How many article comments and replies the index lists, which are or may be new or edited. */
+  newComments: number;
   /** Plain-language messages for the lead, with the {@link SettingsCheck.previousWarnings}. */
   warnings: string[];
   /** See {@link SettingsCheck}. */
@@ -61,13 +64,13 @@ export interface CreateSubDocResult {
  * should see first, belongs in prepare, so that checkSettings shows it too.
  */
 export function createSubDoc(input: CreateSubDocInput): CreateSubDocResult {
-  const { entries, otherComments, deletedEarlier, round, settings, warnings, problems, assignmentWarnings, previousWarnings, previous } = prepare(input);
+  const { entries, otherComments, deletedEarlier, round, settings, warnings, problems, assignmentWarnings, previousWarnings, previous, newComments } = prepare(input);
   if (problems.length > 0) throw new LeadError(problems.join("\n"));
   const labels: CreateSubDocResult["labels"] = {};
   // The ones deleted earlier come last.
   for (const { change } of entries.slice(0, entries.length - deletedEarlier)) if (change) labels[change.label] = (labels[change.label] ?? 0) + 1;
-  const subDoc = writeSubDoc(entries, settings, round, previous, otherComments);
-  return { subDoc, round, entryCount: entries.length, deletedEarlier, labels, warnings: [...previousWarnings, ...warnings], assignmentWarnings };
+  const subDoc = writeSubDoc(entries, settings, round, { previous, otherComments, newComments });
+  return { subDoc, round, entryCount: entries.length, deletedEarlier, labels, newComments: newComments?.length ?? 0, warnings: [...previousWarnings, ...warnings], assignmentWarnings };
 }
 
 /** Does the first half of createSubDoc, to show the lead what it would find while they fill in the settings. */
@@ -84,14 +87,16 @@ interface Prepared extends SettingsCheck {
   settings: SubDocSettings;
   warnings: string[];
   previous?: Previous;
+  newComments?: NewComment[];
 }
 
 function prepare({ draft, previousSubDoc, ...settings }: CreateSubDocInput): Prepared {
   // The sub doc is read first, so that a mix-up of the two files is explained by its own message.
   const previous = previousSubDoc && readSubDoc(previousSubDoc);
-  const { footnotes, otherComments, warnings } = readDraft(draft);
+  const read = readDraft(draft);
+  const { footnotes, otherComments, warnings } = read;
   if (!previous) return { ...firstRound(footnotes, settings), otherComments, warnings, previousWarnings: [] };
-  const next = nextRound(footnotes, previous);
+  const next = nextRound(read, previous);
   return { ...next, otherComments, settings: previous.record.settings, warnings: [...next.warnings, ...warnings], problems: [], assignmentWarnings: [] };
 }
 

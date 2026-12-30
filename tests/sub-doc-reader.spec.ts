@@ -38,6 +38,7 @@ test("a new sub doc gives back everything a later round needs", () => {
     toolVersion: version,
     round: 1,
     settings: { showFullSentence: false, customFields: ["Topic"] },
+    comments: [],
     footnotes: [
       {
         id: "f1",

@@ -140,12 +140,14 @@ function describe({ problems, assignmentWarnings }: Pick<SettingsCheck, "problem
 }
 
 /** What the new sub doc has, in a sentence. */
-function summarize({ round, entryCount, deletedEarlier, labels }: CreateSubDocResult): string {
+function summarize({ round, entryCount, deletedEarlier, labels, newComments }: CreateSubDocResult): string {
   const entries = entryCount === 1 ? "1 entry" : `${entryCount} entries`;
   if (round === 1) return `Sub doc created with ${entries}, one per numbered footnote.`;
   const counts = (Object.keys(LABEL_COLORS) as Label[]).flatMap((label) => (labels[label] ? [`${labels[label]} ${label}`] : []));
+  const comments = newComments === 1 ? "1 article comment or reply that is or may be new or edited" : `${newComments} article comments and replies that are or may be new or edited`;
+  const listed = newComments > 0 ? ` Its index lists ${comments}.` : "";
   if (deletedEarlier > 0) counts.push(`${deletedEarlier} deleted in an earlier round`);
-  return `Round ${round} sub doc created with ${entries}: ${counts.join(", ")}.`;
+  return `Round ${round} sub doc created with ${entries}: ${counts.join(", ")}.${listed}`;
 }
 
 const createButton = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
@@ -183,7 +185,7 @@ async function create(files: { draft: File; subDoc?: File }) {
     show(
       `${summarize(result)} Your browser is saving it as “${name}”. If you already have a file with that name, the new one ` +
         "usually gets a number.",
-      ...(files.subDoc ? ["It isn't ready for real use. Keep the current sub doc, because its sub doc comments aren't in the new one, and the sourcing of an edited footnote can be under “Deleted footnotes”."] : []),
+      ...(files.subDoc ? ["It isn't ready for real use. Keep the current sub doc, because the sourcing of an edited footnote can be under “Deleted footnotes”."] : []),
       ...result.warnings,
     );
   } catch (error) {

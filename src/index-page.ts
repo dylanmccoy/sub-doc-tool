@@ -1,11 +1,12 @@
 import type { Job } from "./assignments";
 import type { Bookmarks } from "./bookmarks";
 import { addedRowsOf, atlOrWhyNot, signOffsOf, type Entry } from "./entry";
-import { NAME_STYLE } from "./entry-fields";
+import { NAME_STYLE, OTHER_COMMENTS } from "./entry-fields";
 import { isDeleted, LABEL_COLORS } from "./labels";
 import { cell, formattedRuns, inches, labelRun, paragraph, run, styledRun, table } from "./markup";
 import { currentSources } from "./record";
 import { isDone, namesIn } from "./sign-offs";
+import { shorten, type NewComment } from "./sub-doc-comments";
 
 const about = (round: number) =>
   "Click a footnote number to go to its entry. If a click doesn't work, hold Ctrl, or Command on a Mac, while you click. " +
@@ -16,17 +17,21 @@ export const ROUND_SHOWN = /It shows round (\d+) as it was/;
 const NOT_READY =
   "Don't use this sub doc for real work yet, and keep the earlier sub docs. When this version of the tool isn't certain that a " +
   "footnote was edited, its old version is labeled Deleted and has the sourcing, and its new version is labeled New. When it " +
-  "isn't certain which source some sourcing belongs to, someone has to move it to the right one. The tool also doesn't carry over sub doc comments.";
+  "isn't certain which source some sourcing belongs to, someone has to move it to the right one.";
 /** Shown where there is nothing to say, so that a cell never looks forgotten. */
 export const NONE = "–";
 
-/** The front of a sub doc: who has work to do in this round, then every footnote with what changed. */
-export const writeIndex = (entries: Entry[], bookmarks: Bookmarks, round: number) =>
+/**
+ * The front of a sub doc: who has work to do in this round, which article comments are new, then every footnote with what changed. Without the
+ * comments, it leaves that part out. Null means that the tool can't tell which ones are new.
+ */
+export const writeIndex = (entries: Entry[], bookmarks: Bookmarks, round: number, newComments?: NewComment[] | null) =>
   paragraph(bookmarks.markIndex(run("Index", {})), "Heading2") +
   paragraph(run(about(round), {})) +
   (round > 1 ? paragraph(run(NOT_READY, {}), "NoProof") : "") +
   paragraph(run("Needs attention this round", {}), "Heading3") +
   needsAttention(entries, bookmarks, round) +
+  (newComments === undefined ? "" : paragraph(run("New article comments", {}), "Heading3") + listComments(newComments, entries, bookmarks, round)) +
   paragraph(run("All footnotes", {}), "Heading3") +
   allFootnotes(entries, bookmarks, round);
 
@@ -77,6 +82,27 @@ function needsAttention(entries: Entry[], bookmarks: Bookmarks, round: number): 
       { content: line(run(group.person || "Unassigned", { bold: true })) },
       { content: text(group.job) },
       { content: line([...group.entries].map((entry) => linkedNumber(entry, bookmarks)).join(run(", ", {}))) },
+    ]),
+  );
+}
+
+/** They are apart from the labels, because a comment changes nothing in the article. */
+function listComments(newComments: NewComment[] | null, entries: Entry[], bookmarks: Bookmarks, round: number): string {
+  if (!newComments) return text(`The tool can't tell which ones are new, because the round ${round - 1} sub doc doesn't say which ones it had. Look at all of them.`);
+  if (newComments.length === 0) return text(`None. The tool found no article comment or reply that is new, or that has other words than in round ${round - 1}.`);
+  const linkTo = (id: string) => entries.flatMap((entry) => (entry.id === id ? [linkedNumber(entry, bookmarks)] : []));
+  return indexTable(
+    [
+      { name: "FN", width: 1.6 },
+      { name: "What", width: 1.4 },
+      { name: "Who", width: 2 },
+      { name: "Comment", width: 8 },
+    ],
+    newComments.map(({ what, author, text: words, footnoteIds }) => [
+      { content: footnoteIds.length > 0 ? line(footnoteIds.flatMap(linkTo).join(run(", ", {}))) : text(`None. See “${OTHER_COMMENTS.title}”`) },
+      { content: text(what) },
+      { content: text(author || NONE) },
+      { content: text(shorten(words.replace(/\s+/g, " ").trim()) || NONE) },
     ]),
   );
 }

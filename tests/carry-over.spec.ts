@@ -243,14 +243,6 @@ test("tracked changes in a note are carried over as they look once they are acce
   expect(findDamage(subDoc)).toEqual([]);
 });
 
-test("the lead is told which entries have sub doc comments, because those aren't carried over", () => {
-  const comment = '<w:commentRangeStart w:id="0"/>' + t("Ask Ana") + '<w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r>';
-  const { subDoc, warnings } = next(editRow(round1(), 2, type("Notes", comment)), LAMPS, ICE, OILS);
-  expect(warnings).toEqual(["Sub doc comments aren't carried over. Look at the ones in the round 1 sub doc: FN 2."]);
-  expect(sourcesOf(subDoc, "FN 3 (was 2)")[0]!.fields.Notes).toEqual(["Ask Ana"]);
-  expect(findDamage(subDoc)).toEqual([]);
-});
-
 test("a style with the ID or name of one of the tool's doesn't replace it", () => {
   const own = '<w:style w:type="paragraph" w:styleId="ATL"><w:name w:val="Quote Block"/></w:style><w:style w:type="paragraph" w:styleId="Fld"><w:name w:val="ToFillIn2"/><w:basedOn w:val="ATL"/></w:style>';
   const styled1 = editPart(round1(), "word/styles.xml", (xml) => xml.replace('w:styleId="ATL"', 'w:styleId="ATL1"').replace("</w:styles>", `${own}</w:styles>`));

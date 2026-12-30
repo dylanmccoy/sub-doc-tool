@@ -14,6 +14,7 @@ import { findGoneSignOffs, type GoneSignOffs } from "./sign-off-lines";
 import { cellsIn, closest } from "./nested-rows";
 import { splitAtSemicolons } from "./sources";
 import { blocksIn, isToolLink, takeContent, trimBlanks } from "./sourcing";
+import { commentMarks, type PlacedComment, type SubDocComments } from "./sub-doc-comments";
 import { DRAWING, type Content, type StoredRow, type SubDoc, type SubDocRow } from "./sub-doc-reader";
 import { attr, childElements, elements, findW, isW, valOf, W, type WordFile } from "./word-file";
 import { wordsIn } from "./words";
@@ -27,6 +28,7 @@ export interface Previous {
   unplacedScreenshots: string[];
   /** The footnote whose entry each of people's own bookmarks is in, by its name in small letters. */
   bookmarked: Map<string, string>;
+  comments: SubDocComments;
 }
 
 type Around = Required<Pick<Entry, "added" | "above" | "below" | "screenshotsAround">>;
@@ -85,7 +87,7 @@ export class CarryOver {
 
   constructor(private readonly subDoc: SubDoc) {
     const { record, stored } = subDoc;
-    this.previous = { file: stored.file, footnoteIds: record.footnotes.map(({ id }) => id), unplaced: [], unplacedScreenshots: [], bookmarked: new Map() };
+    this.previous = { file: stored.file, footnoteIds: record.footnotes.map(({ id }) => id), unplaced: [], unplacedScreenshots: [], bookmarked: new Map(), comments: stored.comments };
     if (subDoc.isRecordLost) {
       this.keepEverything();
       return;
@@ -134,6 +136,13 @@ export class CarryOver {
       }
       this.place([copy], undefined, false, [block]);
     }
+  }
+
+  /** Without the record, only the new draft shows which comments came from the article. It also says more about the ones that an older version recorded. */
+  sortCommentsBy(placed: PlacedComment[]): void {
+    const { isOlder, entryOf } = this.previous.comments;
+    if (!isOlder && !this.subDoc.isRecordLost) return;
+    this.previous.comments = { ...this.subDoc.stored.commentsByDraft({ placed, entryOf }), entryOf: this.subDoc.isRecordLost ? new Map() : entryOf };
   }
 
   private findDamage(): void {
@@ -282,6 +291,7 @@ export class CarryOver {
     // The first table is the entry's, even if everything in it was cleared. People can put more tables below it.
     const own = new Set(withSources.length > 0 || !footnoteId ? withSources : tables.slice(0, 1));
 
+    for (const block of [start, ...blocks]) if (block) this.locateComments(block, footnoteId);
     if (start && added.has(start)) this.place([this.headingWords(start)], footnoteId, isCopy ?? false, [start]);
     const steps = blocks.flatMap((block): Step[] => (own.has(block) ? this.rowsIn(block).map(([element, stored]) => ({ block, row: { element, stored, own: ownOf(element, stored) } })) : [{ block }]));
     // Word joins the index's last table to the first entry's when nothing is left between them.
@@ -295,6 +305,7 @@ export class CarryOver {
     steps.forEach(({ block, row }, at) => {
       if (row?.own) {
         above = row.own;
+        this.locateComments(row.element, above.footnoteId);
         copiedFrom = undefined;
         this.rowNames.set(row.stored.row, this.nameOf(above.footnoteId));
         this.placeOf.set(row.stored.row, { footnoteId: above.footnoteId, isRow: true });
@@ -315,6 +326,7 @@ export class CarryOver {
         const names = belongsTo ? [this.nameOf(belongsTo)] : (owner.candidates ?? []).map((id) => this.nameOf(id));
         if (names.length > 0) this.rowNames.set(row.stored.row, names.join(" or "));
         if (belongsTo) this.placeOf.set(row.stored.row, { footnoteId: belongsTo, isRow: true });
+        if (belongsTo) this.locateComments(row.element, belongsTo);
         if (belongsTo) this.addRow(taken, belongsTo, copiedFrom ?? (above?.footnoteId === belongsTo ? above.sourceId : undefined));
         else {
           const inCells = childElements(row.element).flatMap(cellsIn).flatMap(blocksIn);
@@ -400,8 +412,18 @@ export class CarryOver {
     return around;
   }
 
+  /** Notes whose entry the comments on something are in. One in a table of the index is for the footnote on its line. */
+  private locateComments(root: Element, footnoteId: string | undefined): void {
+    for (const { el, id } of commentMarks(root)) {
+      const owner = footnoteId ?? this.linkedFrom(el);
+      if (owner) this.previous.comments.entryOf.set(id, owner);
+      else this.previous.comments.entryOf.delete(id);
+    }
+  }
+
   /** Puts blocks in the entry of a footnote, or with the unplaced things. */
   private place(blocks: Element[], footnoteId: string | undefined, isBelow: boolean, storedIn = blocks): void {
+    storedIn.forEach((block) => this.locateComments(block, footnoteId));
     if (blocks.every(isBlank)) return;
     const { rows } = this.subDoc.stored;
     for (const el of storedIn.flatMap((block) => [block, ...elements(block, "tr")])) if (rows.has(el)) this.placeOf.set(rows.get(el)!.row, { footnoteId, isRow: false });
@@ -442,12 +464,17 @@ export class CarryOver {
     return isFound || !wordsOf(copy) ? copy : explain(copy, `Someone changed this heading in round ${record.round}: `);
   }
 
-  /** Something in a table of the index goes to the entry that its row links to. */
-  private placeFromIndex(paragraph: Element): void {
-    let row: Element | null = paragraph;
+  /** The one footnote that the row of something in a table of the index links to. */
+  private linkedFrom(el: Element): string | undefined {
+    let row: Element | null = el;
     while (row && !isW(row, "tr")) row = row.parentNode as Element | null;
     const linked = new Set(row ? elements(row, "hyperlink").flatMap((link) => ENTRY_BOOKMARK.exec(attr(link, "anchor") ?? "")?.[1] ?? []) : []);
-    const footnoteId = linked.size === 1 ? this.previous.footnoteIds[Number([...linked][0]) - 1] : undefined;
+    return linked.size === 1 ? this.previous.footnoteIds[Number([...linked][0]) - 1] : undefined;
+  }
+
+  /** Something in a table of the index goes to the entry that its row links to. */
+  private placeFromIndex(paragraph: Element): void {
+    const footnoteId = this.linkedFrom(paragraph);
     const copy = withoutSettings(paragraph);
     // What the tool shows in an empty cell of the index.
     if (wordsOf(copy).startsWith(NONE)) cutWords(copy, 0, wordsOf(copy).length - wordsOf(copy).slice(NONE.length).trimStart().length);
@@ -503,6 +530,7 @@ export class CarryOver {
           ...content,
           parts: content.parts.filter(({ sourceId }) => sourceId !== source.id),
           marks: content.marks.map((mark) => (mark.field === "BTL part" ? { ...mark, start: mark.start - start } : mark)),
+          comments: content.comments.map((one) => (one.on?.field === "BTL part" && one.on.sourceId === source.id ? { ...one, on: { ...one.on, start: one.on.start - start } } : one)),
         },
       }));
   }
@@ -578,19 +606,22 @@ export class CarryOver {
           `some may be missing or out of date: ${inOrder(this.unclear)}.`,
       );
     }
-    if (this.previous.unplaced.length > 0) {
+    const { started, answers, entryOf } = this.previous.comments;
+    if (this.previous.unplaced.length > 0 || [...started.keys()].some((id) => !entryOf.has(id))) {
       warnings.push("The tool can't tell where some things belong. They go under “Unplaced” at the end of the new sub doc, and someone has to move them to their entries.");
     }
     if (stored.pageWords.length > 0) {
       warnings.push(`Words in the header or footer of the round ${record.round} sub doc's pages aren't carried over: ${stored.pageWords.map((words) => `“${words}”`).join(", ")}.`);
     }
-    if (stored.commentedHeadings.length > 0) {
-      const names = inOrder(new Set(stored.commentedHeadings.map(nameIn)));
+    if (this.subDoc.isRecordLost && (answers.length > 0 || [...started.values()].some(({ isExplained }) => !isExplained))) {
       warnings.push(
-        this.subDoc.isRecordLost
-          ? `Comments in the round ${record.round} sub doc aren't carried over, and the tool can't tell which ones came from the article. The ones in the new draft are copied from there. Look at the others: ${names}.`
-          : `Sub doc comments aren't carried over. Look at the ones in the round ${record.round} sub doc: ${names}.`,
+        `The tool can't tell which comments in the round ${record.round} sub doc came from the article. It leaves out the ones that it recognizes in the new draft. The others ` +
+          "are kept, also if they were edited or deleted in the article since then. Look for them under “Unplaced” and below the article comments.",
       );
+    }
+    const written = [...[...started.values()].flatMap(({ thread }) => thread), ...answers.flatMap((one) => one.answers)];
+    if (written.some(({ hasPicture }) => hasPicture)) {
+      warnings.push(`A picture in a sub doc comment from round ${record.round} isn't carried over. The comment says “[image]” there.`);
     }
     return warnings;
   }

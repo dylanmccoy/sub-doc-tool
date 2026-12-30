@@ -1,12 +1,12 @@
 import type { Element } from "@xmldom/xmldom";
 import { strToU8, zipSync } from "fflate";
 import { version } from "../package.json";
-import { Bookmarks, runsWithAnchors } from "./bookmarks";
+import { Bookmarks, runsWithAnchors, type Anchor } from "./bookmarks";
 import { CarriedFile } from "./carried-file";
 import type { Previous } from "./carry-over";
 import type { OtherThread } from "./comment-places";
 import { WrittenComments } from "./comment-writer";
-import { addedRowsOf, hasSourcing, NO_CONTENT, notesOf, signOffsOf, type AddedRow, type Entry, type EntrySource, type PartOfBtl, type RowContent } from "./entry";
+import { addedRowsOf, hasSourcing, NO_CONTENT, notesOf, signOffsOf, type AddedRow, type CommentPlace, type Entry, type EntrySource, type PartOfBtl, type RowContent } from "./entry";
 import { BACK_TO_INDEX, CHECK_PROOF, DELETED, deletedPrompt, GAP, HEADING_GAP, headingParts, MISSING_PROOF, NAME_STYLE, NEW_PROOF, NO_PROOF, NOT_CITED, NOTES, NOTHING_TO_PLACE, OTHER_COMMENTS, PROMPTS, SIGN_OFF_HEADER, TO_PLACE, toolFields, UNPLACED, type ToolField } from "./entry-fields";
 import { slice, type FormattedText } from "./formatted-text";
 import { writeIndex } from "./index-page";
@@ -16,6 +16,7 @@ import { headingBookmark, markerNames, type SourceIds } from "./markers";
 import { cell, escape, inches, labelRun, paragraph, run, styledRun, table } from "./markup";
 import { currentSources, newRecord, RECORD_NAMESPACE, recordToXml, type RecordedFootnote, type RecordedSource } from "./record";
 import { fingerprint, type Screenshot } from "./screenshots";
+import { placeInLine, type NewComment } from "./sub-doc-comments";
 import { DONE, isDone, NOT_DONE, namesIn, type SignOff } from "./sign-offs";
 import { W } from "./word-file";
 
@@ -147,15 +148,23 @@ interface Makers {
 /** Every row of an entry, with what people put in it and around it. */
 function entry(one: Entry, round: number, { showFullSentence = true, customFields = [] }: SubDocSettings, { controls, pictures, bookmarks, comments, carried, entries }: Makers): string {
   const copy = (elements: Element[] = []) => (elements.length > 0 ? carried!.blocks(elements) : "");
-  const toolFieldsOf = (from: Entry, i: number, { marks, parts }: RowContent, marker?: Marker, only?: string[]) => {
+  const toolFieldsOf = (from: Entry, i: number, { marks, parts }: RowContent, places: CommentPlace[], marker?: Marker, only?: string[]) => {
     const part = parts.find(({ sourceId }) => sourceId === from.sources[i]!.id);
     const fields = toolFields(from, from.sources, i, showFullSentence).filter(({ key }) => !only || only.includes(key));
     const showsSentence = fields.some(({ key }) => key === "Full sentence");
+    // A comment on something that the row doesn't show goes on its first field.
+    const placesIn = (key: string) => places.filter(({ on }) => (fields.find((one) => one.key === on?.field && on.sourceId === from.sources[i]!.id) ?? fields[0])?.key === key);
     // The ATL is in every row, and people can copy a row, but one copy of a comment is enough.
     const anchorsIn = (key: ToolField["key"], { text }: FormattedText) => (marker && i === 0 ? comments.anchorsIn(from, key, text.length, showsSentence) : []);
     const shorten = (key: string, content: FormattedText) =>
       key === "BTL part" && part && content.text.startsWith(part.words, part.start) ? shortened(content, part) : content;
-    return fields.map(({ key, name, content, style }, at) => field(name, bookmarks.linkedLines(shorten(key, addMarks(content, marks.filter((mark) => mark.field === key))), isDeleted(from) || ((key === "BTL part" || key === "Meant") && from.sources[i]!.oldPart !== undefined), anchorsIn(key, content)), style, at === fields.length - 1 ? marker : undefined)).join("");
+    return fields.map(({ key, name, content, style }, at) => {
+      const shown = shorten(key, addMarks(content, marks.filter((mark) => mark.field === key)));
+      const isOld = isDeleted(from) || ((key === "BTL part" || key === "Meant") && from.sources[i]!.oldPart !== undefined);
+      const slot = marker && i === 0 && at === 0 ? comments.slot(from.id, shown.text.length) : [];
+      const anchors = [...anchorsIn(key, content), ...comments.startedIn(placesIn(key), key, shown.text), ...slot];
+      return field(name, bookmarks.linkedLines(shown, isOld, anchors), style, at === fields.length - 1 ? marker : undefined);
+    }).join("");
   };
   /** Rows that people added only have the fields they had before. */
   const peoplesField = (name: string, { fields }: RowContent, isAdded: boolean) => {
@@ -164,10 +173,9 @@ function entry(one: Entry, round: number, { showFullSentence = true, customField
     return isAdded && !fields.has(name) ? "" : field(name, undefined, "ToFillIn");
   };
   const widths = sideWidths(one);
-  const row = (toolPart: string, signOffs: SignOff[], content: RowContent, { isAdded = false, oldPrompt = "", screenshots = "" }) => {
+  const row = (toolPart: (left: CommentPlace[]) => string, signOffs: SignOff[], content: RowContent, { isAdded = false, oldPrompt = "", screenshots = "" }) => {
     const oddLines = content.oddLines.length > 0 ? carried!.rows(content.oddLines) : "";
-    const left =
-      toolPart +
+    const people =
       copy(content.aboveSignOffs) +
       (signOffs.length > 0 || oddLines ? signOffTable(signOffs, controls, oddLines) : "") +
       copy(content.belowSignOffs) +
@@ -176,25 +184,29 @@ function entry(one: Entry, round: number, { showFullSentence = true, customField
     // Nobody has to paste a screenshot in a row for an old part, but its own row can be missing.
     const prompts = oldPrompt ? [oldPrompt, prompt === MISSING_PROOF && prompt] : [content.mustCheckProof && !isDeleted(one) && CHECK_PROOF, prompt];
     const right = prompts.map((words) => (words ? paragraph(run(words, {}), "NoProof") : "")).join("") + screenshots + copy(content.rightSide);
+    // What people put in the row takes its comments along. The tool's fields have the others.
+    const left = toolPart(content.comments.filter(({ id }) => comments.isWaiting(id))) + people;
     const cells = [left, right].map((side, i) => cell(widths[i]!, endWithParagraph(side), carried?.background(content.backgrounds[i])));
     return `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cells.join("")}</w:tr>`;
   };
   const addedRow = ({ content, signOffs, shown }: AddedRow, oldPrompt = "") => {
-    const toolPart = shown.map(({ sourceId, fields }) => {
-      for (const from of entries) {
-        const i = from.sources.findIndex(({ id }) => id === sourceId);
-        if (i >= 0) return toolFieldsOf(from, i, content, undefined, fields);
-      }
-      return "";
-    });
-    return row(toolPart.join(""), signOffs, content, { isAdded: true, oldPrompt });
+    const toolPart = (left: CommentPlace[]) =>
+      shown.map(({ sourceId, fields }, at) => {
+        const places = left.filter(({ on }) => Math.max(shown.findIndex((one) => one.sourceId === on?.sourceId), 0) === at);
+        for (const from of entries) {
+          const i = from.sources.findIndex(({ id }) => id === sourceId);
+          if (i >= 0) return toolFieldsOf(from, i, content, places, undefined, fields);
+        }
+        return "";
+      }).join("");
+    return row(toolPart, signOffs, content, { isAdded: true, oldPrompt });
   };
   const rows = one.sources.flatMap((source, i) => {
     const marker = controls.marker({ footnoteId: one.id, sourceId: source.id });
     const screenshots = source.screenshots?.map((screenshot) => paragraph(pictures.show(screenshot))).join("");
     const nothing = { ...NO_CONTENT, prompt: screenshots ? undefined : one.change?.label === "New" ? NEW_PROOF : NO_PROOF };
     const oldPrompt = source.oldPart === undefined || isDeleted(one) ? "" : !hasSourcing(source) ? NOTHING_TO_PLACE : source.isRemoved ? NOT_CITED : TO_PLACE;
-    const own = row(toolFieldsOf(one, i, source.content ?? NO_CONTENT, marker), signOffsOf(one, source, round), source.content ?? nothing, { screenshots, oldPrompt });
+    const own = row((left) => toolFieldsOf(one, i, source.content ?? NO_CONTENT, left, marker), signOffsOf(one, source, round), source.content ?? nothing, { screenshots, oldPrompt });
     return [own, ...(source.added ?? []).map((other) => addedRow(other, other.shown.some(({ sourceId }) => sourceId === source.id) ? oldPrompt : ""))];
   });
   const below = copy(one.below);
@@ -287,29 +299,41 @@ const footnoteRecord = (entry: Entry): RecordedFootnote => {
   };
 };
 
+interface MoreToWrite {
+  previous?: Previous;
+  otherComments?: OtherThread[];
+  /** For the index of a later round. Nothing if the previous sub doc doesn't say which article comments it had. */
+  newComments?: NewComment[];
+}
+
 /**
  * Writes a Word sub doc with one entry per footnote, each on its own page, and in it one row per source. Deleted footnotes
  * go in a section at the end, so they must come last. What people put in the previous sub doc is copied from there. The article
  * comments that aren't in any entry have a section of their own.
  */
-export function writeSubDoc(entries: Entry[], settings: SubDocSettings = {}, round = 1, previous?: Previous, otherComments: OtherThread[] = []): Uint8Array {
+export function writeSubDoc(entries: Entry[], settings: SubDocSettings = {}, round = 1, { previous, otherComments = [], newComments }: MoreToWrite = {}): Uint8Array {
   const { showFullSentence = true, customFields = [] } = settings;
   const bookmarks = new Bookmarks(entries);
   const controls = new Controls(bookmarks);
   const pictures = new Pictures();
-  const comments = new WrittenComments(entries, otherComments);
-  const carried = previous && new CarriedFile(previous, bookmarks, controls.newId, styles, ROOT);
+  const comments = new WrittenComments(entries, otherComments, previous?.comments, round - 1);
+  const carried = previous && new CarriedFile(previous, bookmarks, controls.newId, styles, ROOT, comments);
   const write = (some: Entry[]) => some.map((one) => entry(one, round, settings, { controls, pictures, bookmarks, comments, carried, entries })).join("");
   const section = ({ title, about }: { title: string; about: string }) => paragraph(run(title, {}), "Heading2") + paragraph(run(about, {}));
   const deleted = entries.filter(isDeleted);
-  const otherComment = ({ thread, line, on, note }: OtherThread) =>
-    paragraph(runsWithAnchors({ text: line, formats: [] }, 0, line.length, comments.anchors(thread, on, line.length, note)));
-  const body =
-    writeIndex(entries, bookmarks, round) +
+  const commentedLine = (line: string, anchors: Anchor[]) => paragraph(runsWithAnchors({ text: line, formats: [] }, 0, line.length, anchors));
+  // Null says that the tool can't tell.
+  const listed = round > 1 ? (newComments ?? null) : undefined;
+  const written =
+    writeIndex(entries, bookmarks, round, listed) +
     write(entries.filter((one) => !isDeleted(one))) +
     (deleted.length > 0 ? section(DELETED) + write(deleted) : "") +
-    (otherComments.length > 0 ? section(OTHER_COMMENTS) + otherComments.map(otherComment).join("") : "") +
-    (previous?.unplaced.length ? section(UNPLACED) + carried!.blocks(previous.unplaced) : "");
+    (otherComments.length > 0 ? section(OTHER_COMMENTS) + otherComments.map((one) => commentedLine(one.line, comments.anchors(one, placeInLine(one), one.on, one.line.length))).join("") : "");
+  const copied = previous?.unplaced.length ? carried!.blocks(previous.unplaced) : "";
+  // Only now is it certain which comments have no other place.
+  const inEntries = comments.fillSlots(written);
+  const unplaced = copied + comments.unplaced().map(({ line, anchors }) => commentedLine(line, anchors)).join("");
+  const body = inEntries + (unplaced ? section(UNPLACED) + unplaced : "");
   // The links come first, because they are what copies the files.
   const carriedLinks = carried?.relationships ?? "";
   const { defaults, overrides } = contentTypes(carried);
@@ -318,7 +342,9 @@ export function writeSubDoc(entries: Entry[], settings: SubDocSettings = {}, rou
     settings: { showFullSentence, customFields },
     footnotes: entries.map(footnoteRecord),
     ...(previous?.unplacedScreenshots.length && { unplacedScreenshots: previous.unplacedScreenshots }),
-    ...(comments.record.length > 0 && { comments: comments.record }),
+    comments: comments.record,
+    ...(comments.carried.length > 0 && { carriedComments: comments.carried }),
+    ...(listed !== undefined && { newComments: listed }),
     ...(otherComments.length > 0 && { otherCommentLines: otherComments.map(({ line }) => line) }),
   }, entries.some((one) => [...one.sources, ...addedRowsOf(one)].some(({ content }) => content?.mustCheckProof)));
   const commentParts = comments.parts();

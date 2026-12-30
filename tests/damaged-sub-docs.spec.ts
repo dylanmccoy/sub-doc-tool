@@ -8,6 +8,7 @@ import { readSubDoc } from "../src/sub-doc-reader";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
 import { gone, tracked } from "./fixtures/tracked-shapes";
 import { addComments, commentEnd, commentStart } from "./known-answer/comments";
+import { CommentedFile, tidyComments } from "./support/comment-in-word";
 import { both, editRow, picture, prove, ROW, screenshots, sign, type } from "./support/edit-rows";
 import { editBody, editEntries, editPart } from "./support/edit-word";
 import { readShownComments } from "./support/read-comments";
@@ -148,8 +149,7 @@ const WARNINGS = {
   lostSignOffs: /^These sign-offs were in rows that someone added, and are gone\. (.*)\. They won't/,
   signOffs: /^The tool wasn't certain about every sign-off .* out of date: (.*)\.$/,
   unplaced: /^The tool can't tell where some things belong\. (They)/,
-  comments: /^Sub doc comments aren't carried over\. Look at .*: (.*)\.$/,
-  lostComments: /^Comments in the round \d+ sub doc aren't carried over, and .*: (.*)\.$/,
+  lostComments: /^(The tool can't tell) which comments in the round \d+ sub doc came from the article\./,
   lost: /^The information that this tool stores in a sub doc is (missing or damaged)/,
   newer: /^This sub doc was made with a newer version of the tool \((.*?)\)/,
 };
@@ -1662,20 +1662,131 @@ test.describe("the comments that the tool writes aren't damage", () => {
     });
   }
 
-  test("a comment that someone made is still reported, by its own entry", () => {
-    const more = editPart(worked, "word/comments.xml", (xml) => xml.replace("</w:comments>", '<w:comment w:id="99" w:author="Ana"><w:p w14:paraId="40000001"><w:r><w:t>Done.</w:t></w:r></w:p></w:comment>$&'));
-    const mine = editEntries(more, nth(2, (row) => row.replace("note 3", 'note 3</w:t></w:r><w:r><w:commentReference w:id="99"/></w:r><w:r><w:t>')));
-    expect(damageOf(editEntries(mine, without("FN 2")))).toEqual({ headings: "FN 2", comments: "FN 2" });
-  });
+  /** Answers to every article comment and note, and a comment of their own on every note that people typed. */
+  const answered = (() => {
+    const file = new CommentedFile(worked);
+    const marks = Array.from(file.document.getElementsByTagNameNS(W, "commentReference"));
+    marks.forEach((mark, i) => file.answer(mark, { text: `Answer ${i}` }));
+    for (const i of [1, 2, 3, 4]) file.sayOn(file.find("r", `note ${i}`), { text: `Mine ${i}` });
+    return file.save();
+  })();
+  const mineIn = (subDoc: Uint8Array) => readShownComments(subDoc).flatMap(({ entry, author, text, replyTo }) => (author === "Ana Lark" ? [[text.join(), replyTo ?? "", entry].join(" | ")] : []));
+
+  for (const [name, [edit]] of Object.entries(cases)) {
+    if (name.includes("other comments") && !name.includes("wrote")) continue; // Deleting those deletes the answers too.
+    test(`what people wrote in comments is kept once when ${name}`, () => {
+      const before = mineIn(answered);
+      const damaged = tidyComments(editEntries(answered, edit));
+      // A row that was emptied has none of its comments any more.
+      const left = readTexts(damaged);
+      const third = again(damaged).subDoc;
+      const fourth = again(third).subDoc;
+      const fifth = again(fourth).subDoc;
+      for (const subDoc of [third, fourth, fifth]) {
+        expect(readTexts(subDoc)).toEqual(left);
+        expect(mineIn(subDoc).filter((one) => !before.includes(one))).toEqual([]);
+        expect(readShownComments(subDoc).filter(({ author }) => author.startsWith("Editor"))).toHaveLength(shown.filter(({ author }) => author.startsWith("Editor")).length);
+      }
+    });
+  }
 
   test("the information that the tool stores is missing", () => {
-    for (const lost of [withoutPart(worked), editPart(worked, RECORD, (xml) => xml.replace('"comments":[', '"comments":[7,'))]) {
+    const broken = (from: string, to: string) => editPart(worked, RECORD, (xml) => xml.replace(from, to));
+    for (const lost of [
+      withoutPart(worked),
+      broken('"comments":[', '"comments":[7,'),
+      broken('"comments":[', '"carriedComments":[7],"comments":[',),
+      broken('"comments":[{', '"comments":[{"id":"1","from":"article","symbols":[7]},{'),
+      broken('"comments":[{', '"comments":[{"id":"1","from":"article","symbols":"bad"},{'),
+      broken('"comments":[{', '"comments":[{"id":"1","from":"article","text":7},{'),
+      broken('"comments":[{', '"comments":[{"id":"1","from":"article","articleIds":[7]},{'),
+      broken('"comments":[{', '"comments":[{"id":"1","from":"article","place":7},{'),
+      broken('"comments":[{', '"comments":[{"id":"1","from":"article","author":7},{'),
+      broken('"comments":[{', '"comments":[{"id":"1","from":"article","number":"1"},{'),
+    ]) {
       const { subDoc } = again(lost);
-      expect(damageOf(lost)).toEqual({ lost: "missing or damaged", unplaced: "They", lostComments: "FN 1, FN 2, FN 3, text outside the entries" });
+      expect(damageOf(lost)).toEqual({ lost: "missing or damaged", unplaced: "They" });
       expect(missing(seen(lost), seen(subDoc))).toEqual([]);
       // The new draft has them, and what is unplaced has none.
       expect(readShownComments(subDoc)).toEqual(shown);
       expectWhole(subDoc);
+    }
+  });
+
+  test("what people wrote in comments is kept once when the information that the tool stores is missing", () => {
+    const lost = withoutPart(answered);
+    expect(damageOf(lost)).toEqual({ lost: "missing or damaged", unplaced: "They", lostComments: "The tool can't tell" });
+    const third = again(lost).subDoc;
+    const isEditors = ({ author }: { author: string }) => author.startsWith("Editor");
+    for (const subDoc of [third, again(third).subDoc]) {
+      expect(readTexts(subDoc)).toEqual(readTexts(answered));
+      // Each article comment is there once, with its own answer.
+      const all = readShownComments(subDoc);
+      expect(all.filter(isEditors)).toHaveLength(shown.filter(isEditors).length);
+      const answersIn = (some: ReturnType<typeof readShownComments>) => some.flatMap(({ text, replyTo }) => (replyTo?.startsWith("Comment") ? [`${replyTo}: ${text.join()}`] : [])).sort();
+      expect(answersIn(all)).toEqual(answersIn(readShownComments(answered)));
+      expect(all.filter(({ text }) => /^Mine/.test(text.join())).map(({ entry }) => entry)).toEqual(["Unplaced", "Unplaced", "Unplaced", "Unplaced"]);
+    }
+    // The article has other words for one now, so the old ones are kept too.
+    const edited = createSubDoc({ draft: editPart(draft, "word/comments.xml", (xml) => xml.replace("Comment 3", "Comment 3, edited")), previousSubDoc: lost }).subDoc;
+    expect(readShownComments(edited).filter(({ text }) => text.join().startsWith("Comment 3")).map(({ entry, text }) => [entry, text.join()])).toEqual([["FN 1", "Comment 3, edited"], ["Unplaced", "Comment 3"]]);
+    expect(readTexts(edited)).toEqual(readTexts(answered));
+  });
+});
+
+/** What people wrote in the comments of a file, in the order of the alphabet. */
+function readTexts(subDoc: Uint8Array): string[] {
+  const document = new DOMParser().parseFromString(strFromU8(unzipSync(subDoc)["word/comments.xml"]!), "text/xml");
+  return Array.from(document.getElementsByTagNameNS(W, "comment")).flatMap((one) => (one.getAttributeNS(W, "author") === "Ana Lark" ? [Array.from(one.getElementsByTagNameNS(W, "t"), (el) => el.textContent).join("")] : [])).sort();
+}
+
+test.describe("no comment that people made is lost or there twice", () => {
+  /** On the ATL, the note, a name in the sign-offs and the picture of every row, with a reply. */
+  const commented = (subDoc: Uint8Array) => {
+    const file = new CommentedFile(subDoc);
+    let row = 0;
+    for (const tr of Array.from(file.document.getElementsByTagNameNS(W, "tr"))) {
+      const runs = Array.from(tr.getElementsByTagNameNS(W, "r"));
+      const isOuter = runs.length > 0 && Array.from(tr.getElementsByTagNameNS(W, "tag")).some((el) => /^sd:/.test(el.getAttributeNS(W, "val")!));
+      if (!isOuter) continue;
+      const wordsIn = (el: Element) => Array.from(el.getElementsByTagNameNS(W, "t"), (one) => one.textContent).join("");
+      const on = { ATL: runs[1], note: runs.find((one) => /^note \d+$/.test(wordsIn(one))), name: runs.find((one) => WHO.includes(wordsIn(one))), picture: runs.find((one) => one.getElementsByTagNameNS("*", "drawing").length > 0) };
+      for (const [what, run] of Object.entries(on)) if (run) file.sayOn(run, { text: `${what} of row ${row}` });
+      row += 1;
+    }
+    for (let i = 0; i < row; i++) file.say({ text: `Reply in row ${i}`, replyTo: `ATL of row ${i}` });
+    return file.save();
+  };
+  const [WORKED_COMMENTED, OLD_PARTS_COMMENTED] = [commented(WORKED), commented(WITH_OLD_PARTS)];
+  const expectKept = (damaged: Uint8Array, drafts: string[][], name = "") => {
+    const before = readTexts(damaged);
+    let subDoc = damaged;
+    for (const draft of [...drafts, drafts.at(-1)!]) {
+      subDoc = next(subDoc, ...draft).subDoc;
+      expect([name, readTexts(subDoc)]).toEqual([name, before]);
+      // This also checks that each has one place.
+      readShownComments(subDoc);
+    }
+  };
+
+  for (const [name, { edit }] of Object.entries(CASES)) {
+    test(name, () => {
+      const damaged = tidyComments(editEntries(WORKED_COMMENTED, edit));
+      expect(readTexts(damaged).length).toBeGreaterThan(5);
+      expectKept(damaged, DRAFTS);
+      const places = new Map(readShownComments(next(damaged, ...DRAFTS[0]!).subDoc).map(({ text, entry }) => [text.join(), entry]));
+      // Where nothing was copied or lost its markers, each is still in its entry.
+      if (name === "a heading was deleted" || name === "an entry was moved") {
+        expect(["note of row 1", "note of row 2", "ATL of row 2", "name of row 2", "Reply in row 2", "ATL of row 3"].map((one) => places.get(one))).toEqual(["FN 1", "FN 2", "FN 2", "FN 2", "FN 2", "FN 3"]);
+      }
+    });
+  }
+
+  test("whatever people paste", () => {
+    for (let seed = 1; seed <= 60; seed++) {
+      const isOld = seed % 2 === 0;
+      const { damaged, done } = pasteAtRandom(isOld ? OLD_PARTS_COMMENTED : WORKED_COMMENTED, seed, 1 + (seed % 3));
+      expectKept(tidyComments(damaged), isOld ? AFTER_OLD_PARTS : DRAFTS, done);
     }
   });
 });

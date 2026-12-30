@@ -178,7 +178,7 @@ test("a comment follows moved words to another footnote's entry", () => {
     const both = [comment(1, "Comment 1"), comment(2, "Comment 1")].slice(0, comments);
     const { subDoc, shown } = make(draftWith(body, undefined, both));
     expect(brief(shown)).toEqual(moved);
-    expect(readSubDoc(subDoc).record.comments![0]).toEqual({ id: shown[0]!.durableId, from: "article", articleIds: comments === 2 ? ["10000002", "10000001"] : ["10000001"] });
+    expect(readSubDoc(subDoc).record.comments![0]).toMatchObject({ id: shown[0]!.durableId, from: "article", articleIds: comments === 2 ? ["10000002", "10000001"] : ["10000001"] });
   }
 });
 
@@ -626,7 +626,7 @@ test("symbols in a comment are kept", () => {
   expect(strFromU8(unzipSync(subDoc)["word/comments.xml"]!)).toContain('Ask </w:t></w:r><w:r><w:sym w:font="Wingdings" w:char="F0E0"/></w:r>');
 });
 
-test("three rounds have each comment once, and only the comments that people made are reported as left behind", () => {
+test("three rounds have each comment once, and an answer from the sub doc is kept", () => {
   const draft = draftWith(p(t("Lamps "), on(1, tracked("del", gone("almost ")), t("always")), t(" glow."), fn(1)) + p(t("Oil burns."), fn(2)), { 1: "See Lamp v. Oil, 12 U.S. 34 (1804); Wick v. Glass, 13 U.S. 5 (1805).", 2: "Two." });
   const one = createSubDoc({ draft });
   const typed = editEntries(one.subDoc, (xml) => xml.replace(/(Notes<\/w:t><\/w:r><w:r><w:t xml:space="preserve"> {2})/, "$1My note."));
@@ -643,7 +643,10 @@ test("three rounds have each comment once, and only the comments that people mad
   // Someone answers the article comment in the sub doc.
   const reply = '<w:comment w:id="99" w:author="Ana"><w:p w14:paraId="40000001"><w:r><w:t>Done.</w:t></w:r></w:p></w:comment>';
   const answered = editPart(editBody(two.subDoc, (xml) => xml.replace(/<w:commentRangeEnd /, '<w:r><w:commentReference w:id="99"/></w:r>$&')), "word/comments.xml", (xml) => xml.replace("</w:comments>", `${reply}$&`));
-  expect(createSubDoc({ draft, previousSubDoc: answered }).warnings).toContain("Sub doc comments aren't carried over. Look at the ones in the round 2 sub doc: FN 1.");
+  expect(createSubDoc({ draft, previousSubDoc: answered }).warnings.join()).not.toContain("comment");
+  // Without the parts that Word keeps replies in, it is a comment of its own.
+  const kept = readShownComments(createSubDoc({ draft, previousSubDoc: answered }).subDoc).filter(({ author }) => author === "Ana");
+  expect(brief(kept)).toEqual([["FN 1 ATL: Lamps always glow.", "Done."]]);
 });
 
 test("when a BTL changed, its comments are on the new text only, and none is in the rows for the old one", () => {
@@ -712,9 +715,10 @@ test("the tool's note is a comment of its own, without a date, and is resolved w
   expect(shown[0]).toMatchObject({ author: "Editor A", text: ["Why?"], date: "2026-01-05T10:00:00Z", resolved: true, durableId: "10000001" });
   expect(shown[1]).toMatchObject({ author: "sub-doc-tool", date: null, resolved: true });
   expect(shown[1]!.replyTo).toBeUndefined();
+  const place = { footnoteId: "f1", field: "ATL", start: 0, words: "lamps" };
   expect(readSubDoc(subDoc).record.comments).toEqual([
-    { id: "10000001", from: "article", articleIds: ["10000001"] },
-    { id: shown[1]!.durableId, from: "tool" },
+    { id: "10000001", from: "article", articleIds: ["10000001"], number: 1, author: "Editor A", date: "2026-01-05T10:00:00Z", text: "Why?", place },
+    { id: shown[1]!.durableId, from: "tool", about: "10000001", author: "sub-doc-tool", text: shown[1]!.text.join("\n").replaceAll("~~", ""), place },
   ]);
 });
 
@@ -1028,7 +1032,7 @@ test("comments leave the text, the stored record of the article and the labels o
   expect(readBack(subDoc)[0]!.fields).toMatchObject({ ATL: ["Lamps glow often"], "Full sentence": ["Lamps glow often at night."] });
   const { comments, ...record } = readSubDoc(subDoc).record;
   expect(comments).toHaveLength(1);
-  expect(record).toEqual(readSubDoc(plain.subDoc).record);
+  expect({ ...record, comments: [] }).toEqual(readSubDoc(plain.subDoc).record);
 
   const draft = draftWith(body(on(1, t("glow"))), undefined, [comment(1, "Comment 1"), comment(2, "New reply", { replyTo: "10000001" })]);
   const next = createSubDoc({ draft, previousSubDoc: subDoc });

@@ -3,7 +3,9 @@ import type { Footnote } from "./draft-reader";
 import type { FormattedText } from "./formatted-text";
 import type { Change } from "./labels";
 import { LeadError } from "./lead-error";
+import type { Span } from "./sentences";
 import type { SignOff } from "./sign-offs";
+import type { NewComment } from "./sub-doc-comments";
 
 /** The namespace that tells the record apart from other data in a Word file. It must never change. */
 export const RECORD_NAMESPACE = "urn:sub-doc-tool:record";
@@ -27,6 +29,10 @@ export interface SubDocRecord {
   unplacedScreenshots?: string[];
   /** Every comment the tool wrote, so that a later round can tell them from the ones people make in the sub doc. */
   comments?: RecordedComment[];
+  /** The comments that people wrote and the tool carried over. One can look the same as an article comment. Versions before 0.18.0 left this out. */
+  carriedComments?: CarriedComment[];
+  /** The article comments that the index lists as new. It is null if the round before didn't say which ones it had. */
+  newComments?: NewComment[] | null;
   /** The lines in the part of the sub doc for the article comments that aren't in any entry. */
   otherCommentLines?: string[];
 }
@@ -38,6 +44,35 @@ export interface RecordedComment {
   from: "article" | "tool";
   /** The IDs that Word keeps for an article comment in the article, if the draft has any. */
   articleIds?: string[];
+  /** Which of the draft's comments it is. One that is in two entries has the same number in both. Versions before 0.18.0 left this out. */
+  number?: number;
+  /** Who wrote it, when, and what it says. Word gives a copied comment another ID, but keeps these. Versions before 0.18.0 left them out. */
+  author?: string;
+  date?: string;
+  dateUtc?: string;
+  text?: string;
+  /** Where its text has symbols, which can become other characters in the sub doc. */
+  symbols?: Span[];
+  /** The ID here of the article comment that it is below, for a reply, or beside, for a note of the tool's. Versions before 0.18.0 left this out. */
+  about?: string;
+  /** Tells it from others that look the same when the draft has no IDs. Versions before 0.18.0 left it out. */
+  place?: CommentedPlace;
+}
+
+export interface CarriedComment extends Pick<RecordedComment, "id" | "author" | "date" | "dateUtc" | "text"> {
+  /** What the first one of a discussion is on, unless it had to move to other words. */
+  words?: string;
+}
+
+/** What a comment of the tool's is on. */
+export interface CommentedPlace {
+  /** The footnote whose entry it is in. One under "Other article comments" has none. */
+  footnoteId?: string;
+  field?: string;
+  start?: number;
+  words: string;
+  /** What the sub doc shows it on, if that is only a part of the words, because the lead turned full sentences off. */
+  shown?: string;
 }
 
 export interface RecordedFootnote extends Omit<Footnote, "sources" | "comments"> {
@@ -115,7 +150,21 @@ export function readRecord(json: string): SubDocRecord | undefined {
   const isFootnote = (one?: Partial<RecordedFootnote>) =>
     one?.id && typeof one.atl === "string" && typeof one.btl === "string" && one.formats && Array.isArray(one.sources) && one.sources.every(isSource);
   const isWhole = Array.isArray(record.footnotes) && record.footnotes.every(isFootnote);
-  const hasComments = record.comments === undefined || (Array.isArray(record.comments) && record.comments.every((one) => typeof one?.id === "string"));
+  const isObj = (one: unknown): one is Record<string, unknown> => typeof one === "object" && one !== null && !Array.isArray(one);
+  const isText = (one: unknown) => one === undefined || typeof one === "string";
+  const isNumber = (one: unknown) => one === undefined || (typeof one === "number" && Number.isFinite(one));
+  const isSpan = (one: unknown) => isObj(one) && typeof one.start === "number" && Number.isFinite(one.start) && typeof one.end === "number" && Number.isFinite(one.end);
+  const isPlace = (one: unknown) => isObj(one) && typeof one.words === "string" && isText(one.footnoteId) && isText(one.field) && isNumber(one.start) && isText(one.shown);
+  const isComment = (one: unknown) =>
+    isObj(one) &&
+    typeof one.id === "string" &&
+    (one.from === undefined || one.from === "article" || one.from === "tool") &&
+    (one.articleIds === undefined || (Array.isArray(one.articleIds) && one.articleIds.every((id) => typeof id === "string"))) &&
+    isNumber(one.number) &&
+    [one.author, one.date, one.dateUtc, one.text, one.about, one.words].every(isText) &&
+    (one.symbols === undefined || (Array.isArray(one.symbols) && one.symbols.every(isSpan))) &&
+    (one.place === undefined || isPlace(one.place));
+  const hasComments = [record.comments, record.carriedComments].every((some) => some === undefined || (Array.isArray(some) && some.every(isComment)));
   return isWhole && hasComments && Array.isArray(record.settings?.customFields) && typeof record.round === "number" ? (record as SubDocRecord) : undefined;
 }
 

@@ -21,6 +21,8 @@ export class EditedLines {
   /** The fields that someone changed, so that the row shows them again as they are in the draft. */
   readonly fields: { sourceId: string; field: ToolField["key"] }[] = [];
   readonly marks: Mark[] = [];
+  /** The tool's words that were taken out of each paragraph. */
+  private readonly taken = new Map<Element, ToolLine[]>();
   private readonly missing: ToolLine[];
   private readonly pieces: Piece[] = [];
   private readonly reworded = new Set<string>();
@@ -44,6 +46,7 @@ export class EditedLines {
       const { line, at } = found;
       this.addField(line);
       this.addPiece(line, block);
+      this.noteTaken(block, line);
       this.collectMarks(block, line, wordsOf(block).indexOf(line.text) + line.nameLength);
       cutWords(copy, at, at + line.text.length);
       field ??= line.field;
@@ -65,6 +68,16 @@ export class EditedLines {
     }
     cutWords(copy, 0, words.length);
     return isBlank(copy) ? [] : [copy];
+  }
+
+  private noteTaken = (block: Element, line: ToolLine) => this.taken.set(block, [...(this.taken.get(block) ?? []), line]);
+
+  /** The place in a field from the draft of something in a paragraph that someone changed, by how many characters are before it. */
+  placeOf(block: Element, offset: number): { line: ToolLine; start: number } | undefined {
+    const words = wordsOf(block);
+    const places = (this.taken.get(block) ?? []).map((line) => ({ line, at: Math.max(findWords(words, line.text), 0) }));
+    const { line, at } = places.filter((one) => one.at <= offset).sort((a, b) => b.at - a.at)[0] ?? places[0] ?? {};
+    return line && { line, start: line.start + Math.max(offset - at! - line.nameLength, 0) };
   }
 
   /** The kind of field that a paragraph is from, if people changed it. */
@@ -117,6 +130,7 @@ export class EditedLines {
     if (!found) return false;
     this.pieces.push({ ...found, sourceId: line.ids.sourceId, content: line.content, block });
     this.addField(line);
+    this.noteTaken(block, line);
     this.marks.push(...readMarks(block, line, wordsOf(block).lastIndexOf(left), found.start, found.end));
     return true;
   }

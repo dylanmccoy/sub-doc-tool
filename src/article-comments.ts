@@ -20,6 +20,8 @@ export interface ArticleComment {
   dateUtc?: string;
   paragraphs: CommentParagraph[];
   isResolved: boolean;
+  /** Its text says "[image]" where one is. */
+  hasPicture?: boolean;
 }
 
 export interface CommentParagraph extends FormattedText {
@@ -62,6 +64,7 @@ export function readThreads(file: WordFile, styles: Styles): Thread[] {
       dateUtc: extra && anyAttr(extra, "dateUtc"),
       paragraphs: readContent(el, styles, addresses),
       isResolved: ["1", "true", "on"].includes((about && anyAttr(about, "done")) ?? ""),
+      ...(["drawing", "pict", "object"].some((name) => elements(el, name).length > 0) && { hasPicture: true }),
     };
     const parent = about && anyAttr(about, "paraIdParent");
     if (parent) replies.push({ comment, paraId, parent });

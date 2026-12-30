@@ -1,13 +1,15 @@
 import type { Document, Element } from "@xmldom/xmldom";
 import { ENTRY_BOOKMARK, INDEX } from "./bookmarks";
-import { cutWords, explain, isBlank, wordsOf } from "./edit-paragraph";
+import { cutWords, explain, isBlank, offsetOf, wordsOf } from "./edit-paragraph";
 import { EditedLines } from "./edited-lines";
 import { CHECK_PROOF, NO_PROOF, OLD_PROMPTS, PROOF_PROMPTS } from "./entry-fields";
 import type { RowContent } from "./entry";
+import { readCommentedWords } from "./sub-doc-comments";
 import { fieldStart, type StoredRow } from "./sub-doc-reader";
 import { cellsIn, closest, isEmpty } from "./nested-rows";
 import { notCountedIn } from "./sign-offs";
 import { attr, childElements, elements, findW, isW, RELATIONSHIPS, W } from "./word-file";
+import { cutsWord } from "./words";
 
 /** Things that people put in a paragraph besides words. */
 const hasObject = (block: Element) => /^(?:drawing|pict|object|AlternateContent|altChunk)$/.test(block.localName!) || elements(block, "*").some((el) => /^(?:drawing|pict|object)$/.test(el.localName!)) || isW(block, "tbl");
@@ -38,6 +40,7 @@ export function takeContent(element: Element, stored: StoredRow, round: number, 
     widths: cells.length === 2 ? widthsOf(cells) : undefined,
     marks: edited.marks,
     parts: [],
+    comments: stored.comments,
     notCounted: extraTables.map(({ signOffs }) => signOffs),
   };
   let prompt: string | undefined;
@@ -78,6 +81,20 @@ export function takeContent(element: Element, stored: StoredRow, round: number, 
       return explain(paragraph, `Someone added this link to the ${field} in round ${round}: `);
     });
   };
+  /** A comment on words of the tool's goes with those, and not with what is left of the paragraph. */
+  const takeComments = (block: Element, left: Element[]): void => {
+    const [before, after] = [readCommentedWords(block), left.map((one) => readCommentedWords(one))];
+    for (const [id, words] of before) {
+      const known = content.comments.find((one) => one.id === id);
+      if (!known || !words || after.some((one) => one.get(id))) continue;
+      for (const copy of left) for (const el of ["commentRangeStart", "commentRangeEnd", "commentReference"].flatMap((name) => elements(copy, name))) if (attr(el, "id") === id) el.parentNode!.removeChild(el);
+      const start = elements(block, "commentRangeStart").find((el) => attr(el, "id") === id);
+      const place = edited.placeOf(block, start ? offsetOf(start, block) : 0);
+      if (known.on || !place) continue;
+      const { ids, field, content: text } = place.line;
+      content.comments = content.comments.map((one) => (one === known ? { id, on: { sourceId: ids.sourceId, field, start: place.start, words, isPart: !start, isInWord: cutsWord(text.text, place.start, words.length) } } : one));
+    }
+  };
   for (const block of left.flatMap(blocksIn)) {
     if (signOffTable && (block === signOffTable || elements(block, "tbl").includes(signOffTable))) {
       if (place === content.aboveSignOffs) place = content.belowSignOffs;
@@ -91,10 +108,12 @@ export function takeContent(element: Element, stored: StoredRow, round: number, 
       content.fields.set(role.field, (place = [copy]));
     } else if (role) {
       cutWords(copy, 0, wordsOf(copy).length);
+      takeComments(block, [copy]);
       if (!isBlank(copy)) place.push(copy);
       place.push(...takeLinks(block, [copy], role.toolLine?.field));
     } else if (isW(copy, "p")) {
       const left = edited.take(block, copy);
+      takeComments(block, left);
       const field = edited.fieldOf(block);
       place.push(...left, ...(field ? takeLinks(block, left, field) : []));
     } else place.push(...labeled(block, copy));
