@@ -18,7 +18,7 @@ export function findWords(text: string, words: string, from = 0): number {
   return -1;
 }
 
-export interface Word {
+interface Word {
   word: string;
   start: number;
   end: number;

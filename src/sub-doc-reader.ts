@@ -10,7 +10,7 @@ import { writeIndex } from "./index-page";
 import { LeadError } from "./lead-error";
 import { readHeadingBookmark, readMarkerName, type SourceIds } from "./markers";
 import { isGone, readParagraphs, type Paragraph } from "./paragraphs";
-import { readRecord, RECORD_NAMESPACE, type RecordedFootnote, type SubDocRecord } from "./record";
+import { readRecord, RECORD_NAMESPACE, type SubDocRecord } from "./record";
 import { fingerprint } from "./screenshots";
 import { DONE, NOT_DONE, type SignOff } from "./sign-offs";
 import { Styles } from "./styles";
@@ -184,10 +184,10 @@ class BodyReader {
     const paragraphsOf = new Map<Element, Paragraph[]>();
     const sections: Section[] = [{ rows: [], outsideRows: [] }];
     // The index has rows of its own, so above the first heading only a marker shows that a row is a source's.
-    const isSource = new Map([...new Set(rowOf.values())].map((row) => [row, readMarkers(row).length > 0]));
+    const markersOf = readMarkers([...new Set(rowOf.values())]);
     for (const paragraph of this.paragraphs(body)) {
       const row = rowOf.get(paragraph.storedIn[0]!);
-      if (row && (sections.length > 1 || isSource.get(row))) {
+      if (row && (sections.length > 1 || markersOf.get(row)!.length > 0)) {
         if (!paragraphsOf.has(row)) sections.at(-1)!.rows.push(row);
         paragraphsOf.set(row, [...(paragraphsOf.get(row) ?? []), paragraph]);
       } else if (this.headingIds(paragraph).length > 0 || looksLikeHeading(paragraph)) sections.push({ heading: paragraph, rows: [], outsideRows: [] });
@@ -196,20 +196,19 @@ class BodyReader {
     }
 
     const toolLines = [...this.indexLines(), ...SECTIONS.flatMap(({ title, about }) => [title, about]), ...EARLIER_WORDS];
-    const rows: [Element, ReadRow][] = [];
+    const rows: [Element, StoredRow][] = [];
     const outsideRows: Content[] = [];
     const starts: Stored["starts"] = new Map();
     const added: Stored["added"] = new Map();
     const commentedHeadings = new Set<string>();
     for (const section of sections) {
-      const markers = section.rows.map(readMarkers);
       const { heading, otherText } = this.readHeading(section.heading);
       const footnoteId = section.heading && this.headingIds(section.heading).filter((id) => this.headings.has(id)).at(-1);
       const start = (section.heading ?? section.outsideRows[0])?.storedIn[0];
       if (start) starts.set(start, { heading: section.heading && heading, footnoteId });
       const all = [...section.rows, ...[...(section.heading ? [section.heading] : []), ...section.outsideRows].flatMap(({ storedIn }) => storedIn)];
       if (all.flatMap(visible).some((el) => isW(el, "commentReference"))) commentedHeadings.add(heading);
-      rows.push(...section.rows.map((row, i): [Element, ReadRow] => [row, this.readRow(row, paragraphsOf.get(row)!, markers[i]!, heading, footnoteId)]));
+      rows.push(...section.rows.map((row): [Element, StoredRow] => [row, this.readRow(row, paragraphsOf.get(row)!, markersOf.get(row)!, heading, footnoteId)]));
       const outside = (paragraph: Paragraph, words: string[]) => {
         const content = {
           heading,
@@ -228,9 +227,7 @@ class BodyReader {
         outside(paragraph, at >= 0 ? [] : paragraph.text.split("\n"));
       }
     }
-    const read = markCopies(rows.map(([, row]) => row));
-    const stored = new Map(rows.map(([el, found], i) => [el, { ...found, row: read[i]! }]));
-    return { rows: read, outsideRows, stored: { file: this.file, body, rows: stored, starts, added, commentedHeadings: [...commentedHeadings], pageWords: this.pageWords() } };
+    return { rows: rows.map(([, { row }]) => row), outsideRows, stored: { file: this.file, body, rows: new Map(rows), starts, added, commentedHeadings: [...commentedHeadings], pageWords: this.pageWords() } };
   }
 
   private pageWords(): string[] {
@@ -267,11 +264,11 @@ class BodyReader {
     return copied ? { heading: copied, otherText: [] } : { heading: words, otherText: [words] };
   }
 
-  private readRow(row: Element, paragraphs: Paragraph[], markers: FoundMarker[], heading: string, footnoteId?: string): ReadRow {
+  private readRow(row: Element, paragraphs: Paragraph[], markers: Marker[], heading: string, footnoteId?: string): StoredRow {
     const { signOffs: signOffRows, tables: signOffTables, oddLines } = this.readSignOffs(row);
     const lines = readLines(row, paragraphs, new Set([...signOffRows.keys()].flatMap((line) => elements(line, "p"))));
-    const ownLines = markers.flatMap((ids) => this.toolLines(ids));
-    const toolLines = ownLines.length > 0 ? ownLines : this.findToolLines(lines, footnoteId);
+    const isOwn = markers.some(({ isCopy }) => !isCopy);
+    const toolLines = isOwn ? markers.flatMap((ids) => this.toolLines(ids)) : this.findToolLines(lines, markers, footnoteId);
     const shown = new Map<string, StoredRow["shown"][number]>();
     const roles: StoredRow["roles"] = new Map();
     const foundLines: StoredRow["foundLines"] = new Map();
@@ -315,7 +312,7 @@ class BodyReader {
     });
 
     const textOf = (name: string) => fields.get(name)!.join("\n").trim();
-    return {
+    const read: SubDocRow = {
       heading,
       markers,
       signOffs: [...signOffRows.values()].flatMap((signOff) => signOff ?? []),
@@ -323,13 +320,8 @@ class BodyReader {
       notes: textOf(NOTES),
       otherText: withWords([...otherText, ...this.detachedLines(row)]),
       ...this.readPictures([row]),
-      roles,
-      signOffTables,
-      oddLines,
-      shown: [...shown.values()],
-      foundLines,
-      missingLines: toolLines,
     };
+    return { row: read, roles, signOffTables, oddLines, shown: [...shown.values()], foundLines, missingLines: toolLines };
   }
 
   /** The lines the tool wrote in a source's row. */
@@ -349,34 +341,38 @@ class BodyReader {
     });
   }
 
-  /** The same for a row without a marker, such as one that was copied in an earlier round. The names of its fields tell whose it is. */
-  private findToolLines(lines: Line[], footnoteId: string | undefined): ToolLine[] {
-    const words = lines.filter(({ isBelowSignOffs }) => !isBelowSignOffs).map(({ text }) => oneLine(text));
-    const hasName = (name: string) =>
-      words.some((line) => {
-        const at = findWords(line, name);
+  /**
+   * The same for a row that isn't a source's own, such as a copy. What people can see in it tells whose it is, because they
+   * can type over a copy to use it for another source. The hidden marker it brought only decides between equals.
+   */
+  private findToolLines(lines: Line[], copied: SourceIds[], footnoteId: string | undefined): ToolLine[] {
+    const seen = lines.filter(({ isBelowSignOffs }) => !isBelowSignOffs).map((line) => ({ ...line, text: oneLine(line.text) }));
+    const holds = (line: ToolLine) =>
+      seen.some(({ text }) => {
+        const at = findWords(text, oneLine(line.text));
         // "FN 3 ATL" is also in "Old FN 3 ATL", which is another footnote's.
-        return at >= 0 && !line.slice(0, at).endsWith("Old ");
+        return at >= 0 && !text.slice(0, at).endsWith("Old ");
       });
-    // The name of the ATL has the footnote's number, so it is only in the rows of one. The others don't say whose they are.
-    const isPossible = (footnote: RecordedFootnote) => hasName(atlName(footnote)) || (footnote.id === footnoteId && words.some((line) => line.startsWith("BTL part ")));
-    let best: { score: number; toolLines: ToolLine[] } = { score: 0, toolLines: [] };
-    for (const footnote of this.record.footnotes.filter(isPossible)) {
-      for (const { id: sourceId } of footnote.sources) {
+    const hasName = (name: string) => seen.some(({ text, startsWithName }) => startsWithName && findWords(text, name) === 0);
+    const all = this.record.footnotes.flatMap((footnote) =>
+      footnote.sources.map(({ id: sourceId }) => {
         const toolLines = this.toolLines({ footnoteId: footnote.id, sourceId });
         const firstOf = (field: string) => toolLines.find((line) => line.field === field)!;
-        const [atl, part] = [firstOf("ATL"), firstOf("BTL part")];
-        const partName = part.text.slice(0, part.nameLength).trimEnd();
-        // Someone who split the row left only some of the part.
-        const isPart = (line: string) => line.startsWith(`${partName} `) && oneLine(part.content.text).includes(line.slice(partName.length + 1));
-        const score =
-          (words.includes(oneLine(atl.text)) ? 16 : hasName(atlName(footnote)) ? 8 : 0) +
-          (words.includes(oneLine(part.text)) ? 4 : words.some(isPart) ? 3 : hasName(partName) ? 1 : 0) +
-          (footnote.id === footnoteId ? 1 : 0);
-        if (score > best.score) best = { score, toolLines };
-      }
-    }
-    return best.toolLines;
+        const [atlLine, partLine] = [firstOf("ATL"), firstOf("BTL part")];
+        const atl = holds(atlLine) ? 2 : hasName(atlName(footnote)) ? 1 : 0;
+        const part = holds(partLine) ? 2 : hasName(fieldNameOf(partLine)) ? 1 : 0;
+        const isHere = footnote.id === footnoteId;
+        const isCopied = copied.some((ids) => ids.sourceId === sourceId);
+        return { toolLines, atl, part, isPossible: part === 2 || (isHere && (part > 0 || toolLines.some(holds))), rank: [atl, part, +isHere, +isCopied] };
+      }),
+    );
+    // Its ATL has the footnote's number. Without one, only the whole part or the entry it is in can tell.
+    const hasAtl = all.some(({ atl }) => atl > 0);
+    const compareRanks = (a: number[], b: number[]) => a.map((one, i) => b[i]! - one).find((difference) => difference !== 0) ?? 0;
+    const [best, second] = all.filter(({ atl, isPossible }) => (hasAtl ? atl > 0 : isPossible)).sort((a, b) => compareRanks(a.rank, b.rank));
+    if (!best) return [];
+    // When it could be either of two sources, only what they share is certain.
+    return second && compareRanks(best.rank, second.rank) === 0 ? best.toolLines.filter(({ field }) => field !== "BTL part") : best.toolLines;
   }
 
   /** The lines of a row's sign-off table. The line with the names of the columns has no sign-off. */
@@ -520,9 +516,6 @@ function isStruckOut(cell: Element): boolean {
   return runs.length > 0 && runs.every((run) => ["strike", "dstrike"].some((name) => isOn(findW(findW(run, "rPr"), name))));
 }
 
-type FoundMarker = SourceIds & { hasBookmark: boolean };
-type ReadRow = Omit<SubDocRow, "markers"> & { markers: FoundMarker[] } & Omit<StoredRow, "row">;
-
 export interface ToolLine {
   /** With the name of its field, if it is the first line. */
   text: string;
@@ -534,25 +527,23 @@ export interface ToolLine {
   ids: SourceIds;
 }
 
-/** Finds a row's sources, and which of them still have their bookmark, which copies never do. */
-function readMarkers(row: Element): FoundMarker[] {
-  const markers = new Map<string, FoundMarker>();
-  for (const el of visible(row)) {
-    const isBookmark = isW(el, "bookmarkStart");
-    const ids = readMarkerName(isBookmark ? attr(el, "name") : isW(el, "sdtPr") ? valOf(el, "tag") : null);
-    if (ids) markers.set(ids.sourceId, { ...ids, hasBookmark: isBookmark || (markers.get(ids.sourceId)?.hasBookmark ?? false) });
-  }
-  return [...markers.values()];
-}
+/** The name that a line starts with, or nothing if it isn't the first line of its field. */
+export const fieldNameOf = ({ text, nameLength }: ToolLine) => text.slice(0, nameLength).trimEnd();
 
-/** Works out which rows are copies, now that every row is known. */
-function markCopies(rows: ReadRow[]): SubDocRow[] {
+/** Finds the sources of every row. A row whose marker lost its bookmark, which copies never have, is a copy if another row has the marker too. */
+function readMarkers(rows: Element[]): Map<Element, Marker[]> {
+  const found = rows.map((row) => {
+    const markers = new Map<string, SourceIds & { hasBookmark: boolean }>();
+    for (const el of visible(row)) {
+      const isBookmark = isW(el, "bookmarkStart");
+      const ids = readMarkerName(isBookmark ? attr(el, "name") : isW(el, "sdtPr") ? valOf(el, "tag") : null);
+      if (ids) markers.set(ids.sourceId, { ...ids, hasBookmark: isBookmark || (markers.get(ids.sourceId)?.hasBookmark ?? false) });
+    }
+    return [row, [...markers.values()]] as const;
+  });
   const count = new Map<string, number>();
-  for (const { sourceId } of rows.flatMap(({ markers }) => markers)) count.set(sourceId, (count.get(sourceId) ?? 0) + 1);
-  return rows.map(({ roles, signOffTables, oddLines, shown, foundLines, missingLines, ...row }) => ({
-    ...row,
-    markers: row.markers.map(({ hasBookmark, ...ids }) => ({ ...ids, isCopy: !hasBookmark && count.get(ids.sourceId)! > 1 })),
-  }));
+  for (const { sourceId } of found.flatMap(([, markers]) => markers)) count.set(sourceId, (count.get(sourceId) ?? 0) + 1);
+  return new Map(found.map(([row, markers]) => [row, markers.map(({ hasBookmark, ...ids }) => ({ ...ids, isCopy: !hasBookmark && count.get(ids.sourceId)! > 1 }))]));
 }
 
 /** The elements that show a picture, and where each has the ID of the link to its file. Older ones use "imagedata". */

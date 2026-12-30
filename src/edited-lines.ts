@@ -3,7 +3,7 @@ import { cutWords, explain, isBlank, trimWords, wordsOf } from "./edit-paragraph
 import { NAME_STYLE, type ToolField } from "./entry-fields";
 import type { PartOfBtl } from "./entry";
 import { readMarks, type Mark } from "./marks";
-import type { StoredRow, ToolLine } from "./sub-doc-reader";
+import { fieldNameOf, type StoredRow, type ToolLine } from "./sub-doc-reader";
 import { elements, findW, valOf } from "./word-file";
 import { findWords, wordsIn } from "./words";
 
@@ -12,6 +12,8 @@ interface Piece extends Omit<PartOfBtl, "lines" | "words"> {
   end: number;
   content: ToolLine["content"];
   block: Element;
+  /** The whole line is as the tool wrote it. */
+  isLine?: boolean;
 }
 
 /** Works out what people did to the lines that the tool wrote in a row, and what is left of them. */
@@ -27,7 +29,7 @@ export class EditedLines {
     this.missing = missingLines;
     for (const [line, block] of foundLines) {
       this.addPiece(line, block);
-      if (wordsOf(block) === line.text) this.readMarks(block, line, line.nameLength);
+      if (wordsOf(block) === line.text) this.addMarks(block, line, line.nameLength);
     }
   }
 
@@ -42,7 +44,7 @@ export class EditedLines {
       const { line, at } = found;
       this.addField(line);
       this.addPiece(line, block);
-      this.readMarks(block, line, wordsOf(block).indexOf(line.text) + line.nameLength);
+      this.addMarks(block, line, wordsOf(block).indexOf(line.text) + line.nameLength);
       cutWords(copy, at, at + line.text.length);
       field ??= line.field;
     }
@@ -54,9 +56,10 @@ export class EditedLines {
     const words = wordsOf(copy);
     const line = isNamed ? this.missing.find((one) => one.nameLength > 0 && one.field === keyOf(words)) : undefined;
     if (line) this.addField(line);
-    const isEmptied = line && words.trim() === nameOf(line);
+    const isEmptied = line && words.trim() === fieldNameOf(line);
     if (!this.takePiece(words, block, line) && !isEmptied) {
-      if (!isNamed) return [copy];
+      // It can also be the name of a custom field, from a row that was merged into this one.
+      if (!isNamed || (this.missing.length === 0 && !keyOf(words))) return [copy];
       if (line?.field === "BTL part") this.reworded.add(line.ids.sourceId);
       return [explain(copy, `Someone changed this line in round ${this.round}: `)];
     }
@@ -65,9 +68,12 @@ export class EditedLines {
   }
 
   /** The kind of field that a paragraph is from, if people changed it. */
-  fieldOf = (block: Element) => this.missing.find((line) => line.nameLength > 0 && wordsOf(block).includes(nameOf(line)))?.field;
+  fieldOf = (block: Element) => this.missing.find((line) => line.nameLength > 0 && wordsOf(block).includes(fieldNameOf(line)))?.field;
 
-  /** The parts of the BTL that people left only some of. What they left has to be together, or the row shows the whole part. */
+  /**
+   * The parts of the BTL that people left only some of. They can be from a split, which only the other rows can show. When
+   * no word is left out, someone corrected the part, and their lines are kept beside it.
+   */
   parts(): { parts: PartOfBtl[]; otherLines: Element[] } {
     const parts: PartOfBtl[] = [];
     const otherLines: Element[] = [];
@@ -77,13 +83,16 @@ export class EditedLines {
       const { text } = first.content;
       const isBlankBetween = (from: number, to: number) => !text.slice(from, to).trim();
       const isTogether = pieces.slice(1).every((piece, i) => isBlankBetween(pieces[i]!.end, piece.start) && !piece.first && !pieces[i]!.after);
-      if (this.reworded.has(sourceId) || (isTogether && isBlankBetween(0, first.start) && isBlankBetween(last.end, text.length))) continue;
-      const lines = pieces.map(({ block }, i) => {
-        const line = block.cloneNode(true) as Element;
-        return i === 0 ? explain(line, `Someone changed this line in round ${this.round}: `) : line;
-      });
-      if (isTogether) parts.push({ sourceId, start: first.start, words: text.slice(first.start, last.end), first: first.first, after: last.after, lines });
-      else otherLines.push(...lines);
+      const isExact = isTogether && !first.first && !last.after && isBlankBetween(0, first.start) && isBlankBetween(last.end, text.length);
+      const isShorter = wordsIn(text).some((word) => !pieces.some(({ start, end }) => start <= word.start && word.end <= end));
+      const linesOf = (some: Piece[]) =>
+        some.map(({ block }, i) => {
+          const line = block.cloneNode(true) as Element;
+          return i === 0 ? explain(line, `Someone changed this line in round ${this.round}: `) : line;
+        });
+      if (this.reworded.has(sourceId) || !isShorter) otherLines.push(...(isExact ? [] : linesOf(pieces.filter(({ isLine }) => !isLine))));
+      else if (isTogether) parts.push({ sourceId, start: first.start, words: text.slice(first.start, last.end), first: first.first, after: last.after, lines: linesOf(pieces) });
+      else otherLines.push(...linesOf(pieces));
     }
     return { parts, otherLines };
   }
@@ -102,8 +111,8 @@ export class EditedLines {
   private takePiece(words: string, block: Element, named: ToolLine | undefined): boolean {
     const lines = this.missing.filter(({ field, nameLength }) => field === "BTL part" && (named || !nameLength));
     const line = named ? lines.find((one) => one === named) : lines[0];
-    const left = words.slice(named ? nameOf(named).length : 0).trim();
-    if (!line || !/[\p{L}\p{N}]/u.test(left) || (!named && !isLong(left)) || (named && !words.startsWith(nameOf(named)))) return false;
+    const left = words.slice(named ? fieldNameOf(named).length : 0).trim();
+    if (!line || !/[\p{L}\p{N}]/u.test(left) || (!named && !isLong(left)) || (named && !words.startsWith(fieldNameOf(named)))) return false;
     const found = findLeft(line.content.text, left);
     if (!found) return false;
     this.pieces.push({ ...found, sourceId: line.ids.sourceId, content: line.content, block });
@@ -113,16 +122,16 @@ export class EditedLines {
   }
 
   private addPiece({ field, content, start, text, nameLength, ids }: ToolLine, block: Element): void {
-    if (field === "BTL part") this.pieces.push({ sourceId: ids.sourceId, start, end: start + text.length - nameLength, content, block });
+    if (field === "BTL part") this.pieces.push({ sourceId: ids.sourceId, start, end: start + text.length - nameLength, content, block, isLine: true });
   }
 
   private addField = ({ ids, field }: ToolLine) => this.fields.push({ sourceId: ids.sourceId, field });
-  private readMarks = (block: Element, line: ToolLine, at: number) => this.marks.push(...readMarks(block, line, at, line.start));
+  private addMarks = (block: Element, line: ToolLine, at: number) => this.marks.push(...readMarks(block, line, at, line.start));
 }
 
 /**
  * Finds the words that someone left of a citation. When they split one, they can put a mark at the end of the first half, or
- * a capital at the start of the second.
+ * a capital at the start of the second. Where nothing was cut off, those are corrections.
  */
 function findLeft(text: string, left: string): Pick<Piece, "start" | "end" | "first" | "after"> | undefined {
   const other = (letter: string) => (letter === letter.toLowerCase() ? letter.toUpperCase() : letter.toLowerCase());
@@ -131,13 +140,13 @@ function findLeft(text: string, left: string): Pick<Piece, "start" | "end" | "fi
     for (const first of ["", some.slice(0, 1)]) {
       const draft = first ? other(first) + some.slice(1) : some;
       const start = some ? findWords(text, draft) : -1;
-      if (start >= 0) return { start, end: start + draft.length, ...(first && { first }), ...(mark && { after: mark }) };
+      const isCut = (rest: string) => wordsIn(rest).length > 0;
+      if (start >= 0 && (!first || isCut(text.slice(0, start))) && (!mark || isCut(text.slice(start + draft.length)))) return { start, end: start + draft.length, ...(first && { first }), ...(mark && { after: mark }) };
     }
   }
   return undefined;
 }
 
-const nameOf = ({ text, nameLength }: ToolLine) => text.slice(0, nameLength).trimEnd();
 /** Without the name of its field, a line can be as short as a word, which could be anyone's. */
 const isLong = (words: string) => wordsIn(words).length > 2;
 const startsWithName = (p: Element) => valOf(findW(elements(p, "r").find((run) => run.textContent), "rPr"), "rStyle") === NAME_STYLE;

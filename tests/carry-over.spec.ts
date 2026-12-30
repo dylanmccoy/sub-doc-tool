@@ -536,7 +536,6 @@ test.describe("other ways to split a row", () => {
     ["with a capital typed at the start of the second half", HARBOR, [only(ONE), copy("With the guild wick ledger.")], [ONE, "With the guild wick ledger."]],
     ["in three, in another order", LIST_OF_3, [only(ONE), copy(THREE), copy(TWO)], [ONE, THREE, TWO]],
     ["in three, one of them typed", LIST_OF_3, [only(ONE), copy(TWO), typed(THREE)], [ONE, TWO, THREE]],
-    ["with the whole part left in the copy", HARBOR, [only(ONE), copy(HARBOR.split(" | ")[1]!)], [ONE, HARBOR.split(" | ")[1]!]],
   ];
   for (const [name, footnote, rows, parts] of ways) {
     test(`it stays split ${name}`, () => {
@@ -545,6 +544,25 @@ test.describe("other ways to split a row", () => {
       expect(partsOf(next(second, WAX, ICE, footnote).subDoc, 3)).toEqual(parts);
     });
   }
+
+  test("a row that still has the whole part doesn't show that a shorter one is from a split, so nobody's correction looks like the draft's text", () => {
+    const whole = HARBOR.split(" | ")[1]!;
+    const changed = `${whole} / Someone changed this line in round 1: BTL part 1 of 1  ${ONE}`;
+    const keep = (row: string) => row;
+    for (const [rows, parts] of [[[only(ONE), copy(whole)], [changed, whole]], [[keep, copy(ONE)], [whole, changed]]] as const) {
+      const second = next(editRow(round1(HARBOR, ICE), 0, (row) => rows.map((make) => make(row)).join("")), ICE, HARBOR).subDoc;
+      expect(partsOf(second, 2)).toEqual(parts);
+      expect(partsOf(next(second, WAX, ICE, HARBOR).subDoc, 3)).toEqual(parts);
+    }
+  });
+
+  test("it stays split when the first row was left whole and two copies have the halves, or was deleted", () => {
+    const halves = [copy(ONE), copy("with the guild wick ledger.")];
+    for (const first of [(row: string) => row, () => ""]) {
+      const { subDoc } = next(editRow(round1(HARBOR, ICE), 0, (row) => [first, ...halves].map((make) => make(row)).join("")), ICE, HARBOR);
+      expect(partsOf(subDoc, 2).sort()).toEqual([HARBOR.split(" | ")[1], ONE, "with the guild wick ledger."].sort());
+    }
+  });
 
   test("it stays split between two paragraphs", () => {
     const draft = (sentence: string) => buildDraft({ body: p(t(sentence), fn(1)) + p(t("Ice cracks."), fn(2)), footnotes: { 1: p("<w:r><w:footnoteRef/></w:r>", t(" Compare harbor records")) + p(t("with guild ledgers.")), 2: "Hale, Ice 9 (1807)." } });
@@ -611,4 +629,90 @@ test("lists from a sub doc in Word's Strict format get the names that the new fi
     rIdList: { type: "numbering", target: "numbering.xml", contents: strToU8(strict), contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml" },
   });
   expect(xmlOf(next(editRow(files, 0, type("Notes", t("Two"), LIST("One"))), ICE, LAMPS, OILS).subDoc, "word/numbering.xml")).toBe(NUMBERING);
+});
+
+test.describe("a corrected line or a retyped copy isn't taken for the tool's text", () => {
+  const PART = "BTL part 1 of 1";
+  const withoutBookmarks = (row: string) => row.replace(/<w:bookmark(?:Start|End)[^>]*>/g, "");
+  /** Replaces the last place with some words, which is in the part of the BTL. */
+  const last = (from: string, to: string) => (row: string) => {
+    const at = row.lastIndexOf(from);
+    expect(at).toBeGreaterThan(0);
+    return row.slice(0, at) + to + row.slice(at + from.length);
+  };
+  const changed = (line: string) => `Someone changed this line in round 1: ${line}`;
+  const SEE = "Oils burn. | see Moss, Tar 7 (1805).";
+  const TEXT = "see Moss, Tar 7 (1805).";
+
+  for (const typed of ["See Moss, Tar 7 (1805).", "see Moss, Tar 7 (1805);", "see Moss, Tar 7 (1805)", "See Moss, Tar 7 (1805);"]) {
+    const rows: [string, (row: string) => string, string[][]][] = [
+      ["alone", last(TEXT, typed), [[TEXT, changed(`${PART}  ${typed}`)]]],
+      ["above a whole copy", (row) => last(TEXT, typed)(row) + withoutBookmarks(row), [[TEXT, changed(`${PART}  ${typed}`)], [TEXT]]],
+      ["in a copy", (row) => row + withoutBookmarks(last(TEXT, typed)(row)), [[TEXT], [TEXT, changed(`${PART}  ${typed}`)]]],
+    ];
+    for (const [where, edit, expected] of rows) {
+      test(`a correction to “${typed}” is kept below the draft's text in every round: ${where}`, () => {
+        const second = next(editRow(round1(LAMPS, SEE), 2, edit), LAMPS, SEE, ICE).subDoc;
+        for (const subDoc of [second, next(second, LAMPS, SEE).subDoc]) expect(sourcesOf(subDoc, "FN 2").map(({ fields }) => fields[PART])).toEqual(expected);
+      });
+    }
+  }
+
+  test("a half that is in two rows, with the rest in none, isn't a split", () => {
+    const HARBOR = "Compare the harbor oil records with the guild wick ledger.";
+    const half = last(HARBOR, "Compare the harbor oil records");
+    const { subDoc } = next(editRow(round1(`Lamps glow. | ${HARBOR}`, ICE), 0, (row) => half(row) + withoutBookmarks(half(row))), ICE, `Lamps glow. | ${HARBOR}`);
+    for (const { fields } of sourcesOf(subDoc, "FN 2 (was 1)")) expect(fields[PART]).toEqual([HARBOR, changed(`${PART}  Compare the harbor oil records`)]);
+  });
+
+  /** Puts a signed copy of FN 2's row at the end of FN 1's entry, with other words typed over it. */
+  const template = (retype: (row: string) => string) => {
+    let copy = "";
+    const noted = editRow(round1(), 2, (row) => ((copy = withoutBookmarks(sign("Di Reed", "Oct 6, 2026")(retype(row)))), type("Notes", t("Copied"))(row)));
+    return editRow(noted, 1, (row) => row + copy);
+  };
+  const jobs = (subDoc: Uint8Array) => sourcesOf(subDoc, "FN 1").at(-1)!.signOffs.map(({ round, job }) => `${round} ${job}`);
+  const forFn1 = (part: string) => (row: string) => row.replace("FN 2 ATL", "FN 1 ATL").replaceAll("Oils burn.", "Lamps glow.").replace(PART, part).replaceAll("Moss, Tar 7 (1805).", "second scan");
+  const LAMPS_2 = LAMPS.replace("Lamps glow.", "Lamps never glow.");
+
+  test("a copy that was retyped for another footnote shows that one's text, and only what is certain", () => {
+    const subDoc = next(template(forFn1(PART)), LAMPS_2, OILS).subDoc;
+    const { fields } = sourcesOf(subDoc, "FN 1").at(-1)!;
+    expect(fields.ATL).toEqual(["Lamps never glow."]);
+    expect(Object.values(fields).flat()).toEqual(expect.arrayContaining([changed("BTL  second scan"), changed(`${PART}  second scan`)]));
+    expect(Object.keys(fields)).not.toContain(PART);
+    expect(Object.values(fields).flat().join()).not.toContain("Moss");
+    expect(jobs(subDoc)).toEqual(["1 CC", "1 QC", "2 CC", "2 QC"]);
+  });
+
+  test("a copy that was retyped with the name of a part shows that part", () => {
+    const { fields } = sourcesOf(next(template(forFn1("BTL part 2 of 2")), LAMPS_2, OILS).subDoc, "FN 1").at(-1)!;
+    expect(fields["BTL part 2 of 2"]).toEqual(["Roe, Wicks 6 (1804).", changed("BTL  second scan"), changed("BTL part 2 of 2  second scan")]);
+  });
+
+  test("a copy whose names were left asks for new sign-offs when the footnote of its entry changed, or its own", () => {
+    const before = template((row) => row.replaceAll("Moss, Tar 7 (1805).", "second scan"));
+    for (const drafts of [[LAMPS_2, OILS], [LAMPS, "Oils never burn. | Moss, Tar 7 (1805)."]]) expect(jobs(next(before, ...drafts).subDoc)).toEqual(["1 CC", "1 QC", "2 CC", "2 QC"]);
+    expect(jobs(next(before, LAMPS, OILS, ICE).subDoc)).toEqual(["1 CC", "1 QC"]);
+  });
+
+  test("a copy without an ATL still shows its own part of the BTL in later rounds", () => {
+    let subDoc = template((row) => row.replace(/<w:p>(?:(?!<w:p>).)*?FN 2 ATL.*?<\/w:p>/s, ""));
+    for (const drafts of [[LAMPS, OILS, ICE], [LAMPS, OILS]]) {
+      subDoc = next(subDoc, ...drafts).subDoc;
+      expect(sourcesOf(subDoc, "FN 1").at(-1)!.fields[PART]).toEqual(["Moss, Tar 7 (1805)."]);
+    }
+  });
+
+  test("a line that starts with the name of a field, in a row that shows no source, isn't left looking like the tool's", () => {
+    const before = template((row) => row.replace(/<w:p>(?:(?!<w:p>).)*?FN 2 ATL.*?<\/w:p>/s, "").replaceAll("Moss, Tar 7 (1805).", "second scan"));
+    expect(readWords(next(before, LAMPS, OILS, ICE).subDoc)).toContain(changed(`${PART} second scan`));
+  });
+
+  test("two edited paragraphs of one part are both kept", () => {
+    const draft = (sentence: string) => buildDraft({ body: p(t(sentence), fn(1)), footnotes: { 1: p("<w:r><w:footnoteRef/></w:r>", t(" Compare harbor records")) + p(t("with guild ledgers.")) } });
+    const before = editRow(createSubDoc({ draft: draft("Lamps glow.") }).subDoc, 0, (row) => last("with guild ledgers.", "With guild ledgers;")(last("Compare harbor records", "Look at records")(row)));
+    const words = readWords(createSubDoc({ draft: draft("Lamps never glow."), previousSubDoc: before }).subDoc).join("\n");
+    for (const typed of ["Look at records", "With guild ledgers;"]) expect(words).toContain(typed);
+  });
 });

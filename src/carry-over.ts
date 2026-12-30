@@ -42,6 +42,8 @@ export class CarryOver {
   readonly previous: Previous;
   /** The one row of each source that is certainly its own. */
   private readonly own = new Map<string, [Element, StoredRow]>();
+  /** What people put in each of those. */
+  private readonly ownContent = new Map<string, AddedRow>();
   private readonly addedBelow = new Map<string, AddedRow[]>();
   private readonly around = new Map<string, Around>();
   private readonly unclear = new Set<string>();
@@ -50,11 +52,13 @@ export class CarryOver {
     const { record, stored } = subDoc;
     this.previous = { file: stored.file, footnoteIds: record.footnotes.map(({ id }) => id), unplaced: [], unplacedScreenshots: [], bookmarked: new Map() };
     this.findOwnRows();
+    for (const [id, one] of this.own) this.ownContent.set(id, this.take(one, true));
     for (const section of this.sections()) this.readSection(section);
+    this.settleSplits();
 
     for (const [, { row, oddLines }] of stored.rows) if (oddLines.length > 0) this.addUnclear(row);
-    for (const [element, stored] of this.own.values()) {
-      const { fields } = this.take([element, stored]).content;
+    for (const [id, [, stored]] of this.own) {
+      const { fields } = this.ownContent.get(id)!.content;
       // When a field has lost its name, its words are kept, but they aren't in the field.
       const isMissing = [...record.settings.customFields, NOTES].some((name) => !fields.has(name));
       if (isMissing && stored.row.otherText.some((line) => line !== DRAWING)) this.addUnclear(stored.row);
@@ -130,7 +134,7 @@ export class CarryOver {
           if (marker) {
             if (owner !== current || !footnoteId) [current, sourceAbove] = [owner ?? marker.footnoteId, undefined];
             if (marker.footnoteId === current) sourceAbove = marker.sourceId;
-          } else this.addRow(this.take([element, stored]), current, sourceAbove, element);
+          } else this.addRow(this.take([element, stored], false), current, sourceAbove, element);
         }
         isBelow = true;
       }
@@ -145,8 +149,7 @@ export class CarryOver {
     }
   }
 
-  private take([element, stored]: [Element, StoredRow]): AddedRow {
-    const isOwnRow = [...this.own.values()].some(([own]) => own === element);
+  private take([element, stored]: [Element, StoredRow], isOwnRow: boolean): AddedRow {
     const { content, changedFields } = takeContent(element, stored, this.subDoc.record.round, isOwnRow);
     const shown = new Map(stored.shown.map(({ sourceId, fields }) => [sourceId, fields]));
     for (const { sourceId, field } of changedFields) shown.set(sourceId, [...new Set([...(shown.get(sourceId) ?? []), field])]);
@@ -222,37 +225,42 @@ export class CarryOver {
 
   /** Where a sign-off is missing, it has the one the tool wrote, so that nobody's assignment is lost. */
   contentOf({ id, cc, qc, signOffs: written }: RecordedSource): Required<Pick<EntrySource, "signOffs" | "content" | "added">> {
-    const own = this.own.get(id);
-    const { signOffs, content } = own ? this.take(own) : { signOffs: [], content: { ...NO_CONTENT, prompt: MISSING_PROOF } };
+    const { signOffs, content } = this.ownContent.get(id) ?? { signOffs: [], content: { ...NO_CONTENT, prompt: MISSING_PROOF } };
     const { round } = this.subDoc.record;
-    const [part] = content.parts;
-    if (part && !this.isSplit(part)) {
-      content.aboveSignOffs.unshift(...part.lines);
-      content.parts = [];
-    }
     const original = written ?? [...toSignOff(round, "CC", cc), ...toSignOff(round, "QC", qc)];
     return { signOffs: [...signOffs, ...original.filter(({ job }) => !signOffs.some((one) => one.job === job))], content, added: this.addedBelow.get(id) ?? [] };
   }
 
-  /** Whether the rows that people added to an entry have the rest of a source's part of the BTL, so that none of it is lost. */
-  private isSplit({ sourceId, start, words }: PartOfBtl): boolean {
+  /** Where someone left only some of a part of the BTL, the row shows the whole part and their line, unless other rows have the rest. */
+  private settleSplits(): void {
+    const added = [...[...this.around.values()].flatMap((around) => around.added), ...[...this.addedBelow.values()].flat()];
+    const rows = [...this.ownContent.values(), ...added];
+    const decided = rows.map((row) => row.content.parts.map((part) => ({ part, isSplit: this.isSplit(part, row) })));
+    rows.forEach(({ content }, i) => {
+      content.parts = decided[i]!.flatMap(({ part, isSplit }) => (isSplit ? [part] : []));
+      content.aboveSignOffs.unshift(...decided[i]!.flatMap(({ part, isSplit }) => (isSplit ? [] : part.lines)));
+    });
+  }
+
+  /**
+   * Whether the rows in the source's entry with only some of its part of the BTL have all of it together. One with the whole
+   * part shows nothing: the shorter line in another can be someone's correction, which mustn't look like the draft's text.
+   */
+  private isSplit({ sourceId }: PartOfBtl, row: AddedRow): boolean {
     const { id, sources } = this.subDoc.record.footnotes.find((one) => one.sources.some((source) => source.id === sourceId))!;
+    const own = this.ownContent.get(sourceId);
+    const added = [...(this.around.get(id)?.added ?? []), ...sources.flatMap((source) => this.addedBelow.get(source.id) ?? [])];
     const all = wordsIn(sources.find((source) => source.id === sourceId)!.text.trim());
-    const isCovered = all.map((word) => start <= word.start && word.end <= start + words.length);
+    const isCovered = all.map(() => false);
     /** Covers the first place with these words that no other row has. */
     const cover = (some: string) => {
       const looked = wordsIn(some);
       const at = all.findIndex((_, i) => looked.length > 0 && looked.every(({ word }, k) => all[i + k]?.word === word) && isCovered.slice(i, i + looked.length).includes(false));
       if (at >= 0) isCovered.fill(true, at, at + looked.length);
     };
-    const rows = [...this.aroundOf(id).added, ...sources.flatMap((source) => this.addedBelow.get(source.id) ?? [])];
     const typed: string[] = [];
-    for (const { content, shown } of rows) {
-      const part = content.parts.find((one) => one.sourceId === sourceId);
-      if (part) cover(part.words);
-      else if (shown.some((one) => one.sourceId === sourceId && one.fields.includes("BTL part"))) return true;
-      typed.push(...[...content.aboveSignOffs, ...content.belowSignOffs].flatMap((block) => (isW(block, "p") ? [block] : elements(block, "p"))).map(wordsOf));
-    }
+    for (const one of new Set([own, row, ...added])) one?.content.parts.filter((part) => part.sourceId === sourceId).forEach(({ words }) => cover(words));
+    for (const { content } of added) typed.push(...[...content.aboveSignOffs, ...content.belowSignOffs].flatMap((block) => (isW(block, "p") ? [block] : elements(block, "p"))).map(wordsOf));
     typed.forEach(cover);
     // Someone can also type more beside the rest of it. A single word could be there by chance.
     const lines = typed.map((line) => ` ${wordsIn(line).map(({ word }) => word).join(" ")} `);

@@ -15,7 +15,7 @@ const hasObject = (block: Element) => /^(?:drawing|pict|object|AlternateContent|
  * It also gives the fields from the draft that someone changed.
  */
 export function takeContent(element: Element, stored: StoredRow, round: number, isOwnRow: boolean): { content: RowContent; changedFields: EditedLines["fields"] } {
-  const { row, roles, signOffTables, oddLines, missingLines } = stored;
+  const { row, roles, signOffTables, oddLines } = stored;
   const edited = new EditedLines(stored, round);
   const cells = childElements(element).flatMap(cellsIn);
   const isLeft = (cell: Element) => elements(cell, "*").some((el) => signOffTables.includes(el) || roles.has(el));
@@ -74,7 +74,7 @@ export function takeContent(element: Element, stored: StoredRow, round: number, 
       cutWords(copy, 0, wordsOf(copy).length);
       if (!isBlank(copy)) place.push(copy);
       place.push(...takeLinks(block, [copy], role.toolLine?.field));
-    } else if (missingLines.length > 0 && isW(copy, "p")) {
+    } else if (isW(copy, "p")) {
       const left = edited.take(block, copy);
       const field = edited.fieldOf(block);
       place.push(...left, ...(field ? takeLinks(block, left, field) : []));
