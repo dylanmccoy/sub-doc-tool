@@ -28,6 +28,7 @@ The PR is ready only when all of these hold. There are no waivers.
   reviewer closes one, because it is fixed or because they withdraw it.
 - The full test command passes on the final commit, and so do any CI checks.
 - Nothing in the diff, the PR or its screenshots comes from a real article.
+- Every leftover is on the [follow-ups](#follow-ups) ticket.
 
 Until then the PR stays a draft and you keep working. Stop early only for something
 you cannot obtain or decide.
@@ -35,7 +36,9 @@ you cannot obtain or decide.
 ## 1. Start
 
 1. Read the ticket, its comments, its parent spec and the spec stories it names.
-   Read `CONTEXT.md` and the ADRs that apply.
+   Read `CONTEXT.md` and the ADRs that apply. In the [follow-ups](#follow-ups) ticket,
+   find the items that name this ticket or concern what it changes. Plan the ones that
+   its criteria cover.
 2. Check that the ticket is open and labeled `ready-for-agent`, and that every
    blocker is closed:
    `gh api 'repos/{owner}/{repo}/issues/<n>/dependencies/blocked_by'`.
@@ -117,8 +120,21 @@ test. Fix those that fail and keep the tests that protect a rule.
 - Check every [gate](#gates), then mark the PR ready. If a gate stops holding, return it
   to draft. The user merges.
 - Start the report with **finished**, or **not finished** and the exact blocker. Add the
-  PR link, what was proved, findings fixed or withdrawn, defaults you chose and issues
-  you opened.
+  PR link, what was proved, findings fixed or withdrawn, defaults you chose, issues
+  you opened and follow-ups you added.
+
+### Follow-ups
+
+#43 Follow-ups from finished tickets is the one list of leftovers: known limits, notes
+from the attack and the reviews that still apply, and checks nobody has done. Leave out
+choices made on purpose and what an open ticket's criteria already cover.
+
+- Add each leftover as an unticked item under its area, with an invented example, the
+  ticket it came from, whether you tested it on the final commit, and the open ticket
+  that could take it.
+- Tick each item that this PR fixes, and add the PR's link.
+- Read the ticket's text again right before you edit it, because other sessions add to
+  it too.
 
 ### Proof table
 
