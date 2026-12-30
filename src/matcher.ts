@@ -1,4 +1,4 @@
-import { mentionedFootnotes } from "./cross-references";
+import { mentionedFootnotes, mentionedNeighbors } from "./cross-references";
 import type { Footnote } from "./draft-reader";
 import { btlLikeness, citesSame, sentenceLikeness, stillCites, withoutPages, wordCount } from "./likeness";
 import { citesItself, FIRST_SIGNAL, PREVIOUS_SOURCE } from "./sources";
@@ -9,16 +9,21 @@ const BTL_AND_SENTENCE: Key = ({ btl, fullSentence }) => JSON.stringify([btl, fu
 const EVERYTHING: Key = ({ btl, fullSentence, atl }) => JSON.stringify([btl, fullSentence, atl]);
 
 const hasWords = (text: string) => /\p{L}/u.test(text);
+/** Other words for a source or a place somewhere else, as in "Doe, op. cit., at 5", "Doe, above, at 5", "the same act" or only "At 5". */
+const POINTS_BACK =
+  /(?<!\p{L})(?:(?:op|loc)\.?\s+cit|same\s+(?:source|act|statute|case|article|book|author|section|page|opinion|work)|(?:ante|post|above|below),?\s+(?:at|pp?\.|\d))(?!\p{L})|^(?:see\s+)?(?:at|pp?\.)\s+\d/iu;
 /** "Id." and "See Doe, supra note 5" can be the text of any footnote. A full citation nearly always has a number. */
-const standsAlone = (btl: string) => /\d/.test(btl) && !PREVIOUS_SOURCE.test(btl) && !/\b(?:supra|infra)\b/i.test(btl) && mentionedFootnotes(btl).length === 0;
+const standsAlone = (btl: string) => /\d/.test(btl) && !POINTS_BACK.test(btl) && mentionedNeighbors(btl).length === 0 && !PREVIOUS_SOURCE.test(btl) && !/\b(?:supra|infra)\b/i.test(btl) && mentionedFootnotes(btl).length === 0;
 
+/** Any longer word in lowercase can mean that a text isn't a citation, as in "The rule took effect in May 1999". */
+const SAYS_SOMETHING = /(?<![\p{L}\p{N}.'’-])\p{Ll}[\p{L}'’]{3,}/u;
 /** The whole citations between the semicolons of a BTL, without their signals. The sources aren't used, because BTLs that can't be cut up with certainty are a single one. */
 const citationsIn = (btl: string) =>
   btl
     .split(";")
     .map((part) => part.trim().replace(FIRST_SIGNAL, "").replace(/\.$/, ""))
     // A semicolon inside brackets isn't between two citations, as in "(on file; last visited May 2, 2024)".
-    .filter((part) => /^[\p{Lu}\d][^()]*(?:\([^()]*\)[^()]*)*$/u.test(part) && wordCount(part) >= 4 && standsAlone(part));
+    .filter((part) => /^[\p{Lu}\d][^()]*(?:\([^()]*\)[^()]*)*$/u.test(part) && wordCount(part) >= 4 && !SAYS_SOMETHING.test(part.replace(/\([^()]*\)/g, "")) && standsAlone(part));
 
 export interface Matches {
   /** The place in the new round of each place in the previous one, for the footnotes that are certainly the same. */
@@ -122,9 +127,14 @@ class Matcher {
   /** Matches footnotes that were edited, where nothing else comes close. */
   private matchEdited(): boolean {
     const now = this.freeNow();
-    const sure = this.freeBefore().flatMap((b) => now.flatMap((n) => (this.isSureEdit(b, n) && !this.hasRival(b, n) ? [[b, n] as const] : [])));
-    for (const [b, n] of sure) this.match(b, n);
-    return sure.length > 0;
+    const pairs = this.freeBefore().flatMap((b) => now.map((n) => [b, n] as const));
+    const sure = pairs.filter(([b, n]) => this.isSureEdit(b, n) && !this.hasRival(b, n));
+    // Where two footnotes changed places, neither is certainly in its old one.
+    const others = [...sure, ...pairs.filter(([b, n]) => this.likeness(b, n).sum >= 1.4)];
+    const hasMoved = ([b, n]: readonly [number, number]) => others.some(([before, after]) => (before < b && after > n) || (before > b && after < n));
+    const kept = sure.filter((pair) => this.isSureEdit(...pair, false) || !hasMoved(pair));
+    for (const [b, n] of kept) this.match(b, n);
+    return kept.length > 0;
   }
 
   /** Whether another footnote without a match is nearly as much like one of these two as they are like each other. */
@@ -136,13 +146,13 @@ class Matcher {
   }
 
   /** Whether two footnotes would certainly be the same one if no other footnote were like either of them. */
-  private isSureEdit(b: number, n: number): boolean {
+  private isSureEdit(b: number, n: number, isInPlace = this.isInSamePlace(b, n)): boolean {
     const { btl, text, sum } = this.likeness(b, n);
     const { fullSentence, btl: oldBtl } = this.before[b]!;
     // "Id." and "See supra note 5" can be the text of any footnote, and "The court agreed." the sentence of any.
     const namesSource = citesItself(oldBtl);
     const isSameBtl = btl === 1 && citesSame(oldBtl, this.now[n]!.btl) && this.haveSameNotes(b, n);
-    if (this.isInSamePlace(b, n)) return text === 1 || (isSameBtl && text >= (namesSource ? 0.5 : 0.8)) || (Math.min(btl, text) >= 0.5 && sum >= 1.4 && (this.keepsSources(b, n) || this.shareCitation(b, n)));
+    if (isInPlace) return text === 1 || (isSameBtl && text >= (namesSource ? 0.5 : 0.8)) || (Math.min(btl, text) >= 0.5 && sum >= 1.4 && (this.keepsSources(b, n) || this.shareCitation(b, n)));
     if (namesSource && isSameBtl && text >= 0.8) return true;
     return text === 1 && ((btl >= 0.5 && this.shareCitation(b, n)) || (wordCount(fullSentence) >= LONG_SENTENCE && this.isOnlyOneThere(b, n)));
   }
@@ -169,8 +179,8 @@ class Matcher {
   private haveSameNotes(b: number, n: number): boolean {
     const [before, now] = [this.before[b]!.btl, this.now[n]!.btl];
     const [notes, notesNow] = [mentionedFootnotes(before), mentionedFootnotes(now)];
-    // Drafts can have numbers that nobody updated.
-    if (before === now || notes.length === 0) return true;
+    // Drafts can have numbers that nobody updated. In another place it's more likely that another note is meant.
+    if ((before === now && this.isInSamePlace(b, n)) || notes.length === 0) return true;
     // One without a match yet can still get one, and then this is asked again.
     return notes.every((number) => {
       const place = this.before.findIndex((one) => one.number === number);

@@ -31,10 +31,13 @@ export function btlLikeness(a: string, b: string): number {
 }
 
 /**
- * The page in a source, in "Doe, supra note 1, at 5", "34 Inv. Rep. 5, 7" or "Doe (n 1) 5". No other number counts as one, because it
- * can be all that tells two sources apart: "Lamp Act § 5", "Lamp Report 5 (1801)", or the first page of a case.
+ * The page in a source, in "Doe, supra note 1, at 5", "34 Inv. Rep. 5, 7", "Doe (n 1) 5" or "Doe, Lamps (Lamp Press 1801) 5". No other
+ * number counts as one, because it can be all that tells two sources apart: "Lamp Act § 5", "Lamp Report 5 (1801)", or the first
+ * page of a case.
  */
-const PAGE = /(?<=\bat\s|(?<!(?:§|\bch\.)\s*)(?<!\d)\d+,\s|#,\s|[\d#]\)\s)(?!(?:1[5-9]|20)\d\d(?!\d))\d+(?:[–-]\d+)?(?=[.;,](?:\s|$)|\s\(|$)/g;
+const NUMBERS = "\\d+(?:[–-]\\d+)?";
+const AFTER_FIRST_PAGE = `(?<![\\p{L}\\p{N}.])\\d+\\s(?:(?:[\\p{Lu}&]|\\d+\\p{Ll})[^\\s,;()§]*\\s)+(?:${NUMBERS},\\s)+`;
+const PAGE = new RegExp(`(?<=(?<!\\p{L})at\\s|#,\\s|#\\)\\s|\\(\\p{Lu}[^()]*\\d\\)\\s|${AFTER_FIRST_PAGE})(?!(?:1[5-9]|20)\\d\\d(?!\\d))${NUMBERS}(?=[.;,](?:\\s|$)|\\s\\(|$)`, "gu");
 
 /** A BTL without its pages and the numbers of the footnotes it refers to. */
 export const withoutPages = (btl: string) => numberless(btl).replace(PAGE, "#");
