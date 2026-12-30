@@ -6,7 +6,10 @@ import { createSubDoc } from "../src/create-sub-doc";
 import { readSubDoc } from "../src/sub-doc-reader";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
 import type { AnswerKey } from "./known-answer/answer-key";
+import { sayIn } from "./support/comment-in-word";
+import { editRow, type as typeIn } from "./support/edit-rows";
 import { editEntries, editPart } from "./support/edit-word";
+import { readShownComments } from "./support/read-comments";
 import { readWords } from "./support/sourcing";
 import { readBack, readIndexTable } from "./support/read-back";
 
@@ -31,12 +34,12 @@ test("the previous ATL or BTL follows only the field that changed, for one round
 });
 
 /** Read the shading Word applies through character styles, independently of people's highlights. */
-function shaded(doc: Uint8Array) {
+function shaded(doc: Uint8Array, property = "shd") {
   const files = unzipSync(doc);
   const xml = (name: string) => new DOMParser().parseFromString(strFromU8(files[`word/${name}.xml`]!), "text/xml");
   const first = (el: Element, name: string) => el.getElementsByTagNameNS("*", name)[0];
   const colors = new Map(Array.from(xml("styles").getElementsByTagNameNS("*", "style"), (style) =>
-    [style.getAttribute("w:styleId"), first(style, "shd")?.getAttribute("w:fill")]));
+    [style.getAttribute("w:styleId"), first(style, property)?.getAttribute(property === "shd" ? "w:fill" : "w:val")]));
   return Array.from(xml("document").getElementsByTagNameNS("*", "p")).flatMap((paragraph) => {
     const runs = Array.from(paragraph.getElementsByTagNameNS("*", "r"));
     const label = runs[0] && first(runs[0], "rStyle")?.getAttribute("w:val") === "FieldLabel" ? runs.shift() : undefined;
@@ -63,6 +66,64 @@ test("both sides mark each edit, leaving the words between them alone", () => {
 });
 
 const italic = (text: string) => t(text).replace("<w:r>", "<w:r><w:rPr><w:i/></w:rPr>");
+
+test("a person's shading leaves a visible border on the changed word", () => {
+  const first = round(draft("Lamps glow.", "Lamp Act § 4."));
+  const yellow = t("Lamp").replace("<w:r>", '<w:r><w:rPr><w:shd w:val="clear" w:fill="FFFF00"/></w:rPr>');
+  const worked = editEntries(first, (xml) => xml.replace(t("Lamp Act § 4."), yellow + t(" Act § 4.")));
+  const second = round(draft("Lamps glow.", p(italic("Lamp"), t(" Act § 4."))), worked);
+  expect(strFromU8(unzipSync(second)["word/document.xml"]!)).toContain('w:fill="FFFF00"/></w:rPr><w:t xml:space="preserve">Lamp<');
+  expect(shaded(second, "bdr")).toEqual([["BTL", "single:Lamp"], ["Previous BTL", "dashed:Lamp"]]);
+});
+
+test("a comment on previous wording never moves silently onto a different draft", () => {
+  const act = (name: string) => draft("Section Four of the " + name + " Act governs.", "Lamp Act § 4.");
+  const second = round(act("Wick"), round(act("Lamp")));
+  const text = "Was this about the Lamp Act?";
+  const worked = sayIn(second, { on: "Four", after: "Previous ATL", text });
+  const third = round(act("Oil"), worked);
+  for (const doc of [third, round(act("Oil"), third)]) {
+    expect(readShownComments(doc)).toMatchObject([
+      { field: "ATL", on: "Section Four of the Oil Act governs.", text: [text] },
+      { replyTo: text, text: ["In round 2, this sub doc comment was on “Four” in the Previous ATL."] },
+    ]);
+  }
+});
+
+test("a pre-existing Current Text style still makes people's notes bold", () => {
+  const article = draft("Lamps glow.", "Lamp Act § 4.");
+  const legacy = editPart(round(article), "customXml/item1.xml", (xml) => xml.replace("0.19.0", "0.18.0"));
+  const styled = editPart(legacy, "word/styles.xml", (xml) => xml.replace(/<w:style [^>]*w:styleId="CurrentText">.*?<\/w:style>/,
+    '<w:style w:type="character" w:styleId="CurrentText"><w:name w:val="Current Text"/><w:rPr><w:b/></w:rPr></w:style>'));
+  const worked = editRow(styled, 0, typeIn("Notes", t("Check chapter").replace("<w:r>", '<w:r><w:rPr><w:rStyle w:val="CurrentText"/></w:rPr>')));
+  const next = round(article, worked);
+  for (const doc of [next, round(article, next)]) {
+    const files = unzipSync(doc);
+    const xml = (path: string) => new DOMParser().parseFromString(strFromU8(files[path]!), "text/xml");
+    const note = Array.from(xml("word/document.xml").getElementsByTagName("w:r")).find((run) => run.textContent === "Check chapter")!;
+    const id = note.getElementsByTagName("w:rStyle")[0]?.getAttribute("w:val");
+    const style = Array.from(xml("word/styles.xml").getElementsByTagName("w:style")).find((one) => one.getAttribute("w:styleId") === id);
+    expect(style?.getElementsByTagName("w:b").length).toBe(1);
+    expect(shaded(doc)).toEqual([]);
+  }
+});
+
+test("a reader without color history cannot prove that a font color changed", () => {
+  const first = round(draft("Lamps glow.", "Lamp Act § 4."));
+  // A 0.18 draft with red text produced exactly the same record as a plain one.
+  const legacy = editPart(first, "customXml/item1.xml", (xml) => xml.replace("0.19.0", "0.18.0"));
+  const red = t("Lamp").replace("<w:r>", '<w:r><w:rPr><w:color w:val="FF1010"/></w:rPr>');
+  const colored = (section: number) => draft("Lamps glow.", p(red, t(` Act § ${section}.`)));
+  const upgraded = round(colored(4), legacy);
+  const { fields, heading } = readBack(upgraded, { showFormatting: true })[0]!;
+  expect(heading).toMatch(/Changed .*didn't record text colors/);
+  expect(fields.BTL).toEqual(["{color=FF1010:Lamp} Act § 4."]);
+  expect(fields["Previous BTL"]).toBeUndefined();
+  expect(shaded(upgraded)).toEqual([]);
+  expect(shaded(round(colored(5), legacy))).toEqual([["BTL", "D9F2E3:5"], ["Previous BTL", "FCE0DC:4"]]);
+  expect(readBack(round(colored(4), upgraded))[0]!.heading).toContain("Unchanged");
+  expect(readSubDoc(round(colored(4))).record.format).toBe(4);
+});
 
 test("Word's underline values and font colors are compared without becoming people's marks", () => {
   const normal = draft("Lamps glow.", "Lamp Act § 4.");

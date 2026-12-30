@@ -80,6 +80,13 @@ export function joinLines(parts: FormattedText[]): FormattedText {
   return whole;
 }
 
+/** Rejoin spans that differ only in color when the previous sub doc didn't record colors. */
+export function withoutColors(content: FormattedText): FormattedText {
+  const plain: FormattedText = { text: "", formats: [] };
+  for (const { text, format: { color: _, ...format } } of pieces(content)) append(plain, text, format);
+  return plain;
+}
+
 /** Cuts a text into pieces that each have one format. */
 export function pieces({ text, formats }: FormattedText): { text: string; format: Format }[] {
   const cut: { text: string; format: Format }[] = [];

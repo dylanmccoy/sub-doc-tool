@@ -1,4 +1,4 @@
-import { append, pieces, sameFormat, type Format, type FormattedText } from "./formatted-text";
+import { append, pieces, sameFormat, withoutColors, type Format, type FormattedText } from "./formatted-text";
 
 /** Match whole words, punctuation and spaces. Offsets, like the draft's, count UTF-16 code units. */
 const tokens = (text: string) => Array.from(text.matchAll(/[\p{L}\p{N}\p{M}_]+|\s+|./gu), ({ 0: word, index }) => ({ word, index }));
@@ -35,8 +35,8 @@ function formatsOf({ text, formats }: FormattedText) {
 }
 
 /** Only the displayed copies have shading. The draft, its comment offsets and people's own marks stay intact. */
-export function differences(previous: FormattedText, current: FormattedText) {
-  const [before, after] = [formatsOf(previous), formatsOf(current)];
+export function differences(previous: FormattedText, current: FormattedText, hasColorHistory: boolean) {
+  const [before, after] = [formatsOf(previous), formatsOf(hasColorHistory ? current : withoutColors(current))];
   const old = new Uint8Array(previous.text.length).fill(1);
   const now = new Uint8Array(current.text.length).fill(1);
   const [left, right] = [tokens(previous.text), tokens(current.text)];

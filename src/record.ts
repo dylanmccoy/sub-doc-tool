@@ -12,9 +12,15 @@ export const RECORD_NAMESPACE = "urn:sub-doc-tool:record";
 /**
  * Add one when an older version of the tool would misread the record. Versions before 0.13.0 don't know old parts of a BTL, and those before
  * 0.17.0 take the lines about proof to check and sources that are no longer cited for something that people typed.
- * Versions before 0.19.0 would do the same with a previous ATL or BTL.
+ * Versions before 0.19.0 would do the same with a previous ATL or BTL and draft text colors.
  */
-const FORMATS = { first: 1, withOldParts: 2, withMatchedSources: 3, withPreviousText: 4 } as const;
+const FORMATS = { first: 1, withOldParts: 2, withMatchedSources: 3, withComparisonsAndColors: 4 } as const;
+
+/** 0.19 introduced both text colors in the draft and the tool's comparison styles. */
+export function recordsColors({ toolVersion }: Pick<SubDocRecord, "toolVersion">) {
+  const [major, minor] = String(toolVersion).split(".").map(Number);
+  return major! > 0 || (major === 0 && minor! >= 19);
+}
 
 /** What a sub doc remembers for later rounds. People don't see it, and nothing they do in Word changes it. */
 export interface SubDocRecord {
@@ -128,7 +134,8 @@ export const newRecord = (content: Omit<SubDocRecord, "format" | "toolVersion">,
 });
 
 function formatFor(footnotes: RecordedFootnote[], hasProofToCheck: boolean) {
-  if (footnotes.some(({ change }) => change?.previousAtl || change?.previousBtl)) return FORMATS.withPreviousText;
+  if (footnotes.some(({ change, formats, sources }) => change?.previousAtl || change?.previousBtl ||
+    [...Object.values(formats), ...sources.map((one) => one.formats)].some((spans) => spans.some(({ format }) => format.color)))) return FORMATS.withComparisonsAndColors;
   if (hasProofToCheck || footnotes.some(({ sources }) => sources.some(({ isRemoved, meant }) => isRemoved || meant))) return FORMATS.withMatchedSources;
   return footnotes.some(({ sources }) => sources.some(({ oldPart }) => oldPart)) ? FORMATS.withOldParts : FORMATS.first;
 }
@@ -148,7 +155,7 @@ export function readRecord(json: string): SubDocRecord | undefined {
     return undefined;
   }
   if (typeof record?.format !== "number") return undefined;
-  if (record.format > FORMATS.withPreviousText) {
+  if (record.format > FORMATS.withComparisonsAndColors) {
     throw new LeadError(
       `This sub doc was made with a newer version of the tool (${record.toolVersion}). Use that version or a later one.`,
     );

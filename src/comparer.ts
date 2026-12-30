@@ -1,6 +1,6 @@
 import { mentionedFootnotes, mentionedNeighbors } from "./cross-references";
 import type { Footnote } from "./draft-reader";
-import { sameFormats, slice, type FormattedText } from "./formatted-text";
+import { sameFormats, slice, withoutColors, type FormattedText } from "./formatted-text";
 import { DELETED_TITLE, type Change } from "./labels";
 import { stillCites } from "./likeness";
 import { matchFootnotes } from "./matcher";
@@ -30,7 +30,7 @@ export interface Comparison {
  * Compares the footnotes of two rounds. A wrong match is worse than a missed one. So where it isn't certain that a footnote
  * was edited, it counts as deleted and new, and both reasons name the other one.
  */
-export function compare(before: Footnote[], now: Footnote[], previousRound: number): Comparison {
+export function compare(before: Footnote[], now: Footnote[], previousRound: number, hasColorHistory = true): Comparison {
   const { matches, possible, citesAnother } = matchFootnotes(before, now);
   const swap = (pairs: Map<number, number>) => new Map([...pairs].map(([b, n]) => [n, b]));
   const [previousOf, possiblePreviousOf] = [swap(matches), swap(possible)];
@@ -52,7 +52,7 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
   return {
     footnotes: now.map(({ btl }, n) => {
       const previous = previousOf.get(n);
-      if (previous !== undefined) return { previous, change: changes.describe(previous, n), sources: sourcesOf(previous, n), ...(citesAnother.has(n) && { citesAnother: true }) };
+      if (previous !== undefined) return { previous, change: changes.describe(previous, n, hasColorHistory), sources: sourcesOf(previous, n), ...(citesAnother.has(n) && { citesAnother: true }) };
       const maybe = possiblePreviousOf.get(n);
       if (maybe !== undefined) {
         const reason = `Added, moved or edited in ${current}. It may be old footnote ${before[maybe]!.number}, under “${DELETED_TITLE}”`;
@@ -149,11 +149,13 @@ class Differences {
     return isInBoth ? this.isSameTarget(b + steps, n + steps) : this.before[b + steps] === this.now[n + steps];
   }
 
-  describe(b: number, n: number): Change {
+  describe(b: number, n: number, hasColorHistory: boolean): Change {
     const [before, now] = [this.before[b]!, this.now[n]!];
     const { notes, neighbor, previousSource } = this.mayCiteAnother[n]!;
+    const unknownColor = !hasColorHistory && Object.values(now.formats).some((spans) => spans.some(({ format }) => format.color));
     const reasons = [
       now.btl !== before.btl && "The BTL changed",
+      unknownColor && "The earlier sub doc didn't record text colors. Check them in the earlier draft",
       now.fullSentence !== before.fullSentence && "The sentence changed",
       now.fullSentence === before.fullSentence && now.atl !== before.atl && "The ATL covers a different part of the sentence",
       notes.length === 1 && `Note ${notes[0]} may be a different footnote now, or cite something else`,
@@ -164,7 +166,8 @@ class Differences {
       hasPlaceholder(`${now.btl}\n${now.fullSentence}`) && "It has a symbol, equation, picture or other content that the tool can't compare",
     ].filter((reason) => reason !== false);
     const previousNumber = before.number;
-    const differs = (key: "atl" | "btl" | "fullSentence") => before[key] !== now[key] || !sameFormats(before.formats[key], now.formats[key]);
+    const differs = (key: "atl" | "btl" | "fullSentence") => before[key] !== now[key] ||
+      !sameFormats(before.formats[key], unknownColor ? withoutColors({ text: now[key], formats: now.formats[key] }).formats : now.formats[key]);
     const previousText = {
       ...(differs("atl") && { previousAtl: { text: before.atl, formats: before.formats.atl } }),
       ...(differs("btl") && { previousBtl: { text: before.btl, formats: before.formats.btl } }),

@@ -7,7 +7,7 @@ import { addMarks, keepMark, type Mark } from "./marks";
 import { slice, type FormattedText } from "./formatted-text";
 import { isDeleted, type Change } from "./labels";
 import { footnoteId, sourceId } from "./markers";
-import { currentSources, type RecordedFootnote, type RecordedSource, type SubDocRecord } from "./record";
+import { currentSources, recordsColors, type RecordedFootnote, type RecordedSource, type SubDocRecord } from "./record";
 import { isWorkedOn, JOBS, lastAsked, toSignOff, type SignOff } from "./sign-offs";
 import { mayCiteSame, mayHaveAdded, type SourceMatches } from "./source-matcher";
 import { findNewComments, matchComments, placeAll, placeAnswers, type NewComment } from "./sub-doc-comments";
@@ -59,7 +59,7 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
       });
     });
   const divided = before.map(({ sources }) => divide(sources));
-  const { footnotes: compared, deleted } = compare(before.map((one, i) => ({ ...one, sources: divided[i]!.map(({ source }) => source) })), footnotes, record.round);
+  const { footnotes: compared, deleted } = compare(before.map((one, i) => ({ ...one, sources: divided[i]!.map(({ source }) => source) })), footnotes, record.round, recordsColors(record));
   const changedSources = new Set(compared.flatMap(({ change, previous }) => (previous !== undefined && change.label === "Changed" ? currentSources(before[previous]!.sources).map(({ id }) => id) : [])));
   /** A row that was copied to another entry can be for that one, or still for the footnote whose text it shows. */
   const carryRows = (rows: AddedRow[], isEntryChanged: boolean) =>
