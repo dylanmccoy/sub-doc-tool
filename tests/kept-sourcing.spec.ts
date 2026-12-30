@@ -187,6 +187,23 @@ test("a source that is still quoted isn't called “no longer cited”, also whe
   expect(back.warnings.join()).toContain("someone has to move their earlier sourcing to the right source: FN 1.");
 });
 
+test("a case or a law that is still named in another source isn't called “no longer cited”", () => {
+  const CASE = "Smith v. Jones, 500 U.S. 1, 5 (1991)";
+  for (const [btl, now, old] of [
+    [`See ${CASE}; Smith v. Jones, 500 U.S. 1, 9 (1991) (Roe, J., dissenting); ${DOE}.`, `See ${CASE}; ${DOE}.`, "B"],
+    [`See 42 U.S.C. § 1983; ${CASE} (applying 42 U.S.C. § 1983).`, `See ${CASE} (applying 42 U.S.C. § 1983).`, "A"],
+  ] as const) {
+    const first = editRows(round1(lamps(btl)), (row, i) => prove("ABC"[i]!)(row));
+    const second = next(first, lamps(now));
+    expect(rowsOf(second.subDoc).filter((row) => row.startsWith("Old")).map((row) => row.split(" | ").slice(1))).toEqual([["TO PLACE", old]]);
+    expect(second.warnings.join()).toContain("someone has to move their earlier sourcing to the right source: FN 1.");
+  }
+  // It comes back only in the brackets of another source.
+  const gone = next(editRows(round1(lamps(`See ${DOE}; 42 U.S.C. § 1983.`)), (row, i) => prove("AB"[i]!)(row)), lamps(`See ${DOE}.`)).subDoc;
+  expect(rowsOf(gone)[1]).toBe("Old: 42 U.S.C. § 1983. | NOT CITED | B");
+  for (const now of [`See ${DOE}; ${CASE} (applying § 1983).`, `See ${DOE} (applying § 1983).`]) expect(rowsOf(next(gone, lamps(now)).subDoc).at(-1)).toBe("Old: 42 U.S.C. § 1983. | TO PLACE | B");
+});
+
 test("sourcing for a source that is no longer cited is marked for someone to place when a new source may be that one", () => {
   const second = next(editRow(round1(lamps(`See ${DOE}; ${MOSS}.`)), 1, prove("MOSS")), lamps(`See ${DOE}.`));
   expect([second.warnings, rowsOf(second.subDoc)]).toEqual([[], [`See ${DOE}.`, `Old: ${MOSS}. | NOT CITED | MOSS`]]);
@@ -340,7 +357,7 @@ test("in random drafts, no source gets the proof of another one", () => {
   const sum = (of: "all" | "matched") => Object.values(counts).reduce((total, one) => total + one[of], 0);
   // Without matched sources, all of these would be left for someone to place.
   expect(sum("all")).toBeGreaterThan(4000);
-  expect(sum("matched") / sum("all")).toBeGreaterThan(0.55);
+  expect(sum("matched") / sum("all")).toBeGreaterThan(0.5);
 });
 
 test("in random sub docs, every proof and finished sign-off is there once and beside its own source, also in a third round", () => {

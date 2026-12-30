@@ -46,6 +46,8 @@ interface Unit {
 
 /** What tells one work from another. */
 interface Work {
+  /** The citation as the draft has it. */
+  written: string;
   /** Its words, and the same without the explanations at its end. */
   words: string;
   unexplained: string;
@@ -133,7 +135,7 @@ const toWork = (citation: string): Work => {
   const own = withoutExplanation(citation);
   const pages = mayNotBePage(citation) ? [NAMED_PAGE] : [NAMED_PAGE, ...OTHER_PAGES];
   const same = (text: string) => pages.reduce((left, page) => left.replace(page, "#"), text).toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, " ");
-  return { words: same(citation), unexplained: same(own), name: nameOf(own), published: readWork(own) };
+  return { written: citation, words: same(citation), unexplained: same(own), name: nameOf(own), published: readWork(own) };
 };
 
 /** Whether two citations differ only in numbers that could be pages. That proves neither that they are one source nor that they are two. */
@@ -203,7 +205,7 @@ function workOf(meaning: Meaning, footnotes: Footnote[]): Work | undefined {
   const cited = findCase(citation, footnotes);
   if (!cited || isOnlyShortCase(citation)) return cited;
   const whole = toWork(citation);
-  return { ...whole, words: `${whole.words} | ${cited.words}`, unexplained: `${whole.unexplained} | ${cited.words}`, published: undefined };
+  return { ...whole, written: `${whole.written} | ${cited.written}`, words: `${whole.words} | ${cited.words}`, unexplained: `${whole.unexplained} | ${cited.words}`, published: undefined };
 }
 
 /** The words that say what a source is about. The name of a reporter doesn't. */
@@ -243,10 +245,38 @@ function behindCitation(text: string): string {
   return ends.length > 0 ? text.slice(Math.min(...ends)) : "";
 }
 
-/** Whether a source can be cited inside the text of another one. It can be there by its short name or its initials. */
+/** What can name a source: its words without its date and reporter, its numbers, and the volumes that it is in. */
+function namesOf(citation: string): Record<"words" | "capitals" | "initials" | "numbers" | "volumes", string[]> {
+  const published = allPublished(citation);
+  const rest = published.reduceRight((left, { at, end }) => `${left.slice(0, at)} ${left.slice(end)}`, citation).replace(/\((?!\p{Ll}{3})[^()]*(?:1[5-9]|20)\d\d\)/gu, " ");
+  return {
+    words: lettersOf(rest).filter((word) => !COMMON_WORDS.has(word) && !COMMON_NAMES.has(word)),
+    capitals: rest.match(/(?<!\p{L})\p{Lu}[\p{L}'’]*/gu) ?? [],
+    /** "NLB" or "N.L.B." */
+    initials: (rest.match(/(?<!\p{L})(?:\p{Lu}{2,}(?!\p{Ll})|(?:\p{Lu}\.\s?){2,})/gu) ?? []).map((one) => one.replace(/[^\p{L}]/gu, "")),
+    numbers: published.length > 0 ? published.flatMap(({ page }) => page ?? []) : (rest.match(/\d+/g) ?? []),
+    volumes: published.map(({ volume }) => volume),
+  };
+}
+
+/** Whether anything in the text of a source, brackets and all, can name another one. Then it can still be cited there. */
+function mayName(work: Work, text: string): boolean {
+  const [own, others] = [namesOf(work.written), namesOf(text)];
+  // "Nat" of "Nat'l" is how "National" starts.
+  const isWord = (a: string, b: string) => a === b || (Math.min(a.length, b.length) > 2 && (a.startsWith(b) || b.startsWith(a)));
+  if (own.words.some((word) => lettersOf(text).some((other) => isWord(word, other)))) return true;
+  if (own.numbers.some((number) => [...text.matchAll(/\d+/g)].some(([other]) => other === number))) return true;
+  if (own.volumes.some((volume) => others.volumes.includes(volume))) return true;
+  const canStand = (initials: string[], capitals: string[]) => initials.some((some) => capitals.some((name) => name[0] === some[0]));
+  if (canStand(others.initials, own.capitals)) return true;
+  // A law has other names than its number, and initials can stand for any name.
+  const behind = behindCitation(text);
+  return (own.words.length === 0 || own.initials.length > 0) && /\p{Lu}\p{Ll}/u.test(behind);
+}
+
+/** Whether what a source quotes or cites in its brackets isn't certainly something else. */
 function mayBeInside(work: Work, text: string): boolean {
   const behind = behindCitation(text);
-  if (tellingWords(work.words).some((word) => lettersOf(behind).includes(word))) return true;
   return behind.split(/\((?=\p{Ll}{3})|\)\s*(?=\()|;\s|,\s+(?:with|and)\s/u).some((piece) => {
     const isCiting = /^\W*(?:quot|cit)\p{Ll}+\s/u.test(piece);
     const cited = piece.replace(/^[\s,(]*(?:\p{Ll}[\p{Ll}'’]*\.?\s+)+/u, "").replace(/[\s).;]+$/, (end) => (end.startsWith(")") && /\(\D*\d{4}$/.test(piece.slice(0, piece.length - end.length)) ? ")" : ""));
@@ -255,19 +285,18 @@ function mayBeInside(work: Work, text: string): boolean {
   }) || /(?<!\p{L})(?:id\.|ibid|supra)/iu.test(behind);
 }
 
-/** Whether a text that can't be followed, such as "Smith, 12 F.3d at 47" when two cases fit, can be a short form of a source. */
-const mayBeShortFor = (work: Work, text: string) =>
-  tellingWords(work.words).some((word) => lettersOf(text).includes(word)) || allPublished(work.words.toUpperCase()).some(({ volume }) => allPublished(text).some((one) => one.volume === volume));
+/** Whether a source can still be cited somewhere in a text. */
+const mayBeIn = (work: Work, text: string) => mayName(work, text) || mayBeInside(work, text);
 
 /** The same for two texts alone, when nothing shows what an "Id." in them means. */
 export function mayCiteSame(before: string, now: string): boolean {
   const [some, others] = [before, now].map((text) => splitAtSemicolons(text).map(cleaned));
-  return some!.some((one) => others!.some((other) => mayBeInside(toWork(one), other) || ![one, other].every((text) => citesItself(text) && !/(?<!\p{L})(?:id|ibid|supra|infra|notes?|nn?)(?!\p{L})/iu.test(text)) || !areOthers(toWork(one), toWork(other))));
+  return some!.some((one) => others!.some((other) => mayBeIn(toWork(one), other) || ![one, other].every((text) => citesItself(text) && !/(?<!\p{L})(?:id|ibid|supra|infra|notes?|nn?)(?!\p{L})/iu.test(text)) || !areOthers(toWork(one), toWork(other))));
 }
 
 /** Whether a source can be in what was added to another one, such as "(quoting Moss, Wax 7)". */
 export function mayHaveAdded(source: string, before: string, now: string): boolean {
-  if (splitAtSemicolons(now).some((text) => mayBeInside(toWork(cleaned(source)), cleaned(text)))) return true;
+  if (splitAtSemicolons(now).some((text) => mayBeIn(toWork(cleaned(source)), cleaned(text)))) return true;
   const earlier = lettersOf(before);
   const added = lettersOf(now).filter((word) => !earlier.includes(word));
   // Initials or an abbreviation can be of anything.
@@ -411,7 +440,8 @@ function isRemoved(units: Unit[], before: Unit[], now: Unit[], pairs: Map<number
     now.every((other, n) => {
       if (!work || SAME.some((isPair) => isPair({ ...unit, work, text }, other)) || (other.work && isSameButNumbers(work, other.work))) return false;
       const pair = pairs.get(n);
-      if (mayBeInside(work, cleaned(other.text)) || (!other.work && mayBeShortFor(work, cleaned(other.text)))) return false;
+      // An unchanged source can still name this one, and an "Id." names what it leads to.
+      if ([cleaned(other.text), other.work?.written ?? ""].some((one) => mayBeIn(work, one))) return false;
       // An "Id." that can't be followed can be this source, wherever it was before.
       if (isReference(other) && !other.work) return false;
       if (pair && !pair.isEdited) return true;

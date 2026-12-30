@@ -13,6 +13,7 @@ const DOE = "Jane Doe, Lamps, 5 Inv. L. Rev. 4, 9 (1801)";
 const SMITH = "Smith v. Jones, 12 F.3d 45, 47 (2d Cir. 1999)";
 const ROE = "Ruth Roe, Glass and Oil 88 (1850)";
 const MOSS = "Carl Moss, Wax 7 (1805)";
+const CASE = "Smith v. Jones, 500 U.S. 1, 5 (1991)";
 const BARGE = "Amber Barge v. Dock Fund, 500 U.S. 45, 47 (1991)";
 
 /**
@@ -207,6 +208,40 @@ const REMOVED: Case[] = [
   ["one that the source beside it always quoted", `See ${BARGE}; Doe v. Roe, 520 U.S. 99, 101 (1997) (quoting ${BARGE}).`, `See Doe v. Roe, 520 U.S. 99, 101 (1997) (quoting ${BARGE}).`, ["2* > 1", "1 to place"]],
   ["one that a short case beside it can mean", `See ${BARGE}; ${DOE}; Barge, 500 U.S. at 50.`, `See ${DOE}; Barge, 500 U.S. at 50.`, ["2* > 1", "3 > 2", "1 to place"], { before: ["Barge v. Hill, 500 U.S. 90 (1991)."], now: ["Barge v. Hill, 500 U.S. 90 (1991); Amber Barge v. Dock Fund, 500 U.S. 45 (1991)."] }],
   ["one that an Id. beside it quotes", `See ${BARGE}; ${DOE}; id. at 12 (quoting Barge, 500 U.S. at 47).`, `See ${DOE}; id. at 12 (quoting Barge, 500 U.S. at 47).`, ["2* > 1", "3 > 2", "1 to place"]],
+  // The same case is still cited, without the other opinion or its history.
+  ...["dissenting", "concurring"].flatMap((how): Case[] => {
+    const other = `Smith v. Jones, 500 U.S. 1, 9 (1991) (Roe, J., ${how})`;
+    return [
+      [`a ${how} opinion in a case that is still cited`, `See ${CASE}; ${other}; ${DOE}.`, `See ${CASE}; ${DOE}.`, ["1 > 1", "3 > 2", "2 to place"]],
+      [`a case whose ${how} opinion is still cited`, `See ${CASE}; ${DOE}; ${other}.`, `See ${DOE}; ${other}.`, ["2* > 1", "3 > 2", "1 to place"]],
+      [`a ${how} opinion in a short case that is still cited`, `See Doe v. Roe, 520 U.S. 99, 101 (1997); Smith, 500 U.S. at 5; Smith, 500 U.S. at 9 (Roe, J., ${how}).`, "See Doe v. Roe, 520 U.S. 99, 101 (1997); Smith, 500 U.S. at 5.", ["1 > 1", "2 > 2", "3 to place"], { before: [`${CASE}.`], now: [`${CASE}.`] }],
+    ];
+  }),
+  ["a case with its history, which is still cited without it", `See ${CASE}; ${CASE}, aff'g 12 F.3d 5 (2d Cir. 1989); ${DOE}.`, `See ${CASE}; ${DOE}.`, ["1 > 1", "3 > 2", "2 to place"]],
+  ["one that an Id. beside it still means", `See ${CASE}; ${DOE}; id. at 12.`, `See ${CASE}; id. at 7.`, ["1 > 1", "- > 2", "2 to place", "3 to place"]],
+  // A law, a rule or a name in the brackets of a source that stays.
+  ...(
+    [
+      ["42 U.S.C. § 1983", `${CASE} (applying 42 U.S.C. § 1983)`],
+      ["42 U.S.C. § 1983 (2012)", `${DOE} (discussing 42 U.S.C. § 1983)`],
+      ["42 U.S.C. § 1983 (2012)", `${CASE} (applying § 1983)`],
+      ["40 C.F.R. § 60.5 (2012)", `${CASE} (upholding 40 C.F.R. § 60.5)`],
+      ["42 U.S.C. § 1983 (2012)", `${CASE} (construing the Civil Rights Act)`],
+      ["Fed. R. Civ. P. 12", `${CASE} (applying Rule 12)`],
+      ["Nat'l Lamp Bd. v. Gen. Oil, 465 U.S. 822 (1984)", `${DOE} (criticizing NLB)`],
+      ["Nat'l Lamp Bd. v. Gen. Oil, 465 U.S. 822 (1984)", `${DOE} (criticizing N.L.B.)`],
+      ["NLB v. DEF, 465 U.S. 822 (1984)", `${DOE} (criticizing the National Lamp Board)`],
+      ["Carl Moss, Wax 7 (1805)", `${DOE} (criticizing Moss)`],
+      ["Li v. Wu, 465 U.S. 822 (1984)", `${DOE} (criticizing Li)`],
+    ] as [string, string][]
+  ).flatMap(([one, other]): Case[] => [
+    // The tool keeps a law and an article behind it in one row.
+    [`${one}, first, beside: ${other}`, `See ${one}; ${other}.`, `See ${other}.`, one.includes("U.S.C.") && other.startsWith("Jane") ? ["- > 1", "1 to place"] : ["2* > 1", "1 to place"]],
+    [`${one}, last, beside: ${other}`, `See ${other}; ${one}.`, `See ${other}.`, ["1 > 1", "2 to place"]],
+  ]),
+  ["a law that is named in the history of a case now", `See ${DOE}; 42 U.S.C. § 1988 (2012).`, `See ${DOE}; Doe v. Roe, 520 U.S. 99, 101 (1997), superseded by statute, 42 U.S.C. § 1988.`, ["- > 1", "1 to place", "2 to place"]],
+  ["a law beside a case that shares nothing with it", `See 42 U.S.C. § 1983; ${CASE}.`, `See ${CASE}.`, ["2* > 1", "1 removed"]],
+  ["one that another one names in full", "See Nat'l Lamp Bd. v. Gen. Oil, 465 U.S. 822 (1984); Jane Doe, Wax, 5 Inv. L. Rev. 4 (1801) (criticizing the National Board).", "See Jane Doe, Wax, 5 Inv. L. Rev. 4 (1801) (criticizing the National Board).", ["2* > 1", "1 to place"]],
   ["one while a source that quotes something else stays", `See ${BARGE}; ${DOE} (quoting Hill v. Vale, 510 U.S. 5, 6 (1994)); Nina Hale, Ice, 8 Inv. L. Rev. 70 (1809) (arguing that Congress erred).`, `See ${DOE} (quoting Hill v. Vale, 510 U.S. 5, 6 (1994)); Nina Hale, Ice, 8 Inv. L. Rev. 70 (1809) (arguing that Congress erred).`, ["2* > 1", "3 > 2", "1 removed"]],
   ["one while a case in the same reporter that quotes another was added", `See ${BARGE}; ${DOE}.`, `See Doe v. Roe, 520 U.S. 99, 101 (1997) (quoting Hill v. Vale, 510 U.S. 5, 6 (1994)); ${DOE}.`, ["- > 1", "2 > 2", "1 removed"]],
   ["a book while another one was added", `See ${DOE}; ${MOSS}.`, `See ${DOE}; Nina Hale, Ice 9 (1807).`, ["1 > 1", "- > 2", "2 to place"]],

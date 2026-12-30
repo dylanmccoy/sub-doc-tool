@@ -8,6 +8,8 @@ const SMALL_WORDS = "the of in and that for with by from to many most often ever
 const NAMES = "Doe Roe Moss Hale Ash Reed Lark Birch Stone Marsh Finch Wells Crane Holt Frost Vale".split(" ");
 const ENDS = "lawful void valid proved barred reversed waived timely".split(" ");
 const SHORT = ["The court agreed", "The senate agreed", "The court disagreed"];
+const OPINIONS = ["Reed, J., dissenting", "Vale, J., concurring"];
+const VERBS = ["quoting", "citing", "applying", "discussing", "upholding", "criticizing"];
 const FIRST_NAMES = ["Jane", "Ruth", "Carl", "Nina"];
 
 interface Cite {
@@ -15,6 +17,8 @@ interface Cite {
   page: number;
   /** Another source that it quotes or cites in brackets. */
   quoted?: { source: number; page: number };
+  /** For a case: only another judge's opinion in it, such as "(Reed, J., dissenting)". */
+  opinion?: string;
   /** For a case: also cited in a second reporter, or as "Doe, 12 F.3d at 47" once it was cited in full. */
   isParallel?: boolean;
   isShort?: boolean;
@@ -106,11 +110,13 @@ export function makeRandomPair(seed: number, size = 40, hasSeveral = false): Ran
   const cite = (): Cite => {
     const one: Cite = plainCite();
     if (!hasSeveral) return one;
-    if (random() < 0.12) one.quoted = plainCite();
+    if (random() < 0.15) one.quoted = plainCite();
+    if (random() < 0.08) one.opinion = pick(OPINIONS);
     if (random() < 0.1) one.isParallel = true;
     if (random() < 0.5) one.isShort = true;
     return one;
   };
+  const isCase = (source: number) => (source >= SERIAL ? source % 3 === 0 : source % SIMILAR % 4 === 0);
   const similar = ({ source }: Cite): Cite => ({ source: source >= SERIAL ? source + (source < SERIAL + 15 ? 3 : -3) : source >= SIMILAR ? source - SIMILAR : source + SIMILAR, page: 1 + below(60) });
   const newOne = (previous?: One): One => {
     const kind = random();
@@ -121,6 +127,8 @@ export function makeRandomPair(seed: number, size = 40, hasSeveral = false): Ran
     else if (kind < 0.5) one.cites.push(cite());
     if (hasSeveral && !one.aside) {
       while (random() < 0.6 && one.cites.length < 4) one.cites.push(random() < 0.25 ? similar(one.cites[0]!) : cite());
+      const first = one.cites[0]!;
+      if (isCase(first.source) && random() < 0.2) one.cites.push({ source: first.source, page: 1 + below(60), opinion: pick(OPINIONS) });
       if (random() < 0.7) one.signal = pick(["See", "See, e.g.,", "But see"]);
       if (one.cites.length > 1 && random() < 0.15) one.signal = "Compare";
     }
@@ -133,7 +141,7 @@ export function makeRandomPair(seed: number, size = 40, hasSeveral = false): Ran
     let last: number | undefined;
     return all.map((one, i): { footnote: Footnote; meaning: string; cited: CitedAt[] } => {
       const meaning: number[] = [];
-      const citeOne = ({ source, page, isShort, isParallel }: Cite) => {
+      const citeOne = ({ source, page, isShort, isParallel, opinion }: Cite) => {
         const [first, isLast] = [firstIn.get(source), last === source];
         if (last !== undefined && (isLast || staleIds.has(one.id))) {
           meaning.push(last);
@@ -142,10 +150,11 @@ export function makeRandomPair(seed: number, size = 40, hasSeveral = false): Ran
         if (first === undefined) firstIn.set(source, i + 1);
         last = source;
         meaning.push(source);
-        const isCase = source < SERIAL && source % SIMILAR % 4 === 0;
-        const [, volume, start] = / (\d+) F\.3d (\d+),/.exec(isCase ? fullCitation(source, page) : "") ?? [];
-        if (isCase && isShort && first !== undefined) return `${shortName(source)}, ${volume} F.3d at ${Number(start) + page}`;
-        if (isCase && isParallel) return fullCitation(source, page).replace(" (2d", `, ${Number(volume) + 200} Lamp Rep. ${Number(start) + 9}, ${Number(start) + 9 + page} (2d`);
+        const hasPages = source < SERIAL && isCase(source);
+        const [, volume, start] = / (\d+) F\.3d (\d+),/.exec(hasPages ? fullCitation(source, page) : "") ?? [];
+        if (hasPages && opinion && first === i + 1) return fullCitation(source, page);
+        if (hasPages && isShort && first !== undefined) return `${shortName(source)}, ${volume} F.3d at ${Number(start) + page}`;
+        if (hasPages && isParallel) return fullCitation(source, page).replace(" (2d", `, ${Number(volume) + 200} Lamp Rep. ${Number(start) + 9}, ${Number(start) + 9 + page} (2d`);
         if (first === undefined || source >= SERIAL) return fullCitation(source, page);
         // With two works by one name in that note, an author adds the title or the other party.
         const isAlone = !hasSeveral || all[first - 1]!.cites.flatMap((other) => [other, other.quoted ?? []].flat()).filter((other) => shortName(other.source) === shortName(source)).length === 1;
@@ -154,12 +163,15 @@ export function makeRandomPair(seed: number, size = 40, hasSeveral = false): Ran
       };
       // Such a footnote doesn't show what it would cite.
       const parts = (hasSeveral && one.aside ? [] : one.cites).map((each) => {
-        const own = citeOne(each);
+        const cited = citeOne(each);
+        const own = each.opinion && isCase(each.source) ? `${cited.replace(/\.$/, "")} (${each.opinion})` : cited;
         if (!each.quoted) return own;
         const { source, page } = each.quoted;
         const full = fullCitation(source, page);
-        const inBrackets = page % 3 === 0 && / F\.3d /.test(full) ? full.replace(/ v\. \w+/, "").replace(/ \d+, (\d+) \(.*/, " at $1") : full;
-        return `${own.replace(/\.$/, "")} (${page % 2 === 0 ? "quoting" : "citing"} ${inBrackets})`;
+        const plainOwn = own.replace(/\.$/, "");
+        if (page % 7 === 0) return `${plainOwn}, ${page % 2 === 0 ? "aff'g" : "superseded by statute,"} ${full}`;
+        const short = / F\.3d /.test(full) ? full.replace(/ v\. \w+/, "").replace(/ \d+, (\d+) \(.*/, " at $1") : / U\.S\.C\. /.test(full) ? full.replace(/.*(?=§)/, "") : source < SERIAL ? shortName(source) : full;
+        return `${plainOwn} (${VERBS[page % VERBS.length]} ${page % 3 === 0 ? short : full})`;
       });
       if (one.aside) last = undefined;
       const signal = one.signal ? `${one.signal} ` : "";
