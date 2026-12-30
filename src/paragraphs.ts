@@ -143,6 +143,20 @@ export function readParagraphs(root: Element, styles: Styles, { picture = PLACEH
   return paragraphs;
 }
 
+/** Reads the text boxes in a part of the file, each on its own, because they aren't in any paragraph's text. */
+export function readTextBoxes(part: Document, styles: Styles): Paragraph[][] {
+  const isInside = (el: Element, test: (above: Element) => boolean): boolean => {
+    const above = el.parentNode as Element | null;
+    return above?.nodeType === 1 && (test(above) || isInside(above, test));
+  };
+  return elements(part, "txbxContent").filter((box) => !isInside(box, isRepeat)).map((box) => {
+    const paragraphs = readParagraphs(box, styles);
+    if (!isInside(box, isGone)) return paragraphs;
+    const deleted = (step: Step): Step => ({ ...step, at: 0, isGone: true, edit: step.isGone ? step.edit : "deleted" });
+    return paragraphs.map((one) => ({ ...one, text: "", formats: [], steps: one.steps.map(deleted) }));
+  });
+}
+
 const COMMENT_ANCHORS = { commentRangeStart: "commentStart", commentRangeEnd: "commentEnd", commentReference: "comment" } as const;
 const isCommentAnchor = (el: Element) => el.namespaceURI === W && el.localName! in COMMENT_ANCHORS;
 const anchorStep = (el: Element, place: Place): Step => ({ kind: COMMENT_ANCHORS[el.localName as keyof typeof COMMENT_ANCHORS], id: attr(el, "id") ?? "", ...place });

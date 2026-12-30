@@ -1,5 +1,6 @@
 import { Assignments, type AssignmentInput } from "./assignments";
 import type { Previous } from "./carry-over";
+import type { OtherThread } from "./comment-places";
 import { readCustomFields } from "./custom-fields";
 import { readDraft, type Footnote } from "./draft-reader";
 import type { Entry } from "./entry";
@@ -55,12 +56,12 @@ export interface CreateSubDocResult {
  * should see first, belongs in prepare, so that checkSettings shows it too.
  */
 export function createSubDoc(input: CreateSubDocInput): CreateSubDocResult {
-  const { entries, deletedEarlier, round, settings, warnings, problems, assignmentWarnings, previous } = prepare(input);
+  const { entries, otherComments, deletedEarlier, round, settings, warnings, problems, assignmentWarnings, previous } = prepare(input);
   if (problems.length > 0) throw new LeadError(problems.join("\n"));
   const labels: CreateSubDocResult["labels"] = {};
   // The ones deleted earlier come last.
   for (const { change } of entries.slice(0, entries.length - deletedEarlier)) if (change) labels[change.label] = (labels[change.label] ?? 0) + 1;
-  const subDoc = writeSubDoc(entries, settings, round, previous);
+  const subDoc = writeSubDoc(entries, settings, round, previous, otherComments);
   return { subDoc, round, entryCount: entries.length, deletedEarlier, labels, warnings, assignmentWarnings };
 }
 
@@ -72,6 +73,7 @@ export function checkSettings(input: CreateSubDocInput): SettingsCheck {
 
 interface Prepared extends SettingsCheck {
   entries: Entry[];
+  otherComments: OtherThread[];
   deletedEarlier: number;
   round: number;
   settings: SubDocSettings;
@@ -82,13 +84,13 @@ interface Prepared extends SettingsCheck {
 function prepare({ draft, previousSubDoc, ...settings }: CreateSubDocInput): Prepared {
   // The sub doc is read first, so that a mix-up of the two files is explained by its own message.
   const previous = previousSubDoc && readSubDoc(previousSubDoc);
-  const { footnotes, warnings } = readDraft(draft);
-  if (!previous) return { ...firstRound(footnotes, settings), warnings };
+  const { footnotes, otherComments, warnings } = readDraft(draft);
+  if (!previous) return { ...firstRound(footnotes, settings), otherComments, warnings };
   const next = nextRound(footnotes, previous);
-  return { ...next, settings: previous.record.settings, warnings: [...next.warnings, ...warnings], problems: [], assignmentWarnings: [] };
+  return { ...next, otherComments, settings: previous.record.settings, warnings: [...next.warnings, ...warnings], problems: [], assignmentWarnings: [] };
 }
 
-function firstRound(footnotes: Footnote[], { cc = [], qc = [], customFields = [], showFullSentence }: Omit<CreateSubDocInput, "draft">): Omit<Prepared, "warnings"> {
+function firstRound(footnotes: Footnote[], { cc = [], qc = [], customFields = [], showFullSentence }: Omit<CreateSubDocInput, "draft">): Omit<Prepared, "warnings" | "otherComments"> {
   const ccAssignments = new Assignments("CC", cc);
   const qcAssignments = new Assignments("QC", qc);
   const custom = readCustomFields(customFields);

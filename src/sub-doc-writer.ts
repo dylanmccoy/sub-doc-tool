@@ -1,12 +1,13 @@
 import type { Element } from "@xmldom/xmldom";
 import { strToU8, zipSync } from "fflate";
 import { version } from "../package.json";
-import { Bookmarks } from "./bookmarks";
+import { Bookmarks, runsWithAnchors } from "./bookmarks";
 import { CarriedFile } from "./carried-file";
 import type { Previous } from "./carry-over";
+import type { OtherThread } from "./comment-places";
 import { WrittenComments } from "./comment-writer";
 import { addedRowsOf, NO_CONTENT, signOffsOf, type AddedRow, type Entry, type EntrySource, type PartOfBtl, type RowContent } from "./entry";
-import { BACK_TO_INDEX, DELETED, deletedPrompt, GAP, HEADING_GAP, headingParts, NAME_STYLE, NEW_PROOF, NO_PROOF, NOTES, PROMPTS, SIGN_OFF_HEADER, toolFields, UNPLACED, type ToolField } from "./entry-fields";
+import { BACK_TO_INDEX, DELETED, deletedPrompt, GAP, HEADING_GAP, headingParts, NAME_STYLE, NEW_PROOF, NO_PROOF, NOTES, OTHER_COMMENTS, PROMPTS, SIGN_OFF_HEADER, toolFields, UNPLACED, type ToolField } from "./entry-fields";
 import { slice, type FormattedText } from "./formatted-text";
 import { writeIndex } from "./index-page";
 import { isDeleted, LABEL_COLORS } from "./labels";
@@ -147,10 +148,11 @@ interface Makers {
 function entry(one: Entry, round: number, { showFullSentence = true, customFields = [] }: SubDocSettings, { controls, pictures, bookmarks, comments, carried, entries }: Makers): string {
   const copy = (elements: Element[] = []) => (elements.length > 0 ? carried!.blocks(elements) : "");
   const toolFieldsOf = (from: Entry, i: number, { marks, parts }: RowContent, marker?: Marker, only?: string[]) => {
-    // The ATL is in every row, and people can copy a row, but one copy of a comment is enough.
-    const anchorsIn = (key: ToolField["key"], { text }: FormattedText) => (marker && i === 0 ? comments.anchorsIn(from, key, text.length) : []);
     const part = parts.find(({ sourceId }) => sourceId === from.sources[i]!.id);
     const fields = toolFields(from, from.sources, i, showFullSentence).filter(({ key }) => !only || only.includes(key));
+    const showsSentence = fields.some(({ key }) => key === "Full sentence");
+    // The ATL is in every row, and people can copy a row, but one copy of a comment is enough.
+    const anchorsIn = (key: ToolField["key"], { text }: FormattedText) => (marker && i === 0 ? comments.anchorsIn(from, key, text.length, showsSentence) : []);
     const shorten = (key: string, content: FormattedText) =>
       key === "BTL part" && part && content.text.startsWith(part.words, part.start) ? shortened(content, part) : content;
     return fields.map(({ key, name, content, style }, at) => field(name, bookmarks.linkedLines(shorten(key, addMarks(content, marks.filter((mark) => mark.field === key))), from, anchorsIn(key, content)), style, at === fields.length - 1 ? marker : undefined)).join("");
@@ -278,22 +280,26 @@ const footnoteRecord = (entry: Entry): RecordedFootnote => {
 
 /**
  * Writes a Word sub doc with one entry per footnote, each on its own page, and in it one row per source. Deleted footnotes
- * go in a section at the end, so they must come last. What people put in the previous sub doc is copied from there.
+ * go in a section at the end, so they must come last. What people put in the previous sub doc is copied from there. The article
+ * comments that aren't in any entry have a section of their own.
  */
-export function writeSubDoc(entries: Entry[], settings: SubDocSettings = {}, round = 1, previous?: Previous): Uint8Array {
+export function writeSubDoc(entries: Entry[], settings: SubDocSettings = {}, round = 1, previous?: Previous, otherComments: OtherThread[] = []): Uint8Array {
   const { showFullSentence = true, customFields = [] } = settings;
   const bookmarks = new Bookmarks(entries);
   const controls = new Controls(bookmarks);
   const pictures = new Pictures();
-  const comments = new WrittenComments(entries);
+  const comments = new WrittenComments(entries, otherComments);
   const carried = previous && new CarriedFile(previous, bookmarks, controls.newId, styles, ROOT);
   const write = (some: Entry[]) => some.map((one) => entry(one, round, settings, { controls, pictures, bookmarks, comments, carried, entries })).join("");
   const section = ({ title, about }: { title: string; about: string }) => paragraph(run(title, {}), "Heading2") + paragraph(run(about, {}));
   const deleted = entries.filter(isDeleted);
+  const otherComment = ({ thread, line, on, note }: OtherThread) =>
+    paragraph(runsWithAnchors({ text: line, formats: [] }, 0, line.length, comments.anchors(thread, on, line.length, note)));
   const body =
     writeIndex(entries, bookmarks, round) +
     write(entries.filter((one) => !isDeleted(one))) +
     (deleted.length > 0 ? section(DELETED) + write(deleted) : "") +
+    (otherComments.length > 0 ? section(OTHER_COMMENTS) + otherComments.map(otherComment).join("") : "") +
     (previous?.unplaced.length ? section(UNPLACED) + carried!.blocks(previous.unplaced) : "");
   // The links come first, because they are what copies the files.
   const carriedLinks = carried?.relationships ?? "";
@@ -304,6 +310,7 @@ export function writeSubDoc(entries: Entry[], settings: SubDocSettings = {}, rou
     footnotes: entries.map(footnoteRecord),
     ...(previous?.unplacedScreenshots.length && { unplacedScreenshots: previous.unplacedScreenshots }),
     ...(comments.record.length > 0 && { comments: comments.record }),
+    ...(otherComments.length > 0 && { otherCommentLines: otherComments.map(({ line }) => line) }),
   });
   const commentParts = comments.parts();
   const parts: Record<string, string> = {
