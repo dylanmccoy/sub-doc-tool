@@ -7,8 +7,11 @@ import type { SignOff } from "./sign-offs";
 
 /** The namespace that tells the record apart from other data in a Word file. It must never change. */
 export const RECORD_NAMESPACE = "urn:sub-doc-tool:record";
-/** Add one when an older version of the tool would misread the record. Versions before 0.13.0 don't know old parts of a BTL. */
-const FORMATS = { first: 1, withOldParts: 2 } as const;
+/**
+ * Add one when an older version of the tool would misread the record. Versions before 0.13.0 don't know old parts of a BTL, and those before
+ * 0.17.0 take the lines about proof to check and sources that are no longer cited for something that people typed.
+ */
+const FORMATS = { first: 1, withOldParts: 2, withMatchedSources: 3 } as const;
 
 /** What a sub doc remembers for later rounds. People don't see it, and nothing they do in Word changes it. */
 export interface SubDocRecord {
@@ -55,6 +58,10 @@ export interface RecordedSource extends FormattedText {
    * source, so this is no longer a part of it, but the entry still has its sourcing. These come after the sources that the BTL has now.
    */
   oldPart?: string;
+  /** Whether the BTL certainly doesn't cite this old part any more. Otherwise someone has to find out where its sourcing belongs. */
+  isRemoved?: true;
+  /** For an old part such as "Id." or "Doe, supra note 1": the full citation that it meant in its round. */
+  meant?: string;
   /**
    * The people assigned in round 1. In a later round, everyone named in the sign-offs it started with. The visible sign-offs
    * say who really did the work.
@@ -69,8 +76,8 @@ export interface RecordedSource extends FormattedText {
   screenshots: string[];
 }
 
-export const newRecord = (content: Omit<SubDocRecord, "format" | "toolVersion">): SubDocRecord => ({
-  format: content.footnotes.some(({ sources }) => sources.some(({ oldPart }) => oldPart)) ? FORMATS.withOldParts : FORMATS.first,
+export const newRecord = (content: Omit<SubDocRecord, "format" | "toolVersion">, hasProofToCheck = false): SubDocRecord => ({
+  format: hasProofToCheck || content.footnotes.some(({ sources }) => sources.some(({ isRemoved, meant }) => isRemoved || meant)) ? FORMATS.withMatchedSources : content.footnotes.some(({ sources }) => sources.some(({ oldPart }) => oldPart)) ? FORMATS.withOldParts : FORMATS.first,
   toolVersion: version,
   ...content,
 });
@@ -87,7 +94,7 @@ export function readRecord(json: string): SubDocRecord | undefined {
     return undefined;
   }
   if (typeof record?.format !== "number") return undefined;
-  if (record.format > FORMATS.withOldParts) {
+  if (record.format > FORMATS.withMatchedSources) {
     throw new LeadError(
       `This sub doc was made with a newer version of the tool (${record.toolVersion}). Use that version or a later one.`,
     );

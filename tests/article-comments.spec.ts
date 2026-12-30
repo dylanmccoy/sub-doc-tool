@@ -647,10 +647,10 @@ test("three rounds have each comment once, and only the comments that people mad
 });
 
 test("when a BTL changed, its comments are on the new text only, and none is in the rows for the old one", () => {
-  const draftOf = (oils: string) => draftWith(p(t("Lamps "), on(1, t("glow.")), fn(1)), { 1: p(NOTE, t(" See Doe, Oils 5 (1803); "), on(2, t(oils)), t(" (1804).")) });
-  const one = createSubDoc({ draft: draftOf("Roe, Wicks 6") });
+  const draftOf = (title: string, wicks: string) => draftWith(p(t("Lamps "), on(1, t("glow.")), fn(1)), { 1: p(NOTE, t(` See Doe, ${title} 5 (1803); `), on(2, t(wicks)), t(" (1804).")) });
+  const one = createSubDoc({ draft: draftOf("Oils", "Roe, Wicks 6") });
   const typed = editEntries(one.subDoc, (xml) => xml.replace(/(Notes<\/w:t><\/w:r><w:r><w:t xml:space="preserve"> {2})/, "$1My note."));
-  let subDoc = createSubDoc({ draft: draftOf("Roe, Wicks 66"), previousSubDoc: typed }).subDoc;
+  let subDoc = createSubDoc({ draft: draftOf("Old Oils", "Roe, Wicks 66"), previousSubDoc: typed }).subDoc;
   for (let round = 2; round < 4; round++) {
     expect(brief(readShownComments(subDoc))).toEqual([
       ["FN 1 ATL: glow.", "Comment 1"],
@@ -659,7 +659,7 @@ test("when a BTL changed, its comments are on the new text only, and none is in 
     const words = strFromU8(unzipSync(subDoc)["word/document.xml"]!);
     expect(words).toContain("Old BTL part");
     expect(words).toContain("My note.");
-    const next = createSubDoc({ draft: draftOf("Roe, Wicks 66"), previousSubDoc: subDoc });
+    const next = createSubDoc({ draft: draftOf("Old Oils", "Roe, Wicks 66"), previousSubDoc: subDoc });
     expect(next.warnings.join()).not.toContain("comment");
     subDoc = next.subDoc;
   }
@@ -672,7 +672,7 @@ test("rows for an old BTL get no comments, and the section at the end is made ag
       { 1: p(NOTE, t(" See Doe, Oils 5 (1803); "), on(5, t(oils)), t(" (1804).")), 2: "Two.", 3: "Three." },
     );
   const one = createSubDoc({ draft: draftOf("Roe, Wicks 6") });
-  const typed = editEntries(one.subDoc, (xml) => xml.replace(/(Notes<\/w:t><\/w:r><w:r><w:t xml:space="preserve"> {2})/, "$1My note."));
+  const typed = editEntries(one.subDoc, (xml) => xml.replace(/(Notes<\/w:t><\/w:r><w:r><w:t xml:space="preserve"> {2})/g, "$1My note."));
   const lines = ["“Nobody cites this.”", "Deleted footnote: “Three.”"];
   expect(readLinesUnder(one.subDoc, OTHERS).slice(1)).toEqual(lines);
   let previousSubDoc = typed;

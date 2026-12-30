@@ -5,7 +5,7 @@ import { readThreads } from "./article-comments";
 import { Bookmarks, INDEX } from "./bookmarks";
 import { isBlank, wordsOf } from "./edit-paragraph";
 import { NO_CONTENT, type Entry } from "./entry";
-import { atlName, BACK_TO_INDEX, EARLIER_WORDS, HEADING_GAP, headingParts, NAME_STYLE, NOTES, OLD_PROMPTS, plainLines, PROMPTS, PROOF_PROMPTS, SECTIONS, SIGN_OFF_HEADER, toolFields, UNPLACED, type ToolField } from "./entry-fields";
+import { atlName, BACK_TO_INDEX, EARLIER_WORDS, HEADING_GAP, headingParts, NAME_STYLE, NOTES, OLD_PROMPTS, CHECK_PROOF, plainLines, PROMPTS, PROOF_PROMPTS, SECTIONS, SIGN_OFF_HEADER, toolFields, UNPLACED, type ToolField } from "./entry-fields";
 import type { FormattedText } from "./formatted-text";
 import { ROUND_SHOWN, writeIndex } from "./index-page";
 import { LeadError } from "./lead-error";
@@ -142,7 +142,7 @@ function guessRecord(body: Element): SubDocRecord {
     const [round, job] = childElements(line).filter((el) => isW(el, "tc")).map((cell) => cell.textContent?.trim() ?? "");
     return /^(?:CC|QC)$/i.test(job ?? "") && /^\d+$/.test(round!) ? [Number(round)] : [];
   });
-  const isTools = /^(?:(?:Old )?FN \d+ ATL|BTL(?: part \d+ of \d+)?|Old BTL part .*|Full sentence)$/;
+  const isTools = /^(?:(?:Old )?FN \d+ ATL|BTL(?: part \d+ of \d+)?|Old BTL part .*|It cited|Full sentence)$/;
   const names = paragraphs.flatMap((p) => {
     const [style, first] = [valOf(findW(p, "pPr"), "pStyle"), elements(p, "r").find((run) => run.textContent)];
     const name = first?.textContent?.trim() ?? "";
@@ -713,7 +713,7 @@ function readLines(row: Element, paragraphs: Paragraph[], signOffs: Set<Element>
     }
     const isBelowSignOffs = cell !== undefined && cell === cellWithSignOffs;
     const startsWithName = valOf(findW(visible(p!).find((el) => isW(el, "r") && el.textContent), "rPr"), "rStyle") === NAME_STYLE;
-    return [...OLD_PROMPTS, ...PROOF_PROMPTS].reduce((left, words) => left.replace(words, ""), text)
+    return [...OLD_PROMPTS, CHECK_PROOF, ...PROOF_PROMPTS].reduce((left, words) => left.replace(words, ""), text)
       .split("\n")
       .map((line, i) => ({ text: line, cell, isBelowSignOffs, startsWithName: startsWithName && i === 0, paragraph: p! }));
   });

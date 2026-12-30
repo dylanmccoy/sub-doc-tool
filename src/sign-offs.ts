@@ -60,12 +60,15 @@ export function whyNotDone(signOff: SignOff): string | undefined {
   return isDone({ ...signOff, name: "Anyone" }) ? "there is no name" : `“${date}” isn't a date the tool can read`;
 }
 
-/** Whether anyone has worked on a job since it was last asked for, by what they put in as its date. */
-export function isWorkedOn(signOffs: SignOff[], job: Job): boolean {
+/** The sign-offs of a job from the last time that it was asked for. */
+export function lastAsked(signOffs: SignOff[], job: Job): SignOff[] {
   const own = signOffs.filter((one) => one.job === job);
   const last = Math.max(...own.map(({ round }) => Number(round) || 0));
-  return own.some(({ round, date }) => (Number(round) || 0) === last && date !== "");
+  return own.filter(({ round }) => (Number(round) || 0) === last);
 }
+
+/** Whether anyone has worked on a job since it was last asked for, by what they put in as its date. */
+export const isWorkedOn = (signOffs: SignOff[], job: Job): boolean => lastAsked(signOffs, job).some(({ date }) => date !== "");
 
 /** The names in the sign-offs for a job, once each. Someone has to fill in an empty one. */
 export const namesIn = (signOffs: SignOff[], job: Job) => [...new Set(signOffs.filter((one) => one.job === job).map(({ name }) => name))];

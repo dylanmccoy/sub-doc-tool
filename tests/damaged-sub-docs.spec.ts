@@ -12,7 +12,7 @@ import { both, editRow, picture, prove, ROW, screenshots, sign, type } from "./s
 import { editBody, editEntries, editPart } from "./support/edit-word";
 import { readShownComments } from "./support/read-comments";
 import { NOBODY, readBack, readIndexTable } from "./support/read-back";
-import { pasteAtRandom, readFinished, readOwnRows } from "./support/damage-at-random";
+import { pasteAtRandom, PLACING, readFinished, readOwnRows } from "./support/damage-at-random";
 import { findDamage, readPictures, readWords } from "./support/sourcing";
 
 const draftOf = (...footnotes: string[]) => {
@@ -37,7 +37,7 @@ const WORKED = (() => {
   const second = next(filled, LAMPS, OILS, WAX, TAR).subDoc;
   return editRow(screenshots(second, 6, 7), 4, both(prove(p(picture("rIdShot6", 914400, 457200))), type("Notes", t("note 6")), sign(WHO[5]!, "Oct 6, 2026")));
 })();
-const PLUMS = "Lamps glow. | See Doe, Oils 5 (1803); Pym, Plums 9 (1809).";
+const PLUMS = "Lamps glow. | See Doe, Oils 55 (1803); Pym, Plums 9 (1809).";
 const MOSS = "Oils burn. | Moss, Tar 77 (1805).";
 /**
  * Round 3, after the BTLs of FN 1 and FN 2 changed. The rows are FN 1's new ones (0 and 1) and old parts (2 and 3), FN 2's new one (4)
@@ -49,7 +49,25 @@ const WITH_OLD_PARTS = [["Gus Pine", 0], ["Hal Rowe", 1], ["Ida Swan", 4]].reduc
 );
 /** The second one changes FN 1's BTL again. */
 const AFTER_OLD_PARTS = [[PLUMS, MOSS, WAX, TAR, "Air cools. | Hale, Air 3 (1809)."], [MOSS, PLUMS.replace("9 (", "99 ("), TAR]];
+/**
+ * Another round 3, where some sources keep their rows. The rows are FN 1's source that is still cited (0) and the one that is no longer
+ * cited (1), FN 2's new one (2) and old part (3), FN 3, where someone has to check the proof (4), FN 4 (5) and the deleted Old FN 4 (6).
+ */
+const KEPT = ["Lamps glow. | See Doe, Oils 5 (1803).", MOSS, "Wax melts. | See Reed, Wax 8 (1806).", TAR];
+const WITH_KEPT_ROWS = editRow(next(WORKED, ...KEPT).subDoc, 2, both(prove(p(t("note 7 is the proof"))), type("Notes", t("note 7")), sign("Ida Swan", "Oct 7, 2026")));
+/** The second one changes FN 1 and FN 2 again, and the third has the source that wasn't cited any more. */
+const AFTER_KEPT_ROWS = [
+  [...KEPT, "Air cools. | Hale, Air 3 (1809)."],
+  [MOSS.replace("Moss", "See Moss"), "Lamps glow. | Pym, Plums 9 (1809); Doe, Oils 5 (1803).", "Wax melts. | See Reed, Wax 8 (1806).", TAR],
+  [MOSS, "Lamps glow. | See Doe, Oils 5 (1803); Roe, Wicks 6 (1804).", "Wax melts. | See Reed, Wax 8 (1806).", TAR],
+];
 const DRAFTS = [[LAMPS, OILS, WAX, TAR, "Air cools. | Hale, Air 3 (1809)."], [OILS, LAMPS, TAR]];
+
+/** The same sub doc if Ana Lark had signed everything on one day. */
+const byOnePerson = (subDoc: Uint8Array) => {
+  const byAna = (xml: string) => WHO.concat("Gus Pine", "Hal Rowe", "Ida Swan").reduce((left, who) => left.replaceAll(who, "Ana Lark"), xml).replace(/Oct \d+, 2026/g, "Oct 1, 2026");
+  return editPart(editEntries(subDoc, byAna), "customXml/item1.xml", byAna);
+};
 
 const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const closestCell = (el: Element): Element => (el.localName === "tc" ? el : closestCell(el.parentNode as Element));
@@ -406,13 +424,19 @@ test.describe("what someone pasted from one row inside another stays, and counts
 
   test("whatever people paste, everything is kept and counts for the right source", () => {
     test.setTimeout(240_000);
+    const ONE_PERSON = [WITH_OLD_PARTS, WITH_KEPT_ROWS].map(byOnePerson);
     expect([...readOwnRows(WORKED).values()].map(({ people }) => people[0])).toEqual(WHO.slice(0, 4).concat("Flo Hart", "Eli Voss"));
     const everything = (subDoc: Uint8Array) => [...readPictures(subDoc).map((one) => JSON.stringify(one)), ...notesIn(subDoc), ...readFinished(subDoc)];
     const wrong: string[] = [];
     // The last ones once went wrong.
-    for (const seed of [...Array.from({ length: 60 }, (_, i) => i + 1), 6149, 6164, 8054, 9035, 9181, 197, 2039, 22037]) {
-      // Every other one has rows for old parts of a BTL.
-      const [subDoc, drafts] = seed % 2 === 0 ? [WORKED, DRAFTS] : [WITH_OLD_PARTS, AFTER_OLD_PARTS];
+    const seeds = [...Array.from({ length: 60 }, (_, i) => i + 1), 6149, 6164, 8054, 9035, 9181, 197, 2039, 22037];
+    // Every other one has rows for old parts of a BTL.
+    const runs = seeds.map((seed) => (seed % 2 === 0 ? ([seed, WORKED, DRAFTS] as const) : ([seed, WITH_OLD_PARTS, AFTER_OLD_PARTS] as const)));
+    // In these, some sources keep their rows while the BTL changes, in half of them in the round that the damage is in too.
+    runs.push(...Array.from({ length: 40 }, (_, i) => [i + 1, WITH_KEPT_ROWS, AFTER_KEPT_ROWS.slice(i % 2)] as const));
+    // One person can have signed everything on one day.
+    runs.push(...Array.from({ length: 20 }, (_, i) => [i + 1, ONE_PERSON[i % 2]!, [AFTER_OLD_PARTS, AFTER_KEPT_ROWS][i % 2]!] as const));
+    for (const [seed, subDoc, drafts] of runs) {
       const before = readOwnRows(subDoc);
       const { footnotes } = readSubDoc(subDoc).record;
       const oldParts = new Map<string, string>(footnotes.flatMap(({ id, number, sources }) => sources.flatMap((source) => (source.oldPart ? [[`sd:${id}.${source.id}`, `FN ${number} (${source.oldPart})`] as const] : []))));
@@ -430,7 +454,7 @@ test.describe("what someone pasted from one row inside another stays, and counts
       say(Object.keys(told(fourth.warnings)).filter((kind) => kind !== "unplaced" && kind !== "toPlace"), "told in the round after");
       const damage = told(third.warnings.filter((one) => !WARNINGS.toPlace.test(one)));
       if (/^\d+: place an old part's sign-offs(, then place an old part's sign-offs)*$/.test(done)) say(Object.keys(damage), "placing was called damage:");
-      for (const [tag, name] of oldParts) {
+      for (const [tag, name] of ONE_PERSON.includes(subDoc) ? [] : oldParts) {
         const { notes, people } = before.get(tag)!;
         // When a copy of the row is left, that is the row now, or the row comes back.
         const isGone = deleted.includes(tag) && !readOwnRows(third.subDoc).has(tag) && [...notes.filter((note) => !notesIn(damaged).includes(note)), ...people.filter((who) => !readFinished(damaged).some((one) => one.startsWith(who)))].length > 0;
@@ -455,6 +479,21 @@ test.describe("what someone pasted from one row inside another stays, and counts
       }
     }
     expect(wrong).toEqual([]);
+  });
+
+  test("one person who signed everything on one day gets the same as many people when old rows are placed and deleted", () => {
+    test.setTimeout(240_000);
+    for (const [subDoc, drafts] of [[WITH_OLD_PARTS, AFTER_OLD_PARTS[0]!], [WITH_KEPT_ROWS, AFTER_KEPT_ROWS[0]!]] as const) {
+      const outcomes = [subDoc, byOnePerson(subDoc)].map((one) =>
+        Array.from({ length: 30 }, (_, i) => {
+          const { damaged, done } = pasteAtRandom(one, i + 1, 1 + (i % 4), PLACING);
+          const { subDoc: later, warnings } = next(damaged, ...drafts);
+          const names = /(?:Ana Lark|Ben Moss|Cy Fenn|Di Reed|Eli Voss|Flo Hart|Gus Pine|Hal Rowe|Ida Swan)/g;
+          return [done, ...[...readOwnRows(later)].map(([tag, { people }]) => `${tag}: ${people.length}`), ...warnings.map((words) => words.replace(names, "someone"))];
+        }),
+      );
+      expect(outcomes[1]).toEqual(outcomes[0]);
+    }
   });
 
   test.describe("sign-offs that were pasted without the names of the columns don't count, and the entry is named", () => {
@@ -715,8 +754,7 @@ test.describe("placing what an old part's row has, as the row asks, is no damage
   });
 
   test("when one person has signed everything on one day", () => {
-    const byAna = (xml: string) => WHO.concat("Gus Pine", "Hal Rowe", "Ida Swan").reduce((left, who) => left.replaceAll(who, "Ana Lark"), xml).replace(/Oct \d+, 2026/g, "Oct 1, 2026");
-    const later = editPart(editEntries(WITH_OLD_PARTS, byAna), "customXml/item1.xml", byAna);
+    const later = byOnePerson(WITH_OLD_PARTS);
     const ana = (count: number) => Array<string>(count).fill("Ana Lark");
     for (const job of ["CC", "QC"] as const) place(later, move(5, 4, [job]), { [NEW]: ana(3), [OLD]: ana(1) });
     place(later, move(5, 4, ["CC", "QC"]), { [NEW]: ana(4) });
@@ -731,6 +769,76 @@ test.describe("placing what an old part's row has, as the row asks, is no damage
     expect(told(warnings)).toEqual({ toPlace: "FN 1" });
     expect(readOwnRows(subDoc).get(NEW)!.people).toEqual([CY, CY, IDA, IDA]);
   });
+});
+
+test.describe("rows of sources that stay while others change, and of ones that are no longer cited, aren't taken for damage and lose nothing", () => {
+  const [GONE, OLD] = ["FN 1 (Old BTL part 2 of 2, round 2)", "FN 2 (Old BTL part 1 of 1, round 2)"];
+  const everything = (subDoc: Uint8Array) => [...readPictures(subDoc).map((one) => JSON.stringify(one)), ...notesIn(subDoc), ...readFinished(subDoc)];
+  const at = (edits: Record<number, (row: string, rows: string[]) => string>) => editRows((rows) => rows.map((row, i) => edits[i]?.(row, rows) ?? row));
+  const withoutSignOffs = (row: string) => row.replace(SIGN_OFFS, "");
+  const withoutPicture = (row: string) => row.replace(/<w:drawing>.*?<\/w:drawing>/s, "");
+  const linesIn = (row: string) => lineOf(row, "CC") + lineOf(row, "QC");
+  const pictureIn = (row: string) => p(/<w:r>(?:(?!<w:r>).)*<w:drawing>.*?<\/w:r>/s.exec(row)![0]);
+  /** Everything in a row goes to another one of its entry. */
+  const placeAll = (from: number, to: number, isDeleted: boolean) =>
+    at({
+      [to]: (row, rows) => intoRight(pictureIn(rows[from]!) + p(t(`note ${from + 1 === 2 ? 2 : 3}`)))(withLines(row, linesIn(rows[from]!))),
+      [from]: (row) => (isDeleted ? "" : withoutPicture(withoutLine(withoutLine(row, "CC"), "QC")).replace(/note [23]</, "<")),
+    });
+  /** Whose finished sign-offs each source has afterwards, if that isn't what it was. */
+  const cases: Record<string, { edit?: (xml: string) => string; told: Record<string, unknown>; after?: Record<string, string[]> }> = {
+    "nobody damaged anything": { told: {} },
+    "a note was added to each": { edit: editRows((rows) => rows.map((row) => row.replace(/(>note \d)</, "$1, checked<"))), told: {} },
+    "a heading was deleted": { edit: without("FN 2"), told: { headings: "FN 2" } },
+    "the line that asks to check the proof was deleted": { edit: nth(4, (row) => row.replace(/<w:p>(?:(?!<\/w:p>).)*This part of the BTL changed.*?<\/w:p>/s, "")), told: {} },
+    "someone typed behind the line that asks to check the proof": { edit: nth(4, (row) => row.replace("and then delete this line.", "and then delete this line. note 50")), told: {} },
+    "a source's row that stayed was copied": { edit: nth(0, (row) => row + withoutBookmarks(row)), told: {} },
+    "the row of one that is no longer cited was copied": { edit: nth(1, (row) => row + withoutBookmarks(row)), told: {} },
+    "a source's row that stayed was moved": { edit: at({ 0: () => "", 5: (row, rows) => row + rows[0]! }), told: { moved: "FN 1" } },
+    "the row of one that is no longer cited was moved": { edit: at({ 1: () => "", 5: (row, rows) => row + rows[1]! }), told: { moved: "FN 1" } },
+    "the row of one that is no longer cited lost both markers": { edit: nth(1, withoutTag), told: { unclear: GONE } },
+    "a source's row that stayed lost its sign-offs": { edit: nth(0, withoutSignOffs), told: { restored: expect.stringMatching(/^FN 1: CC of round 1 by Ana Lark/) } },
+    "a source's row that stayed lost a finished line": { edit: nth(4, (row) => withoutLine(row, "QC")), told: { restored: "FN 3: QC of round 1 by Di Reed" } },
+    "the row of one that is no longer cited lost its sign-offs": { edit: nth(1, withoutSignOffs), told: { restored: `${GONE}: CC of round 1 by Ben Moss and QC of round 1 by Ben Moss` } },
+    "an old row lost a line that is nowhere else": { edit: nth(3, (row) => withoutLine(row, "CC")), told: { restored: `${OLD}: CC of round 1 by Cy Fenn` } },
+    "a source's row that stayed lost its screenshot": { edit: nth(0, withoutPicture), told: { screenshots: "FN 1" } },
+    "the row of one that is no longer cited lost its screenshot": { edit: nth(1, withoutPicture), told: { screenshots: GONE } },
+    "a source's row that stayed was deleted": { edit: nth(0, () => ""), told: { missing: "FN 1", screenshots: "FN 1" } },
+    "the row of one that is no longer cited was deleted": {
+      edit: nth(1, () => ""),
+      told: { lostOldParts: `${GONE}: a screenshot, notes, CC of round 1 by Ben Moss and QC of round 1 by Ben Moss` },
+      after: { "sd:f1.s2": [] },
+    },
+    "everything of one that is no longer cited went to a source's row that stayed, and its own was deleted": {
+      edit: placeAll(1, 0, true),
+      told: {},
+      after: { "sd:f1.s1": ["Ben Moss", "Ben Moss", "Ana Lark", "Ana Lark"], "sd:f1.s2": [] },
+    },
+    "the same, and its own row is still there": { edit: placeAll(1, 0, false), told: {}, after: { "sd:f1.s1": ["Ben Moss", "Ben Moss", "Ana Lark", "Ana Lark"], "sd:f1.s2": [] } },
+    "everything of an old row was placed, so that the tool leaves the row out": { edit: placeAll(3, 2, false), told: {}, after: { "sd:f2.s7": ["Cy Fenn", "Cy Fenn", "Ida Swan", "Ida Swan"], "sd:f2.s3": [] } },
+  };
+  for (const [name, { edit, told: expected, after = {} }] of Object.entries(cases)) {
+    test(name, () => {
+      const before = readOwnRows(WITH_KEPT_ROWS);
+      const damaged = edit ? editEntries(WITH_KEPT_ROWS, edit) : WITH_KEPT_ROWS;
+      // In the second one, the BTLs change in the same round.
+      for (const drafts of [AFTER_KEPT_ROWS, AFTER_KEPT_ROWS.slice(1)]) {
+        const known = (warnings: string[]) => told(warnings.filter((one) => !WARNINGS.toPlace.test(one)));
+        let subDoc = damaged;
+        for (const [i, draft] of drafts.entries()) {
+          const { subDoc: later, warnings } = next(subDoc, ...draft);
+          expect(known(warnings)).toEqual(i === 0 ? expected : {});
+          expect(missing(everything(subDoc), everything(later))).toEqual([]);
+          expect(findDamage(later)).toEqual([]);
+          const own = readOwnRows(later);
+          for (const [tag, { people }] of before) expect([tag, own.get(tag)?.people ?? []]).toEqual([tag, after[tag] ?? people]);
+          // Nobody signed for a source that is new.
+          for (const [tag, { people }] of own) if (!before.has(tag)) expect([tag, people]).toEqual([tag, []]);
+          subDoc = later;
+        }
+      }
+    });
+  }
 });
 
 test.describe("the lead is told what is gone with the row of an old part that someone deleted", () => {

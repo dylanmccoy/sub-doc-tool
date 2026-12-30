@@ -118,8 +118,11 @@ export const PASTES: Record<string, (tools: Tools) => void> = {
   },
 };
 
+/** What people do to old rows when they place what is in them. */
+export const PLACING = ["place an old part's sign-offs", "delete an old part's row"];
+
 /** Gives the damaged sub doc, and what was done to it. */
-export function pasteAtRandom(subDoc: Uint8Array, seed: number, count: number): { damaged: Uint8Array; done: string; deleted: string[] } {
+export function pasteAtRandom(subDoc: Uint8Array, seed: number, count: number, kinds = Object.keys(PASTES)): { damaged: Uint8Array; done: string; deleted: string[] } {
   let state = seed;
   const pick: Pick = (some) => {
     state = (state * 1103515245 + 12345) % 2147483648;
@@ -150,7 +153,7 @@ export function pasteAtRandom(subDoc: Uint8Array, seed: number, count: number): 
   const old = new Set(rowsIn(document).filter((row) => /Old BTL part \d/.test(wordsIn(row))).map(originalOf));
   const isOldPart = (row: Element) => originalOf(row) !== undefined && old.has(originalOf(row));
   for (let i = 0; i < count; i++) {
-    const name = pick(Object.keys(PASTES));
+    const name = pick(kinds);
     PASTES[name]!({ rows: rowsIn(document), pick, make, copy, deleted, isOldPart, ownLines });
     done.push(name);
   }
@@ -167,7 +170,8 @@ export function readOwnRows(subDoc: Uint8Array): Map<string, { notes: string[]; 
   };
   return new Map(
     rowsIn(open(subDoc)).flatMap((row) => {
-      const tag = tagOf(row);
+      // Something pasted above the row's own left side has the marker of another row, but not its bookmark.
+      const tag = originalOf(row)?.replace(/^_sd_(\w+)_(\w+)$/, "sd:$1.$2") ?? tagOf(row);
       if (!tag) return [];
       const lines = all(row, "tbl").filter((table) => isSignOffTable(table) && !isExtra(table)).flatMap((table) => children(table, "tr").filter(isLine));
       const people = lines.map((line) => children(line, "tc").map(wordsOfCell)).flatMap(([, , name, date]) => (/2026$/.test(date ?? "") ? [name!] : []));
