@@ -3,8 +3,10 @@ import { strToU8 } from "fflate";
 import { unwrap } from "./accept-changes";
 import { ENTRY_BOOKMARK, INDEX, type Bookmarks } from "./bookmarks";
 import type { Previous } from "./carry-over";
+import type { WrittenComments } from "./comment-writer";
 import { readHeadingBookmark, readMarkerName } from "./markers";
 import { escape } from "./markup";
+import { commentMarks, readCommentedWords } from "./sub-doc-comments";
 import { attr, childElements, elements, findW, isW, RELATIONSHIPS, valOf, W, type Link } from "./word-file";
 
 const OLD_OFFICE = "urn:schemas-microsoft-com:office:office";
@@ -42,7 +44,7 @@ export class CarriedFile {
   private readonly toolNamespaces: [prefix: string, uri: string][];
   private drawingId = 0;
 
-  constructor(private readonly previous: Previous, private readonly bookmarks: Bookmarks, private readonly newId: () => number, toolStyles: string, rootTag: string) {
+  constructor(private readonly previous: Previous, private readonly bookmarks: Bookmarks, private readonly newId: () => number, toolStyles: string, rootTag: string, private readonly comments: Pick<WrittenComments, "startedOn">) {
     const { file } = previous;
     for (const link of file.linksOf()) this.links.set(link.id, link);
 
@@ -141,6 +143,7 @@ export class CarriedFile {
     for (const original of originals) holder.appendChild(original.cloneNode(true));
 
     const all = Array.from(holder.getElementsByTagName("*"));
+    this.keepComments(holder);
     for (const el of all) if (isW(el, el.localName!) && LEFT_OUT.test(el.localName!)) el.parentNode?.removeChild(el);
     const fieldParts = elements(holder, "fldChar").map((el) => attr(el, "fldCharType"));
     if (fieldParts.filter((type) => type === "begin").length !== fieldParts.filter((type) => type === "end").length) {
@@ -163,6 +166,25 @@ export class CarriedFile {
     for (const el of Array.from(holder.getElementsByTagNameNS(WORD_DRAWING, "docPr"))) el.setAttribute("id", String(10000 + ++this.drawingId));
     for (const el of all) this.copyLinks(el);
     return childElements(holder);
+  }
+
+  /** Puts the comments that people started back on what they were on. The marks of all the others are left out. */
+  private keepComments(holder: Element): void {
+    const marks = commentMarks(holder);
+    if (marks.length === 0) return;
+    const wordsOf = readCommentedWords(holder);
+    const starts = new Map(elements(holder, "commentRangeStart").map((el) => [attr(el, "id"), el]));
+    for (const { el, id } of marks) {
+      const xml = this.comments.startedOn(id, (words) => words !== wordsOf.get(id));
+      if (!xml) continue;
+      const mark = el.parentNode as Element;
+      const insert = (xml: string, before: Element) => {
+        const parsed = new DOMParser().parseFromString(`<w:p xmlns:w="${W}">${xml}</w:p>`, "text/xml").documentElement!;
+        for (const one of childElements(parsed)) before.parentNode!.insertBefore(holder.ownerDocument!.importNode(one, true), before);
+      };
+      insert(xml.start, starts.get(id) ?? mark);
+      insert(xml.end, mark);
+    }
   }
 
   private renameStyles(root: Element): void {

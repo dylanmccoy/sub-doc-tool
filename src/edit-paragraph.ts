@@ -28,6 +28,13 @@ function unitsOf(el: Element): Unit[] {
 
 export const wordsOf = (paragraph: Element) => unitsOf(paragraph).map(({ text = "" }) => text).join("");
 
+/** How many characters of a paragraph's words come before something in it. */
+export function offsetOf(el: Element, paragraph: Element): number {
+  const order = Array.from(paragraph.getElementsByTagName("*"));
+  const at = order.indexOf(el);
+  return unitsOf(paragraph).reduce((count, unit) => (order.indexOf(unit.el) < at ? count + (unit.text?.length ?? 0) : count), 0);
+}
+
 /** Whether nobody would see anything in it but an empty line. */
 export const isBlank = (block: Element): boolean =>
   isW(block, "p")

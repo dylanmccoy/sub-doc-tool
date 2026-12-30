@@ -8,7 +8,8 @@ import { stripes, subDoc } from "./worked-in/sub-doc";
 const saved = readSubDoc(readFileSync("tests/fixtures/worked-in.docx"));
 
 test("the record is exactly the same after people edited the sub doc in desktop Word", () => {
-  const { toolVersion, ...before } = readSubDoc(subDoc()).record;
+  // The version that made it didn't record that there were no comments.
+  const { toolVersion, comments: _, ...before } = readSubDoc(subDoc()).record;
   expect(saved.record).toEqual({ ...before, toolVersion: expect.any(String) });
 });
 

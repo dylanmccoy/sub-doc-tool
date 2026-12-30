@@ -22,7 +22,8 @@ underlining, small caps, all caps, strikethrough, superscript and subscript.
 
 Each sub doc also stores what a later round needs, where people don't see it: the text the tool read from the draft, an
 ID for every footnote and source that stays the same in every round, who was assigned, the settings, the round, the tool's
-version, a fingerprint of each screenshot the tool put in, and which comments came from the article. Sub docs made before
+version, a fingerprint of each screenshot the tool put in, and what each comment from the article or the tool said, with its
+author and time. Sub docs made before
 version 0.8.0 don't have this, so they can't be used for later rounds.
 
 Tracked changes are read as if they were all accepted, including the footnote numbers.
@@ -76,12 +77,25 @@ sourcing. Tracked changes in the sub doc are accepted.
   under "Unplaced" at the end, and the lead is told.
 - Something added to the draft's own text, such as "(check the year)", moves below that text with a word on where it was. If
   someone changed the text itself, their whole line is there.
-- Sub doc comments and words in the header or footer of a page aren't carried over. The lead is told about both.
+- Words in the header or footer of a page aren't carried over, and neither is a picture in a sub doc comment. The lead is told
+  about both.
+
+The comments are kept up to date too:
+
+- Article comments always come from the new draft, so ones that are gone from it are gone here, and none is there twice. The index
+  lists each new or edited comment and reply under "New article comments", also for Unchanged footnotes. A comment never changes a
+  label. It is recognized by its lasting ID or, if Word gave a pasted copy a new one, by its author, UTC time and words.
+- A comment that someone started in the sub doc stays with what it is on, with its author, time and replies. If that isn't in the
+  entry any more, it goes on the entry's first ATL, with a reply from "sub-doc-tool" that says what it was on. A comment outside the entries goes to
+  the entry on its line of the index, or under "Unplaced".
+- A reply that someone wrote in the sub doc to an article comment stays below that comment in the same entry. If the comment was
+  edited, or isn't on that footnote in the new draft, a comment from "sub-doc-tool" says what it was.
+- An article comment that someone edited in the sub doc says what the article says again, with the edited words in a reply.
+- Only the article decides whether an article comment is resolved.
 
 The formatting of a name or date in a sign-off isn't kept, but a date that someone struck out doesn't count as done.
 
-Status: early version. Round 1 works. **Later rounds aren't ready for real use:** sub doc comments aren't carried over yet, and
-when the tool isn't certain that a footnote was edited, it lists the old version as Deleted, with its sourcing, and the new one
+Status: early version. Round 1 works. **Later rounds aren't ready for real use:** when the tool isn't certain that a footnote was edited, it lists the old version as Deleted, with its sourcing, and the new one
 as New. When a BTL changed or may mean another source now, someone has to move its earlier sourcing to the right source.
 
 ## Use it

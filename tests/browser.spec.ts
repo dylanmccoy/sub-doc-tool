@@ -84,7 +84,7 @@ test("the next round is made from the current sub doc and a new draft, after a r
   await page.getByLabel("The next round").check();
   await expect(reminder).toBeVisible();
   await expect(notReady).toBeVisible();
-  await expect(page.getByText("It carries over the sourcing, but not the sub doc comments.")).toBeVisible();
+  await expect(page.getByText("It carries over the sourcing and the sub doc comments.")).toBeVisible();
   // The people and settings come from the current sub doc.
   await expect(page.getByLabel("CC person")).toBeHidden();
   await expect(page.getByLabel("Custom fields")).toBeHidden();
@@ -104,6 +104,7 @@ test("the next round is made from the current sub doc and a new draft, after a r
   const count = (label: string) => `${record.footnotes.filter(({ change }) => change!.label === label).length} ${label}`;
   const counts = ["New", "Changed", "Minor", "Renumbered", "Deleted", "Unchanged"].map(count).join(", ");
   await expect(messages(page)).toContainText(`Round 2 sub doc created with ${record.footnotes.length} entries: ${counts}.`);
+  await expect(messages(page)).toContainText(/Its index lists \d+ new or edited article comments, counting replies\./);
   await expect(messages(page)).toContainText("It isn't ready for real use. Keep the current sub doc");
   await expect(assignmentCheck(page)).toBeEmpty();
   expect(requests.filter((url) => !/^(file|blob):/.test(url))).toEqual([]);

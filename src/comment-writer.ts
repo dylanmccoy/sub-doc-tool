@@ -1,19 +1,17 @@
-import type { ArticleComment, CommentParagraph, Thread } from "./article-comments";
+import type { ArticleComment, CommentParagraph } from "./article-comments";
 import type { Anchor } from "./bookmarks";
 import type { OtherThread } from "./comment-places";
-import type { Entry } from "./entry";
-import type { ToolField } from "./entry-fields";
-import { slice, type FormattedText } from "./formatted-text";
+import type { CommentPlace, Entry } from "./entry";
+import { TOOL_AUTHOR, type ToolField } from "./entry-fields";
+import { slice } from "./formatted-text";
 import { escape, formattedRuns, run } from "./markup";
 import type { RecordedComment } from "./record";
 import type { Span } from "./sentences";
+import { explanation, shorten, textOf, type StartedThread, type SubDocComments } from "./sub-doc-comments";
 import { RELATIONSHIPS, W } from "./word-file";
 
 const MICROSOFT = "http://schemas.microsoft.com/office";
 const W14 = `${MICROSOFT}/word/2010/wordml`;
-
-/** Who the tool's own notes are from. */
-export const TOOL_AUTHOR = "sub-doc-tool";
 
 interface Written {
   /** What ranges in the text call it. */
@@ -26,7 +24,13 @@ interface Written {
   comment: Pick<ArticleComment, "author" | "initials" | "date" | "dateUtc" | "isResolved"> & { paragraphs: CommentParagraph[] };
 }
 
-/** Writes article comments as Word comments, with the tool's notes beside them. */
+/** The XML for the start and the end of what a comment is on. */
+export interface CommentXml {
+  start: string;
+  end: string;
+}
+
+/** Writes article comments as Word comments, with the tool's notes beside them, and the comments that people made in the previous sub doc. */
 export class WrittenComments {
   readonly record: RecordedComment[] = [];
   /** The addresses that comments link to. */
@@ -35,43 +39,123 @@ export class WrittenComments {
   private readonly usedIds: Set<string>;
   private readonly keptIds = new Set<string>();
   private lastId = 0x10000000;
+  private readonly started: SubDocComments["started"];
+  private readonly entryOf: SubDocComments["entryOf"];
+  /** Those of them that aren't written yet. */
+  private readonly waiting: Set<string>;
 
-  constructor(entries: Entry[], others: OtherThread[]) {
+  constructor(entries: Entry[], others: OtherThread[], previous: SubDocComments | undefined, private readonly previousRound: number) {
+    this.started = previous?.started ?? new Map();
+    this.entryOf = previous?.entryOf ?? new Map();
+    this.waiting = new Set(this.started.keys());
     // An ID that the tool makes up must not be the one of a comment that it hasn't written yet.
-    this.usedIds = new Set([...entries.flatMap(({ comments = [] }) => comments), ...others].flatMap(({ thread }) => thread.flatMap(({ durableIds }) => durableIds.map(normalId))));
+    const placed = [...entries.flatMap(({ comments = [] }) => comments), ...others].flatMap(({ thread, answers = [], noteAnswers = [] }) => [...thread, ...answers, ...noteAnswers]);
+    this.usedIds = new Set([...placed, ...[...this.started.values()].flatMap(({ thread }) => thread)].flatMap(({ durableIds }) => durableIds.map(normalId)));
   }
 
   /** The ranges in a field of an entry. Each comment is written when its range is asked for, so ask once. */
   anchorsIn(entry: Entry, field: ToolField["key"], length: number, showsSentence: boolean): Anchor[] {
-    return (entry.comments ?? []).flatMap(({ thread, on, start, end, note, withoutSentence }) => {
-      if (on === field) return this.anchors(thread, { start, end }, length, note);
-      return withoutSentence && !showsSentence && field === "ATL" ? this.anchors(thread, withoutSentence, length, withoutSentence.note) : [];
+    return (entry.comments ?? []).flatMap((place) => {
+      const { on, start, end, withoutSentence } = place;
+      if (on === field) return this.anchors(place, { start, end }, length);
+      return withoutSentence && !showsSentence && field === "ATL" ? this.anchors({ ...place, note: withoutSentence.note }, withoutSentence, length) : [];
     });
   }
 
-  /** The start and end of a comment's range, with its replies and the tool's note. */
-  anchors([first, ...replies]: Thread, { start, end }: Span, length: number, note?: FormattedText[]): Anchor[] {
+  /** The start and end of a comment's range, with its replies and the tool's note. What people answered in the sub doc comes last. */
+  anchors({ thread: [first, ...replies], note, answers = [], noteAnswers = [] }: Pick<OtherThread, "thread" | "note" | "answers" | "noteAnswers">, { start, end }: Span, length: number): Anchor[] {
     const top = this.add(first, "article");
-    const all = [top, ...replies.map((reply) => this.add(reply, "article", top.paraId))];
+    // Word shows a discussion as resolved or not as a whole.
+    const answer = (to: Written) => (one: ArticleComment) => this.add({ ...one, isResolved: first.isResolved }, undefined, to.paraId);
+    const all = [top, ...replies.map((reply) => this.add(reply, "article", top.paraId)), ...answers.map(answer(top))];
     if (note) {
       const paragraphs = note.map((line) => ({ ...line, links: [], symbols: [] }));
       // It is only about the comment, so it is resolved with it.
-      all.push(this.add({ author: TOOL_AUTHOR, initials: "SDT", durableIds: [], paragraphs, isResolved: first.isResolved }, "tool"));
+      const beside = this.add({ author: TOOL_AUTHOR, initials: "SDT", durableIds: [], paragraphs, isResolved: first.isResolved }, "tool", undefined, top.durableId);
+      all.push(beside, ...noteAnswers.map(answer(beside)));
     }
-    return [
-      { at: Math.min(start, length), isEnd: false, xml: all.map(({ id }) => `<w:commentRangeStart w:id="${id}"/>`).join("") },
-      { at: Math.min(end, length), isEnd: true, xml: all.map(({ id }) => `<w:commentRangeEnd w:id="${id}"/><w:r><w:commentReference w:id="${id}"/></w:r>`).join("") },
-    ];
+    return toAnchors(rangeOf(all), { start: Math.min(start, length), end: Math.min(end, length) });
   }
 
-  private add(comment: Omit<ArticleComment, "id">, from: RecordedComment["from"], parent?: string): Written {
+  /** Whether a comment that someone started still has no place. */
+  isWaiting = (id: string) => this.waiting.has(id);
+
+  /**
+   * A comment that someone started, with its replies. It is written once, at the first place that asks for it. If it is on other words
+   * than before, a reply from the tool says what it was on.
+   */
+  startedOn(id: string, isMoved: (words: string) => boolean = () => true): CommentXml | undefined {
+    const started = this.started.get(id);
+    if (!started || !this.waiting.delete(id)) return undefined;
+    const [first, ...replies] = started.thread;
+    const top = this.add(first);
+    const note = !started.isExplained && isMoved(started.words) ? [{ ...this.wasOn(started), isResolved: first.isResolved }] : [];
+    return rangeOf([top, ...[...replies, ...note].map((reply) => this.add(reply, undefined, top.paraId))]);
+  }
+
+  private wasOn = ({ words }: StartedThread) =>
+    explanation(words ? `In round ${this.previousRound}, this sub doc comment was on “${shorten(words)}”.` : `In round ${this.previousRound}, this sub doc comment was somewhere else, and not on any words.`);
+
+  /** The ranges for comments that people started on a field from the draft, or on something in its row that isn't there now. */
+  startedIn(places: CommentPlace[], field: ToolField["key"], text: string): Anchor[] {
+    return places.flatMap(({ id, on }) => {
+      const isHere = on?.field === field;
+      const words = isHere ? on.words.trim() : "";
+      const from = on ? on.start + on.words.length - on.words.trimStart().length : 0;
+      const first = text.indexOf(words);
+      // Words that are there more than once could be the wrong ones.
+      const at = !words ? -1 : text.startsWith(words, from) ? from : text.indexOf(words, first + 1) < 0 ? first : -1;
+      const xml = this.startedOn(id, () => (isHere && (!words || at >= 0) ? on.isPart : true));
+      return xml ? toAnchors(xml, at < 0 ? { start: 0, end: text.length } : { start: at, end: at + words.length }) : [];
+    });
+  }
+
+  /** Keeps a place in an entry for comments of its own that turn out to have no other. */
+  slot = (footnoteId: string, length: number): Anchor[] => toAnchors({ start: `<!--start ${footnoteId}-->`, end: `<!--end ${footnoteId}-->` }, { start: 0, end: length });
+
+  /** Writes the comments that have no place yet in the ones that were kept for them. The others are left. */
+  fillSlots(body: string): string {
+    const found = new Map<string, CommentXml[]>();
+    for (const id of [...this.waiting]) {
+      const footnoteId = this.entryOf.get(id);
+      if (!footnoteId || !body.includes(`<!--start ${footnoteId}-->`)) continue;
+      found.set(footnoteId, [...(found.get(footnoteId) ?? []), this.startedOn(id)!]);
+    }
+    return body.replace(/<!--(start|end) (f\d+)-->/g, (_, side: keyof CommentXml, footnoteId: string) => (found.get(footnoteId) ?? []).map((one) => one[side]).join(""));
+  }
+
+  /** The comments that no entry has. Each needs a line that says what it was on. */
+  unplaced(): { line: string; anchors: Anchor[] }[] {
+    return [...this.waiting].map((id) => {
+      const { words, isExplained } = this.started.get(id)!;
+      const line = isExplained ? "Answers that people wrote in an earlier sub doc" : words ? `Comment from the round ${this.previousRound} sub doc, on “${shorten(words)}”` : `Comment from the round ${this.previousRound} sub doc`;
+      return { line, anchors: toAnchors(this.startedOn(id, () => false)!, { start: 0, end: line.length }) };
+    });
+  }
+
+  /** Without a source, it is something that people wrote. Later rounds know that because it isn't recorded. */
+  private add(comment: Omit<ArticleComment, "id">, from?: RecordedComment["from"], parent?: string, about?: string): Written {
     const id = this.written.length;
     // The same comment can be in two entries, and Word needs a different ID for each.
     const own = comment.durableIds.map(normalId).find((one) => isValidId(one) && !this.keptIds.has(one)) ?? this.newId();
     this.keptIds.add(own);
     const one: Written = { id, paraId: hex(0x20000000 + id), durableId: own, parent, comment };
     this.written.push(one);
-    this.record.push({ id: own, from, ...(from === "article" && { articleIds: comment.durableIds }) });
+    const { author, date, dateUtc, paragraphs } = comment;
+    const hasSymbols = paragraphs.some(({ symbols }) => symbols.length > 0);
+    if (from) {
+      this.record.push({
+        id: own,
+        from,
+        ...(from === "article" && { articleIds: comment.durableIds }),
+        author,
+        ...(date && { date }),
+        ...(dateUtc && { dateUtc }),
+        text: textOf(paragraphs),
+        ...(hasSymbols && { hasSymbols }),
+        ...(about && { about }),
+      });
+    }
     return one;
   }
 
@@ -145,6 +229,15 @@ export class WrittenComments {
     return runs + withSymbols(line, at, line.text.length);
   }
 }
+
+const rangeOf = (all: Written[]): CommentXml => ({
+  start: all.map(({ id }) => `<w:commentRangeStart w:id="${id}"/>`).join(""),
+  end: all.map(({ id }) => `<w:commentRangeEnd w:id="${id}"/><w:r><w:commentReference w:id="${id}"/></w:r>`).join(""),
+});
+const toAnchors = (xml: CommentXml, { start, end }: Span): Anchor[] => [
+  { at: start, isEnd: false, xml: xml.start },
+  { at: end, isEnd: true, xml: xml.end },
+];
 
 /** The runs of part of a line, with its symbols as they were. */
 function withSymbols(line: CommentParagraph, from: number, to: number, style?: string): string {

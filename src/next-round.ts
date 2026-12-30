@@ -1,6 +1,6 @@
 import { compare } from "./comparer";
-import type { Footnote } from "./draft-reader";
-import { hasSourcing, NO_CONTENT, type AddedRow, type Entry, type EntrySource, type RowContent } from "./entry";
+import type { Draft, Footnote } from "./draft-reader";
+import { hasSourcing, NO_CONTENT, type AddedRow, type CommentPlace, type Entry, type EntrySource, type RowContent } from "./entry";
 import { EARLIER_PROOF, EDITED_PROOF, headingParts, NEW_PROOF, NO_PROOF, oldPartName } from "./entry-fields";
 import { CarryOver, type Previous } from "./carry-over";
 import { addMarks, type Mark } from "./marks";
@@ -9,14 +9,25 @@ import { isDeleted, type Change } from "./labels";
 import { footnoteId, sourceId } from "./markers";
 import { currentSources, type RecordedFootnote, type RecordedSource, type SubDocRecord } from "./record";
 import { isWorkedOn, JOBS, toSignOff, type SignOff } from "./sign-offs";
+import { findNewComments, placeAnswers, type NewComment } from "./sub-doc-comments";
 import type { SubDoc } from "./sub-doc-reader";
+
+export interface NextRound {
+  entries: Entry[];
+  deletedEarlier: number;
+  round: number;
+  warnings: string[];
+  previous: Previous;
+  /** Nothing if the previous sub doc doesn't say which article comments it had. */
+  newComments?: NewComment[];
+}
 
 /**
  * Makes the entries of the next round from the previous sub doc and the footnotes of the new draft. Sign-offs and sourcing
  * follow their sources. When a BTL changed, or may mean another source with the same words, its sources start with new rows, and
- * what people did for the old ones stays in the entry for someone to place. Sub doc comments don't follow yet.
+ * what people did for the old ones stays in the entry for someone to place. Sub doc comments follow what they are on.
  */
-export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Entry[]; deletedEarlier: number; round: number; warnings: string[]; previous: Previous } {
+export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" | "otherComments">, subDoc: SubDoc): NextRound {
   const { record } = subDoc;
   const round = record.round + 1;
   const before = record.footnotes.filter((one) => !isDeleted(one));
@@ -37,8 +48,8 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
     const { signOffs, content, added } = carryOver.contentOf(source);
     return { ...text, id: source.id, content, signOffs: askAgain(signOffs, isChanged), added: carryRows(added, isChanged) };
   };
-  /** An old part's row also stays when it shows who had it, or when a copy of it needs its text. */
-  const isNeeded = (old: EntrySource) => hasSourcing(old) || carryOver.isUsed(old.id) || (old.signOffs ?? []).some(({ name, date }) => name || date);
+  /** An old part's row also stays when it shows who had it, when a comment is on it, or when a copy of it needs its text. */
+  const isNeeded = (old: EntrySource) => hasSourcing(old) || (old.content?.comments.length ?? 0) > 0 || carryOver.isUsed(old.id) || (old.signOffs ?? []).some(({ name, date }) => name || date);
   /** The sourcing for old parts of the BTL is for nobody to check again, and it is gone once someone placed all of it. */
   const carryOld = (sources: RecordedSource[]): EntrySource[] =>
     sources.flatMap((source) => {
@@ -59,6 +70,9 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
     const signOffs = JOBS.flatMap((job) => (moved.includes(job) ? replaced[0]!.signOffs.filter((one) => one.job === job) : toSignOff(round, job, [])));
     // Only the first row shows the whole BTL. A mark on words that are gone goes with the old parts.
     const marks = replaced.flatMap(({ content }) => content.marks.filter(({ field }) => field === "BTL"));
+    // The new text is the place for a comment on the ATL, the full sentence or the BTL.
+    const isOnText = ({ on }: CommentPlace) => on !== undefined && on.field !== "BTL part";
+    const comments = replaced.flatMap(({ content }) => content.comments.filter(isOnText));
     const fits = (mark: Mark) => addMarks({ text: btl, formats: formats.btl }, [mark]).formats !== formats.btl;
     const parts = replaced.map(({ source }) => source.text);
     const toPlace = replaced
@@ -68,14 +82,14 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
         formats,
         oldPart: oldPartName(i + 1, replaced.length, record.round),
         signOffs: signOffs.filter(({ job }) => !moved.includes(job)),
-        content: { ...content, marks: [...content.marks.filter(({ field }) => field !== "BTL"), ...marksInPart(marks.filter((mark) => !fits(mark)), parts, i)] },
+        content: { ...content, comments: content.comments.filter((one) => !isOnText(one)), marks: [...content.marks.filter(({ field }) => field !== "BTL"), ...marksInPart(marks.filter((mark) => !fits(mark)), parts, i)] },
         added: carryRows(added, false),
       }))
       .filter(isNeeded);
     const earlier = carryOld(old);
     const pointer = [EARLIER_PROOF, NEW_PROOF].find((words) => replaced.some(({ content }) => content.prompt === words));
     const prompt = [...toPlace, ...earlier].some(hasSourcing) ? EDITED_PROOF : (pointer ?? NO_PROOF);
-    const rows = now.map((text, i) => ({ ...text, id: newIds.source(), signOffs, content: { ...NO_CONTENT, prompt, marks: i === 0 ? marks.filter(fits) : [] } }));
+    const rows = now.map((text, i) => ({ ...text, id: newIds.source(), signOffs, content: { ...NO_CONTENT, prompt, marks: i === 0 ? marks.filter(fits) : [], comments: i === 0 ? comments : [] } }));
     return [...rows, ...toPlace, ...earlier];
   };
   const carryAll = (sources: RecordedSource[], texts: FormattedText[], isChanged: boolean): EntrySource[] => {
@@ -118,13 +132,14 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
     ...deleted.map(({ previous, change }) => carryDeleted(before[previous]!, change)),
     ...deletedEarlier,
   ];
+  placeAnswers(carryOver.previous.comments, entries, otherComments, record);
   const toPlace = current.filter(({ sources }) => sources.some((source) => source.oldPart && hasSourcing(source))).map((one) => headingParts(one)[0]);
   const warnings = [
     ...wrongFileWarnings(compared.map(({ change }) => change), deleted.length, record.round),
     ...(toPlace.length > 0 ? [`The BTL of these footnotes changed or may mean another source now, so someone has to move their earlier sourcing to the right source: ${toPlace.join(", ")}.`] : []),
     ...carryOver.warnings(),
   ];
-  return { entries, deletedEarlier: deletedEarlier.length, round, warnings, previous: carryOver.previous };
+  return { entries, deletedEarlier: deletedEarlier.length, round, warnings, previous: carryOver.previous, newComments: findNewComments(entries, otherComments, record.comments) };
 }
 
 /** Moves marks on a whole BTL to one of its parts. */

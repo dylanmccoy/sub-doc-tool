@@ -7,6 +7,7 @@ import { NONE } from "./index-page";
 import { currentSources, type RecordedFootnote, type RecordedSource } from "./record";
 import { JOBS, toSignOff } from "./sign-offs";
 import { takeContent, trimBlanks } from "./sourcing";
+import { commentMarks, type SubDocComments } from "./sub-doc-comments";
 import { DRAWING, type Content, type StoredRow, type SubDoc } from "./sub-doc-reader";
 import { attr, childElements, elements, findW, isW, type WordFile } from "./word-file";
 import { wordsIn } from "./words";
@@ -20,6 +21,7 @@ export interface Previous {
   unplacedScreenshots: string[];
   /** The footnote whose entry each of people's own bookmarks is in, by its name in small letters. */
   bookmarked: Map<string, string>;
+  comments: SubDocComments;
 }
 
 type Around = Required<Pick<Entry, "added" | "above" | "below" | "screenshotsAround">>;
@@ -50,7 +52,7 @@ export class CarryOver {
 
   constructor(private readonly subDoc: SubDoc) {
     const { record, stored } = subDoc;
-    this.previous = { file: stored.file, footnoteIds: record.footnotes.map(({ id }) => id), unplaced: [], unplacedScreenshots: [], bookmarked: new Map() };
+    this.previous = { file: stored.file, footnoteIds: record.footnotes.map(({ id }) => id), unplaced: [], unplacedScreenshots: [], bookmarked: new Map(), comments: stored.comments };
     this.findOwnRows();
     for (const [id, one] of this.own) this.ownContent.set(id, this.take(one, true));
     for (const section of this.sections()) this.readSection(section);
@@ -116,6 +118,7 @@ export class CarryOver {
     const { starts, added } = this.subDoc.stored;
     const hasHeading = new Set([...starts.values()].map((one) => one.footnoteId));
     const isSources = ([, { row, signOffTables, shown }]: [Element, StoredRow]) => row.markers.length + signOffTables.length + shown.length > 0;
+    for (const block of [start, ...blocks]) if (block) this.locateComments(block, footnoteId);
     const tables = blocks.filter((block) => this.rowsIn(block).length > 0);
     const withSources = tables.filter((table) => this.rowsIn(table).some(isSources));
     // The first table is the entry's, even if everything in it was cleared. People can put more tables below it.
@@ -132,6 +135,7 @@ export class CarryOver {
           // When a heading was deleted, its rows are under the one above.
           const owner = marker && !hasHeading.has(marker.footnoteId) ? marker.footnoteId : footnoteId;
           if (marker) {
+            this.locateComments(element, marker.footnoteId);
             if (owner !== current || !footnoteId) [current, sourceAbove] = [owner ?? marker.footnoteId, undefined];
             if (marker.footnoteId === current) sourceAbove = marker.sourceId;
           } else this.addRow(this.take([element, stored], false), current, sourceAbove, element);
@@ -157,6 +161,7 @@ export class CarryOver {
   }
 
   private addRow(row: AddedRow, footnoteId: string | undefined, sourceAbove: string | undefined, element: Element): void {
+    this.locateComments(element, footnoteId);
     if (sourceAbove) this.addedBelow.set(sourceAbove, [...(this.addedBelow.get(sourceAbove) ?? []), row]);
     else if (footnoteId) this.aroundOf(footnoteId).added.push(row);
     else this.place(childElements(element).flatMap((cell) => childElements(cell)).filter((el) => !isW(el, "tcPr")), undefined, false);
@@ -168,8 +173,18 @@ export class CarryOver {
     return around;
   }
 
+  /** Notes whose entry the comments on something are in. One in a table of the index is for the footnote on its line. */
+  private locateComments(root: Element, footnoteId: string | undefined): void {
+    for (const { el, id } of commentMarks(root)) {
+      const owner = footnoteId ?? this.linkedFrom(el);
+      if (owner) this.previous.comments.entryOf.set(id, owner);
+      else this.previous.comments.entryOf.delete(id);
+    }
+  }
+
   /** Puts blocks in the entry of a footnote, or with the unplaced things. */
   private place(blocks: Element[], footnoteId: string | undefined, isBelow: boolean, storedIn = blocks): void {
+    storedIn.forEach((block) => this.locateComments(block, footnoteId));
     if (blocks.every(isBlank)) return;
     const screenshots = this.fingerprintsIn(storedIn);
     if (!footnoteId) {
@@ -208,12 +223,17 @@ export class CarryOver {
     return isFound || !wordsOf(copy) ? copy : explain(copy, `Someone changed this heading in round ${record.round}: `);
   }
 
-  /** Something in a table of the index goes to the entry that its row links to. */
-  private placeFromIndex(paragraph: Element): void {
-    let row: Element | null = paragraph;
+  /** The one footnote that the row of something in a table of the index links to. */
+  private linkedFrom(el: Element): string | undefined {
+    let row: Element | null = el;
     while (row && !isW(row, "tr")) row = row.parentNode as Element | null;
     const linked = new Set(row ? elements(row, "hyperlink").flatMap((link) => ENTRY_BOOKMARK.exec(attr(link, "anchor") ?? "")?.[1] ?? []) : []);
-    const footnoteId = linked.size === 1 ? this.previous.footnoteIds[Number([...linked][0]) - 1] : undefined;
+    return linked.size === 1 ? this.previous.footnoteIds[Number([...linked][0]) - 1] : undefined;
+  }
+
+  /** Something in a table of the index goes to the entry that its row links to. */
+  private placeFromIndex(paragraph: Element): void {
+    const footnoteId = this.linkedFrom(paragraph);
     const copy = withoutSettings(paragraph);
     // What the tool shows in an empty cell of the index.
     if (wordsOf(copy).startsWith(NONE)) cutWords(copy, 0, wordsOf(copy).length - wordsOf(copy).slice(NONE.length).trimStart().length);
@@ -296,14 +316,16 @@ export class CarryOver {
           `some may be missing or out of date: ${inOrder(this.unclear)}.`,
       );
     }
-    if (this.previous.unplaced.length > 0) {
+    const { started, answers, entryOf } = this.previous.comments;
+    if (this.previous.unplaced.length > 0 || [...started.keys()].some((id) => !entryOf.has(id))) {
       warnings.push("Some things that people put outside the entries are under “Unplaced” at the end of the new sub doc. Someone has to move them to their entries.");
     }
     if (stored.pageWords.length > 0) {
       warnings.push(`Words in the header or footer of the round ${record.round} sub doc's pages aren't carried over: ${stored.pageWords.map((words) => `“${words}”`).join(", ")}.`);
     }
-    if (stored.commentedHeadings.length > 0) {
-      warnings.push(`Sub doc comments aren't carried over. Look at the ones in the round ${record.round} sub doc: ${inOrder(new Set(stored.commentedHeadings.map(nameIn)))}.`);
+    const written = [...[...started.values()].flatMap(({ thread }) => thread), ...answers.flatMap((one) => one.answers)];
+    if (written.some(({ hasPicture }) => hasPicture)) {
+      warnings.push(`A picture in a comment that someone made in the round ${record.round} sub doc isn't carried over. The comment says “[image]” there.`);
     }
     return warnings;
   }

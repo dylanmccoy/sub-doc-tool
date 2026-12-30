@@ -1,0 +1,400 @@
+import { expect, test } from "@playwright/test";
+import { strFromU8, strToU8 as bytes, unzipSync, zipSync as rezip } from "fflate";
+import { createSubDoc } from "../src/create-sub-doc";
+import { readSubDoc } from "../src/sub-doc-reader";
+import { buildDraft, fn, p, t } from "./fixtures/draft";
+import { gone, tracked } from "./fixtures/tracked-shapes";
+import { addComments, commentEnd, commentStart, type CommentToWrite } from "./known-answer/comments";
+import { invented } from "./known-answer/invented";
+import { buildPair } from "./known-answer/markup";
+import { CommentedFile, sayIn } from "./support/comment-in-word";
+import { editEntries, editPart } from "./support/edit-word";
+import { readBack } from "./support/read-back";
+import { readLinesUnder, readShownComments } from "./support/read-comments";
+import { findDamage } from "./support/sourcing";
+import { stripes } from "./worked-in/sub-doc";
+
+const comment = (id: number, text: string, more: Partial<CommentToWrite> = {}): CommentToWrite => ({ id, durableId: `1000000${id}`, author: "Editor A", date: "2026-01-05T10:00:00Z", text, resolved: false, ...more });
+/** Words with a comment on them. */
+const on = (id: number, ...content: string[]) => commentStart(id) + content.join("") + commentEnd(id);
+const draftWith = (body: string, footnotes: Record<number, string>, ...comments: CommentToWrite[]) => addComments(buildDraft({ body, footnotes }), comments);
+
+const NOTES = { 1: "See Doe, Oils 5 (1803); Roe, Wicks 6 (1804).", 2: "Moss, Tar 7 (1805).", 3: "Reed, Wax 8 (1806)." };
+const LAMPS = p(t("Lamps "), on(1, t("glow")), t(" now."), fn(1));
+const OILS = p(t("Oil burns."), fn(2));
+const WAX = p(t("Wax melts."), fn(3));
+const WHY = comment(1, "Why?");
+const DRAFT = draftWith(LAMPS + OILS + WAX, NOTES, WHY);
+const PLAIN = draftWith(p(t("Lamps glow now."), fn(1)) + OILS + WAX, NOTES);
+
+const next = (previousSubDoc: Uint8Array, draft = DRAFT) => createSubDoc({ draft, previousSubDoc });
+/** Where each comment is and what it says, with an arrow for one that answers another. */
+const brief = (subDoc: Uint8Array) => readShownComments(subDoc).map(({ entry, field, on: words, author, text, replyTo }) => `${entry}${field && ` ${field}`}: ${replyTo === undefined ? `${words} |` : "->"} ${author}: ${text.join(" / ")}`);
+const ofPeople = (subDoc: Uint8Array) => brief(subDoc).filter((line) => !line.includes("| Editor A") && !line.includes("| sub-doc-tool"));
+/** What Word would leave out or repair. The marks of comments are read on their own. */
+const damageIn = (subDoc: Uint8Array) => findDamage(subDoc).filter((one) => !one.includes("commentReference"));
+/** The same for two more rounds, with nothing new in any of them. */
+function stays(subDoc: Uint8Array, draft = DRAFT): void {
+  const before = brief(subDoc);
+  let previous = subDoc;
+  for (let more = 0; more < 2; more++) {
+    const { subDoc: later, newComments } = next(previous, draft);
+    expect(brief(later).sort()).toEqual([...before].sort());
+    expect(newComments).toBe(0);
+    expect(damageIn(later)).toEqual([]);
+    previous = later;
+  }
+}
+
+/** The rows of a part of the index. */
+function listed(subDoc: Uint8Array): string[] {
+  const xml = strFromU8(unzipSync(subDoc)["word/document.xml"]!);
+  const section = xml.slice(xml.indexOf(">New article comments<"), xml.indexOf(">All footnotes<"));
+  const words = (some: string) => Array.from(some.matchAll(/<w:t(?: [^>]*)?>([^<]*)/g), ([, text]) => text).join("");
+  const rows = section.match(/<w:tr>.*?<\/w:tr>/gs) ?? [];
+  return rows.length > 0 ? rows.slice(1).map((row) => (row.match(/<w:tc>.*?<\/w:tc>/gs) ?? []).map(words).join(" | ")) : [words(section.slice(section.indexOf("</w:p>")))];
+}
+const NONE_NEW = (round: number) => [`None. Every article comment and reply in this draft was in the round ${round} draft too, with the same words.`];
+
+test("the comments of the last draft are replaced by those of the new one, for four rounds", () => {
+  const second = draftWith(p(on(2, t("Lamps")), t(" glow now."), fn(1)) + OILS + WAX, NOTES, comment(2, "Which?"));
+  let { subDoc } = createSubDoc({ draft: DRAFT });
+  for (const [draft, expected] of [[second, "FN 1 ATL: Lamps | Editor A: Which?"], [DRAFT, "FN 1 ATL: glow | Editor A: Why?"], [DRAFT, "FN 1 ATL: glow | Editor A: Why?"]] as const) {
+    subDoc = next(subDoc, draft).subDoc;
+    expect(brief(subDoc)).toEqual([expected]);
+  }
+  expect(readShownComments(next(subDoc, PLAIN).subDoc)).toEqual([]);
+});
+
+test("new comments and replies are listed apart from the labels, also for unchanged footnotes", () => {
+  const one = createSubDoc({ draft: DRAFT }).subDoc;
+  const draft = draftWith(LAMPS + p(on(3, t("Oil")), t(" burns."), fn(2)) + WAX + p(on(4, t("Nobody cites this."))), NOTES, WHY, comment(2, "See FN 2.", { replyTo: "10000001", author: "Editor B" }), comment(3, "Check\nthis"), comment(4, "Cut?"));
+  const two = next(one, draft);
+  expect(two.labels).toEqual({ Unchanged: 3 });
+  expect(two.newComments).toBe(3);
+  expect(listed(two.subDoc)).toEqual([
+    "1 | New reply | Editor B | See FN 2.",
+    "2 | New comment | Editor A | Check this",
+    "None. See “Other article comments” | New comment | Editor A | Cut?",
+  ]);
+  // The next round has nothing new, and takes nothing in the list for something people typed.
+  const three = next(two.subDoc, draft);
+  expect(listed(three.subDoc)).toEqual(NONE_NEW(2));
+  expect(readLinesUnder(three.subDoc, "Unplaced")).toEqual([]);
+  expect(three.warnings.join()).not.toContain("Unplaced");
+  expect(strFromU8(unzipSync(one)["word/document.xml"]!)).not.toContain("New article comments");
+});
+
+test("a comment in several entries is listed once, and one with other words than before is listed as edited", () => {
+  const body = p(t("Lamps "), on(1, t("glow"), fn(1), t(" at")), t(" night"), fn(2), t("."));
+  const one = createSubDoc({ draft: draftWith(p(t("Lamps glow"), fn(1), t(" at night"), fn(2), t(".")), NOTES) }).subDoc;
+  const two = next(one, draftWith(body, NOTES, WHY)).subDoc;
+  expect(listed(two)).toEqual(["1, 2 | New comment | Editor A | Why?"]);
+  const three = next(two, draftWith(body, NOTES, comment(1, "Why not?")));
+  expect(listed(three.subDoc)).toEqual(["1, 2 | Edited comment | Editor A | Why not?"]);
+});
+
+test("a comment that was cut and pasted with its text isn't new, whichever of its IDs changed", () => {
+  const one = createSubDoc({ draft: DRAFT }).subDoc;
+  const body = OILS + p(t("Lamps "), on(9, t("glow")), t(" now."), fn(1)) + WAX;
+  for (const pasted of [
+    // The paragraph ID is another one.
+    editPart(draftWith(body, NOTES, comment(9, "Why?", { durableId: "10000001" })), "word/comments.xml", (xml) => xml.replace("11000001", "22222222")),
+    // Word can also give it another lasting ID.
+    draftWith(body, NOTES, comment(9, "Why?")),
+  ]) {
+    const files = strFromU8(unzipSync(pasted)["word/comments.xml"]!);
+    const draft = files.includes("22222222") ? ["commentsExtended", "commentsIds"].reduce((file, name) => editPart(file, `word/${name}.xml`, (xml) => xml.replace("11000001", "22222222")), pasted) : pasted;
+    expect(listed(next(one, draft).subDoc)).toEqual(NONE_NEW(1));
+  }
+  // The same words at another time are another comment.
+  expect(listed(next(one, draftWith(body, NOTES, comment(9, "Why?", { date: "2026-01-06T10:00:00Z" }))).subDoc)).toEqual(["2 | New comment | Editor A | Why?"]);
+});
+
+test("times are compared in UTC, because Word in a browser can write the local one in another way", () => {
+  const withUtc = (draft: Uint8Array, local: string, utc: string, id = "10000001") => {
+    const file = new CommentedFile(draft).save((name, xml) =>
+      name.endsWith("Extensible.xml")
+        ? xml.replace(/\/>$/, `><w16cex:commentExtensible w16cex:durableId="${id}" w16cex:dateUtc="${utc}"/></w16cex:commentsExtensible>`)
+        : xml.replace('"2026-01-05T10:00:00Z"', `"${local}"`),
+    );
+    return file;
+  };
+  const one = createSubDoc({ draft: withUtc(DRAFT, "2026-01-05T10:00:00Z", "2026-01-05T15:00:00Z") }).subDoc;
+  const pasted = draftWith(p(t("Lamps "), on(9, t("glow")), t(" now."), fn(1)) + OILS + WAX, NOTES, comment(9, "Why?"));
+  expect(listed(next(one, withUtc(pasted, "2026-01-05T15:00:00.000", "2026-01-05T15:00:00.000", "10000009")).subDoc)).toEqual(NONE_NEW(1));
+  expect(listed(next(one, withUtc(pasted, "2026-01-05T10:00:00Z", "2026-01-05T16:00:00Z", "10000009")).subDoc)).toHaveLength(1);
+  expect(listed(next(one, withUtc(pasted, "2026-01-05T10:00:00Z", "2026-01-05T16:00:00Z", "10000009")).subDoc)[0]).toContain("New comment");
+  // A copy of the tool's own in the sub doc, saved in a browser, isn't somebody's.
+  const file = new CommentedFile(one);
+  file.copy(file.find("tr", "FN 1 ATL", "FN 1"));
+  const saved = file.save((name, xml) => (name === "word/comments.xml" ? xml.replaceAll('"2026-01-05T10:00:00Z"', '"2026-01-05T15:00:00.000"') : xml));
+  expect(brief(next(saved, withUtc(DRAFT, "2026-01-05T10:00:00Z", "2026-01-05T15:00:00Z")).subDoc)).toEqual(["FN 1 ATL: glow | Editor A: Why?"]);
+});
+
+test("comments never change a label", () => {
+  const one = createSubDoc({ draft: PLAIN }).subDoc;
+  const said = sayIn(one, { text: "Hm", on: "Oil burns.", after: "FN 2 ATL" });
+  expect(next(said).labels).toEqual({ Unchanged: 3 });
+  expect(readBack(next(said).subDoc).map(({ heading }) => heading)).toEqual(readBack(next(one, PLAIN).subDoc).map(({ heading }) => heading));
+});
+
+test("an old sub doc that doesn't say which comments it had can't tell which are new", () => {
+  const old = editPart(createSubDoc({ draft: PLAIN }).subDoc, "customXml/item1.xml", (xml) => xml.replace('"comments":[],', "").replace(',"comments":[]', ""));
+  expect(readSubDoc(old).record.comments).toBeUndefined();
+  const { subDoc, newComments } = next(old);
+  expect(listed(subDoc)).toEqual(["The tool can't tell which ones are new, because the round 1 sub doc doesn't say which ones it had. Look at all of them."]);
+  expect(newComments).toBe(0);
+  expect(readLinesUnder(next(subDoc).subDoc, "Unplaced")).toEqual([]);
+  expect(listed(next(old, PLAIN).subDoc)).toEqual(NONE_NEW(1));
+});
+
+test.describe("a comment that someone starts in the sub doc", () => {
+  const one = createSubDoc({ draft: DRAFT, cc: [{ person: "Ben Moss", footnotes: "1-3" }], customFields: ["Topic"] }).subDoc;
+  const typed = editEntries(one, (xml) => xml.replace(/(Notes<\/w:t><\/w:r><w:r><w:t xml:space="preserve"> {2})/, "$1See page 5 again."));
+
+  test("stays on the same words of the draft's text, with its author, times and replies", () => {
+    const said = sayIn(one, { text: "Odd word", on: "burns", after: "FN 2 ATL", date: "2026-02-01T09:00:00Z", dateUtc: "2026-02-01T14:00:00Z" }, { text: "Agreed", author: "Ben Moss", replyTo: "Odd word" }, { text: "Which edition?", on: "Wicks 6", after: "BTL part 2 of 2" });
+    const { subDoc, warnings } = next(said);
+    expect(brief(subDoc)).toEqual([
+      "FN 1 ATL: glow | Editor A: Why?",
+      "FN 1 BTL part 2 of 2: Wicks 6 | Ana Lark: Which edition?",
+      "FN 2 ATL: burns | Ana Lark: Odd word",
+      "FN 2 ATL: -> Ben Moss: Agreed",
+    ].sort((a, b) => brief(subDoc).indexOf(a) - brief(subDoc).indexOf(b)));
+    expect(readShownComments(subDoc).find(({ text }) => text.join() === "Odd word")).toMatchObject({ date: "2026-02-01T09:00:00Z", dateUtc: "2026-02-01T14:00:00Z", durableId: "50000065", resolved: false });
+    expect(warnings.join()).not.toMatch(/comment|Unplaced/);
+    stays(subDoc);
+  });
+
+  test("follows what people added in a row, and goes along to a new number", () => {
+    const said = sayIn(typed, { text: "Page 6?", on: "page 5" });
+    const draft = draftWith(OILS + LAMPS + WAX, NOTES, WHY);
+    const { subDoc } = next(said, draft);
+    expect(ofPeople(subDoc)).toEqual(["FN 2 Notes: page 5 | Ana Lark: Page 6?"]);
+    stays(subDoc, draft);
+  });
+
+  test("stays on a screenshot", () => {
+    const picture = '<w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="914400"/><wp:docPr id="1" name="P"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name=""/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdShot"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr/></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>';
+    const withPicture = new CommentedFile(editEntries(one, (xml) => xml.replace(/<w:p><w:pPr><w:pStyle w:val="NoProof"\/><\/w:pPr>.*?<\/w:p>/s, `<w:p>${picture}</w:p>`)));
+    const run = Array.from(withPicture.document.getElementsByTagNameNS("*", "drawing"))[0]!.parentNode!;
+    const parts = unzipSync(withPicture.sayOn(run as never, { text: "Blurry" }).save());
+    const linked = strFromU8(parts["word/_rels/document.xml.rels"]!).replace("</Relationships>", '<Relationship Id="rIdShot" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/shot.png"/>$&');
+    const types = strFromU8(parts["[Content_Types].xml"]!).replace("</Types>", '<Default Extension="png" ContentType="image/png"/>$&');
+    let subDoc: Uint8Array = rezip({ ...parts, "word/media/shot.png": new Uint8Array(stripes(1).bytes), "word/_rels/document.xml.rels": bytes(linked), "[Content_Types].xml": bytes(types) });
+    for (let round = 2; round < 5; round++) {
+      subDoc = next(subDoc).subDoc;
+      expect(ofPeople(subDoc)).toEqual([expect.stringMatching(/\| Ana Lark: Blurry$/)]);
+      expect(strFromU8(unzipSync(subDoc)["word/document.xml"]!)).toMatch(/<w:commentRangeStart w:id="\d+"\/><w:r><w:drawing>.*?<\/w:drawing><\/w:r><w:commentRangeEnd/s);
+      expect(damageIn(subDoc)).toEqual([]);
+    }
+  });
+
+  test("goes on the ATL if what it was on isn't there any more, and says what that was", () => {
+    const cases: [on: string, after: string | string[], row: string][] = [
+      ["Ben Moss", ["FN 2 ATL", "Who"], "FN 2 ATL: Oil burns."],
+      ["No proof yet", "FN 2 ATL", "FN 2 ATL: Oil burns."],
+      ["Back to index", "FN 2", "FN 2 ATL: Oil burns."],
+    ];
+    for (const [words, after, place] of cases) {
+      const { subDoc } = next(sayIn(one, { text: "Hm", on: words, after: ["All footnotes", "Lamps glow now.", "FN 1 ATL", ...[after].flat()] }));
+      expect(ofPeople(subDoc)).toEqual([`${place} | Ana Lark: Hm`, `FN 2 ATL: -> sub-doc-tool: In round 1, this sub doc comment was on “${words}”.`]);
+      stays(subDoc);
+    }
+  });
+
+  test("goes on the whole ATL when its words changed", () => {
+    const said = sayIn(one, { text: "Hm", on: "burns", after: "FN 2 ATL" });
+    const draft = draftWith(LAMPS + p(t("Oil often smokes."), fn(2)) + WAX, NOTES, WHY);
+    const { subDoc } = next(said, draft);
+    expect(ofPeople(subDoc)).toEqual(["FN 2 ATL: Oil often smokes. | Ana Lark: Hm", "FN 2 ATL: -> sub-doc-tool: In round 1, this sub doc comment was on “burns”."]);
+    stays(subDoc, draft);
+  });
+
+  test("in the index, goes to the entry on that line, or under Unplaced", () => {
+    const said = sayIn(one, { text: "Mine", on: "Oil burns.", after: "All footnotes" }, { text: "Old?", on: "snapshot" });
+    const { subDoc, warnings } = next(said);
+    expect(ofPeople(subDoc)).toEqual([
+      "FN 2 ATL: Oil burns. | Ana Lark: Mine",
+      "FN 2 ATL: -> sub-doc-tool: In round 1, this sub doc comment was on “Oil burns.”.",
+      "Unplaced: Comment from the round 1 sub doc, on “snapshot” | Ana Lark: Old?",
+    ]);
+    expect(warnings.join()).toContain("under “Unplaced”");
+    stays(subDoc);
+  });
+
+  test("on a deleted footnote stays with its entry, and comes back to it in every round", () => {
+    const said = sayIn(typed, { text: "Hm", on: "burns", after: "FN 2 ATL" });
+    const draft = draftWith(LAMPS + WAX, NOTES, WHY);
+    const { subDoc } = next(said, draft);
+    expect(ofPeople(subDoc)).toEqual(["Old FN 2 ATL: burns | Ana Lark: Hm"]);
+    stays(subDoc, draft);
+  });
+
+  test("on a source whose citation changed stays with the old one, and one on the ATL is on the new row", () => {
+    const said = sayIn(one, { text: "Which edition?", on: "Wicks 6", after: "BTL part 2 of 2" }, { text: "Hm", on: "now", after: ["FN 1 ATL", "FN 1 ATL"] });
+    const draft = draftWith(LAMPS + OILS + WAX, { ...NOTES, 1: "See Doe, Oils 5 (1803); Hale, Ice 9 (1807)." }, WHY);
+    const { subDoc } = next(said, draft);
+    expect(ofPeople(subDoc)).toEqual(["FN 1 ATL: now | Ana Lark: Hm", "FN 1 Old BTL part 2 of 2, round 1: Wicks 6 | Ana Lark: Which edition?"]);
+    stays(subDoc, draft);
+  });
+
+  test("on words that someone then deleted with a tracked change isn't lost, and a moved one isn't there twice", () => {
+    const wrap = (name: string) => (xml: string) => xml.replace(/<w:commentRangeStart w:id="(10\d)"\/>(<w:r>.*?<\/w:r>)<w:commentRangeEnd w:id="\1"\/><w:r><w:commentReference w:id="\1"\/><\/w:r>/s, (all: string) => `<w:${name} w:id="900" w:author="Ana">${all.replaceAll("<w:t ", "<w:delText ").replaceAll("</w:t>", "</w:delText>")}</w:${name}>`);
+    const said = sayIn(typed, { text: "Page 6?", on: "page 5" });
+    const { subDoc } = next(editEntries(said, wrap("del")));
+    expect(ofPeople(subDoc)).toEqual(["FN 1 Notes:  | Ana Lark: Page 6?", "FN 1 Notes: -> sub-doc-tool: In round 1, this sub doc comment was on “page 5”."]);
+    const file = new CommentedFile(said);
+    const p6 = file.find("p", "page 5");
+    file.copy(p6, null, p6.parentNode as never);
+    const moved = editEntries(file.save(), wrap("moveFrom"));
+    expect(ofPeople(next(moved).subDoc)).toHaveLength(1);
+  });
+
+  test("in a copied row is kept in both, and the copy of an article comment is nobody's", () => {
+    const file = new CommentedFile(sayIn(typed, { text: "Page 6?", on: "page 5" }, { text: "Because", replyTo: "Why?" }));
+    file.copy(file.find("tr", "page 5"), file.find("tr", "Oil burns.", "FN 1 ATL"));
+    const { subDoc } = next(file.save());
+    expect(brief(subDoc).sort()).toEqual([
+      "FN 1 ATL: -> Ana Lark: Because",
+      "FN 1 ATL: glow | Editor A: Why?",
+      "FN 1 Notes: page 5 | Ana Lark: Page 6?",
+      "FN 2 ATL: -> Ana Lark: Because",
+      "FN 2 ATL: Oil burns. | sub-doc-tool: Someone answered an article comment that isn't on this footnote in the round 2 draft. In round 1, it said: / Editor A: Why?",
+      "FN 2 Notes: page 5 | Ana Lark: Page 6?",
+    ]);
+    stays(subDoc);
+    // Below its own row, one answer is enough.
+    const below = new CommentedFile(sayIn(typed, { text: "Because", replyTo: "Why?" }));
+    below.copy(below.find("tr", "page 5"));
+    expect(ofPeople(next(below.save()).subDoc)).toEqual(["FN 1 ATL: -> Ana Lark: Because"]);
+  });
+});
+
+test.describe("an answer in the sub doc to an article comment", () => {
+  const one = createSubDoc({ draft: DRAFT }).subDoc;
+  const said = sayIn(one, { text: "Because", replyTo: "Why?" });
+
+  test("stays in the discussion, after new replies in the article, in every round", () => {
+    const { subDoc, labels, warnings } = next(said);
+    expect(brief(subDoc)).toEqual(["FN 1 ATL: glow | Editor A: Why?", "FN 1 ATL: -> Ana Lark: Because"]);
+    expect([labels, warnings.join().includes("comment")]).toEqual([{ Unchanged: 3 }, false]);
+    stays(subDoc);
+    const draft = draftWith(LAMPS + OILS + WAX, NOTES, WHY, comment(2, "Never mind", { replyTo: "10000001" }));
+    const three = next(sayIn(subDoc, { text: "Sure?", author: "Ben Moss", replyTo: "Why?" }), draft);
+    expect(listed(three.subDoc)).toEqual(["1 | New reply | Editor A | Never mind"]);
+    expect(brief(three.subDoc).map((line) => line.split(": ").slice(1).join(": "))).toEqual(["glow | Editor A: Why?", "-> Editor A: Never mind", "-> Ana Lark: Because", "-> Ben Moss: Sure?"]);
+    stays(three.subDoc, draft);
+  });
+
+  test("is kept when the comment was resolved, which only the article decides", () => {
+    const draft = draftWith(LAMPS + OILS + WAX, NOTES, { ...WHY, resolved: true });
+    const shown = readShownComments(next(said, draft).subDoc);
+    expect(shown.map(({ text, resolved }) => [text.join(), resolved])).toEqual([["Why?", true], ["Because", true]]);
+    expect(readShownComments(next(next(said, draft).subDoc).subDoc).every(({ resolved }) => !resolved)).toBe(true);
+  });
+
+  test("says what the comment was when it is edited in the new draft", () => {
+    const draft = draftWith(LAMPS + OILS + WAX, NOTES, comment(1, "Cut this?"));
+    const { subDoc } = next(said, draft);
+    expect(brief(subDoc)).toEqual([
+      "FN 1 ATL: glow | Editor A: Cut this?",
+      "FN 1 ATL: -> sub-doc-tool: In round 1, this discussion also had these comments. They were edited or deleted in the article after that: / Editor A: Why?",
+      "FN 1 ATL: -> Ana Lark: Because",
+    ]);
+    stays(subDoc, draft);
+  });
+
+  test("keeps what it was about when the comment is gone, in the entry or the deleted entry", () => {
+    const { subDoc } = next(said, PLAIN);
+    const about = (words: string) => `${words} | sub-doc-tool: Someone answered an article comment that isn't on this footnote in the round 2 draft. In round 1, it said: / Editor A: Why?`;
+    expect(brief(subDoc)).toEqual([`FN 1 ATL: ${about("Lamps glow now.")}`, "FN 1 ATL: -> Ana Lark: Because"]);
+    stays(subDoc, PLAIN);
+    const deleted = draftWith(OILS + WAX, NOTES);
+    expect(brief(next(said, deleted).subDoc)).toEqual([`Old FN 1 ATL: ${about("Lamps glow now.")}`, "Old FN 1 ATL: -> Ana Lark: Because"]);
+    // Once people delete their answers, nothing is left to explain.
+    const cleared = new CommentedFile(subDoc);
+    const mine = Array.from(cleared.document.getElementsByTagNameNS("*", "*")).filter((el) => /^comment/.test(el.localName!) && Array.from(el.attributes).some(({ value }) => value === "1"));
+    mine.forEach((el) => el.parentNode!.removeChild(el));
+    const without = cleared.save((name, xml) => (name === "word/comments.xml" ? xml.replace(/<w:comment w:id="1".*?<\/w:comment>/s, "") : xml));
+    expect(brief(next(without, PLAIN).subDoc)).toEqual([]);
+  });
+
+  test("stays in the one entry that it was made in", () => {
+    const draft = draftWith(p(t("Lamps "), on(1, t("glow"), fn(1), t(" at")), t(" night"), fn(2), t(".")), NOTES, WHY);
+    const answered = sayIn(createSubDoc({ draft }).subDoc, { text: "Because", replyTo: "Why?", after: "FN 2 ATL" });
+    const { subDoc } = next(answered, draft);
+    expect(ofPeople(subDoc)).toEqual(["FN 2 Full sentence: -> Ana Lark: Because"]);
+    stays(subDoc, draft);
+  });
+
+  test("under Other article comments, stays with its comment, wherever that is now", () => {
+    const draft = draftWith(OILS + p(on(1, t("Nobody cites this."))), NOTES, WHY);
+    const answered = sayIn(createSubDoc({ draft }).subDoc, { text: "Because", replyTo: "Why?" });
+    const { subDoc } = next(answered, draft);
+    expect(brief(subDoc)).toEqual(["Other article comments: Nobody cites this. | Editor A: Why?", "Other article comments: -> Ana Lark: Because"]);
+    stays(subDoc, draft);
+    const cited = draftWith(OILS + p(on(1, t("Nobody cites this.")), fn(3)), NOTES, WHY);
+    expect(brief(next(answered, cited).subDoc)).toEqual(["FN 2 ATL: Nobody cites this. | Editor A: Why?", "FN 2 ATL: -> Ana Lark: Because"]);
+    const without = next(answered, draftWith(OILS, NOTES));
+    expect(brief(without.subDoc)).toEqual([
+      "Unplaced: Answers that people wrote in an earlier sub doc | sub-doc-tool: Someone answered an article comment that isn't in the round 2 draft. In round 1, it said: / Editor A: Why?",
+      "Unplaced: -> Ana Lark: Because",
+    ]);
+    expect(without.warnings.join()).toContain("under “Unplaced”");
+    stays(without.subDoc, draftWith(OILS, NOTES));
+  });
+
+  test("to a note of the tool's stays with that note, or says what it was", () => {
+    const body = (...more: string[]) => p(on(1, tracked("del", gone("Dim ")), t("lamps")), t(" glow."), fn(1), ...more);
+    const [draft, accepted] = [draftWith(body(), NOTES, WHY), draftWith(p(on(1, t("lamps")), t(" glow."), fn(1)), NOTES, WHY)];
+    const first = createSubDoc({ draft }).subDoc;
+    const note = readShownComments(first).find(({ author }) => author === "sub-doc-tool")!.text.join("").replaceAll("~~", "");
+    const answered = sayIn(first, { text: "Good", replyTo: note });
+    const same = next(answered, draft).subDoc;
+    expect(readShownComments(same).find(({ text }) => text.join() === "Good")!.replyTo!.replaceAll("~~", "")).toBe(readShownComments(first)[1]!.text.join("\n").replaceAll("~~", ""));
+    stays(same, draft);
+    const { subDoc } = next(answered, accepted);
+    expect(brief(subDoc)).toEqual([
+      "FN 1 ATL: lamps | Editor A: Why?",
+      "FN 1 ATL: -> sub-doc-tool: In round 1, someone answered this tool's note beside this comment, which then said: / sub-doc-tool: In the article, this comment was on \"Dim lamps\" / Tracked changes deleted \"Dim\".",
+      "FN 1 ATL: -> Ana Lark: Good",
+    ]);
+    stays(subDoc, accepted);
+  });
+
+  test("an article comment that someone edited in the sub doc is there both ways", () => {
+    const edited = editPart(one, "word/comments.xml", (xml) => xml.replace(">Why?<", ">Why now?<"));
+    const { subDoc } = next(edited);
+    expect(brief(subDoc)).toEqual(["FN 1 ATL: glow | Editor A: Why?", "FN 1 ATL: -> Editor A: Edited in the sub doc in round 1: Why now?"]);
+    stays(subDoc);
+  });
+});
+
+test("the invented pair: the list has exactly the comments that the key doesn't have in round 1", () => {
+  const { round1, round2, key } = buildPair(invented);
+  const { subDoc } = next(createSubDoc({ draft: round1 }).subDoc, round2);
+  const known = new Set(key.round1.comments.map(({ durableId }) => durableId));
+  const added = key.round2.comments.filter(({ durableId }) => !known.has(durableId)).map(({ author, text }) => `${author} | ${text}`);
+  expect(added.length).toBeGreaterThan(0);
+  expect(listed(subDoc).filter((line) => line.includes(" | New ")).map((line) => line.split(" | ").slice(2).join(" | ")).sort()).toEqual(added.sort());
+});
+
+test("a comment on everything in a full-length sub doc is there exactly once in each of three more rounds, and so is an answer to each comment", () => {
+  const { round1, round2 } = buildPair(invented);
+  const file = new CommentedFile(createSubDoc({ draft: round1, cc: [{ person: "Ben Moss", footnotes: "1-44" }], customFields: ["Topic"] }).subDoc);
+  const runs = Array.from(file.document.getElementsByTagNameNS("*", "r")).filter((run) => run.getElementsByTagNameNS("*", "t").length > 0);
+  runs.forEach((run, i) => file.sayOn(run, { text: `Comment ${i} from Ana`, dateUtc: `2026-02-01T${String(Math.floor(i / 60) % 24).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}:00Z` }));
+  const answered = readShownComments(createSubDoc({ draft: round1 }).subDoc).filter(({ author, replyTo }) => author !== "sub-doc-tool" && replyTo === undefined).map(({ text }) => text.join("")).filter((text, i, all) => all.indexOf(text) === i);
+  answered.forEach((text, i) => file.say({ text: `Answer ${i} from Ana`, replyTo: text }));
+  const expected = [...runs.map((_, i) => `Comment ${i} from Ana`), ...answered.map((_, i) => `Answer ${i} from Ana`)].sort();
+  expect(runs.length).toBeGreaterThan(500);
+  expect(answered.length).toBeGreaterThan(3);
+  let subDoc = file.save();
+  for (const draft of [round2, round1, round2]) {
+    subDoc = next(subDoc, draft).subDoc;
+    expect(readShownComments(subDoc).filter(({ author }) => author === "Ana Lark").map(({ text }) => text.join("")).sort()).toEqual(expected);
+    expect(damageIn(subDoc)).toEqual([]);
+  }
+});

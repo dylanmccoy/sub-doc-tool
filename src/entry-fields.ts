@@ -5,6 +5,8 @@ import { currentSources, type RecordedFootnote, type RecordedSource } from "./re
 
 /** What the tool writes in a source's row. The reader uses the same words to tell them from what people add. */
 
+/** Who the tool's own comments are from. */
+export const TOOL_AUTHOR = "sub-doc-tool";
 /** The style of the fields' names, which people's own text doesn't have. */
 export const NAME_STYLE = "FieldLabel";
 /** The gap between a field's name and its text. */
@@ -65,8 +67,11 @@ export const OTHER_COMMENTS = {
     "The next round makes this section again from its draft, so don't add anything here.",
 };
 export const SECTIONS = [DELETED, OTHER_COMMENTS, UNPLACED];
-/** What versions 0.9.0 to 0.11.0 wrote outside the entries in other words. Nobody typed it. */
+/** What earlier versions wrote outside the entries in other words. Nobody typed it. */
 export const EARLIER_WORDS = [
+  "Don't use this sub doc for real work yet, and keep the earlier sub docs. When this version of the tool isn't certain that a " +
+    "footnote was edited, its old version is labeled Deleted and has the sourcing, and its new version is labeled New. When a BTL changed " +
+    "or may mean another source now, someone has to move the sourcing to the right source. The tool also doesn't carry over sub doc comments.",
   "Don't use this sub doc for real work yet. This version of the tool doesn't carry over screenshots, notes or sub doc comments from " +
     "earlier rounds, so keep the earlier sub docs. It also can't recognize a footnote that was edited: its old version is " +
     "labeled Deleted and its new version is labeled New.",

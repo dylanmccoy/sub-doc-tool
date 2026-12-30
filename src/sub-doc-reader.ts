@@ -3,8 +3,8 @@ import { acceptChanges } from "./accept-changes";
 import type { Job } from "./assignments";
 import { readThreads } from "./article-comments";
 import { Bookmarks, INDEX } from "./bookmarks";
-import { isBlank } from "./edit-paragraph";
-import { NO_CONTENT, type Entry } from "./entry";
+import { isBlank, offsetOf } from "./edit-paragraph";
+import { NO_CONTENT, type CommentPlace, type Entry } from "./entry";
 import { atlName, BACK_TO_INDEX, EARLIER_WORDS, HEADING_GAP, headingParts, NAME_STYLE, NOTES, OLD_PROMPTS, plainLines, PROMPTS, PROOF_PROMPTS, SECTIONS, SIGN_OFF_HEADER, toolFields, type ToolField } from "./entry-fields";
 import type { FormattedText } from "./formatted-text";
 import { writeIndex } from "./index-page";
@@ -15,6 +15,7 @@ import { readRecord, RECORD_NAMESPACE, type SubDocRecord } from "./record";
 import { fingerprint } from "./screenshots";
 import { DONE, NOT_DONE, type SignOff } from "./sign-offs";
 import { Styles } from "./styles";
+import { commentMarks, readCommentedWords, sortComments, type Commented, type SubDocComments } from "./sub-doc-comments";
 import { attr, childElements, damaged, elements, findW, isW, valOf, W, WordFile } from "./word-file";
 import { findWords } from "./words";
 
@@ -38,8 +39,8 @@ export interface Stored {
   starts: Map<Element, { heading?: string; footnoteId?: string }>;
   /** The paragraphs outside the rows that people added or changed, with what they put there. */
   added: Map<Element, Content>;
-  /** The headings that a sub doc comment is under, once each. It is empty for one outside the entries. */
-  commentedHeadings: string[];
+  /** What people wrote in comments. */
+  comments: SubDocComments;
   /** The lines that people put at the top or bottom of every page. */
   pageWords: string[];
 }
@@ -57,6 +58,8 @@ export interface StoredRow {
   foundLines: Map<ToolLine, Element>;
   /** The other lines that the tool wrote in the row. People deleted or changed them. */
   missingLines: ToolLine[];
+  /** The comments that people started in the row. */
+  comments: CommentPlace[];
 }
 
 export interface Content {
@@ -104,8 +107,31 @@ export function readSubDoc(bytes: Uint8Array): SubDoc {
   const record = readRecord(stored.documentElement!.textContent ?? "");
   const body = findW(file.document.documentElement!, "body");
   if (!body) throw damaged();
+  const commented = acceptWithComments(body);
+  return { record, ...new BodyReader(file, record, commented).read(body) };
+}
+
+/** Accepts every tracked change. A comment on words that someone deleted still says something, so its mark stays where they were. */
+function acceptWithComments(body: Element): Commented {
+  const before = readCommentedWords(body, true);
+  const onDeleted = new Set<string>();
+  for (const { el, id } of commentMarks(body)) {
+    let isInParagraph = true;
+    let deletion: Element | undefined;
+    for (let above = el.parentNode as Element; above !== body; above = above.parentNode as Element) {
+      if (isW(above, "p")) isInParagraph = false;
+      if (!isGone(above)) continue;
+      onDeleted.add(id);
+      if (isInParagraph) deletion = above;
+    }
+    if (!deletion) continue;
+    const mark = body.ownerDocument!.createElementNS(W, "w:r");
+    mark.appendChild(el);
+    deletion.parentNode!.insertBefore(mark, deletion);
+  }
   acceptChanges(body);
-  return { record, ...new BodyReader(file, record).read(body) };
+  const after = readCommentedWords(body);
+  return { wordsOf: (id) => after.get(id) || before.get(id) || "", onDeleted };
 }
 
 /** Stands for something drawn, such as an arrow on a screenshot. */
@@ -156,8 +182,12 @@ class BodyReader {
   /** The footnote of each heading's bookmark, by the bookmark's ID in the file. */
   private readonly headingBookmarks: Map<string | null, string>;
 
-  constructor(private readonly file: WordFile, private readonly record: SubDocRecord) {
+  /** What people wrote in comments. */
+  private readonly comments: SubDocComments;
+
+  constructor(private readonly file: WordFile, private readonly record: SubDocRecord, commented: Commented) {
     this.styles = new Styles(file.related("styles"), true);
+    this.comments = sortComments(readThreads(file, this.styles), record, commented);
     this.headings = new Map(record.footnotes.map((one) => [one.id, headingParts(one).filter(Boolean).join(HEADING_GAP)]));
     this.headingBookmarks = new Map(
       elements(file.document, "bookmarkStart").flatMap((el) => {
@@ -201,15 +231,11 @@ class BodyReader {
     const outsideRows: Content[] = [];
     const starts: Stored["starts"] = new Map();
     const added: Stored["added"] = new Map();
-    const commentedHeadings = new Set<string>();
-    const written = this.writtenComments();
     for (const section of sections) {
       const { heading, otherText } = this.readHeading(section.heading);
       const footnoteId = section.heading && this.headingIds(section.heading).filter((id) => this.headings.has(id)).at(-1);
       const start = (section.heading ?? section.outsideRows[0])?.storedIn[0];
       if (start) starts.set(start, { heading: section.heading && heading, footnoteId });
-      const all = [...section.rows, ...[...(section.heading ? [section.heading] : []), ...section.outsideRows].flatMap(({ storedIn }) => storedIn)];
-      if (all.flatMap(visible).some((el) => isW(el, "commentReference") && !written.has(attr(el, "id") ?? ""))) commentedHeadings.add(heading);
       rows.push(...section.rows.map((row): [Element, StoredRow] => [row, this.readRow(row, paragraphsOf.get(row)!, markersOf.get(row)!, heading, footnoteId)]));
       const outside = (paragraph: Paragraph, words: string[]) => {
         const content = {
@@ -229,13 +255,35 @@ class BodyReader {
         outside(paragraph, at >= 0 ? [] : paragraph.text.split("\n"));
       }
     }
-    return { rows: rows.map(([, { row }]) => row), outsideRows, stored: { file: this.file, body, rows: new Map(rows), starts, added, commentedHeadings: [...commentedHeadings], pageWords: this.pageWords() } };
+    return { rows: rows.map(([, { row }]) => row), outsideRows, stored: { file: this.file, body, rows: new Map(rows), starts, added, comments: this.comments, pageWords: this.pageWords() } };
   }
 
-  /** The comments that the tool wrote, by what the text calls them. A reply that someone added in the sub doc isn't one. */
-  private writtenComments(): Set<string> {
-    const recorded = new Set(this.record.comments?.map(({ id }) => id));
-    return new Set(recorded.size === 0 ? [] : readThreads(this.file, this.styles).flat().filter(({ durableIds }) => durableIds.some((id) => recorded.has(id.toUpperCase()))).map(({ id }) => id));
+  /** Finds the comments that people started in a row, and which of them are in lines that are still as the tool wrote them. */
+  private readComments(row: Element, roles: StoredRow["roles"]): CommentPlace[] {
+    const paragraphOf = (el: Element | undefined) => {
+      let above = el?.parentNode as Element | undefined;
+      while (above && above !== row && !isW(above, "p")) above = above.parentNode as Element;
+      return above;
+    };
+    return commentMarks(row).flatMap(({ el, id }): CommentPlace[] => {
+      const started = this.comments.started.get(id);
+      if (!started) return [];
+      /** Where something is in the field it is in. */
+      const placeOf = (mark: Element | undefined) => {
+        const paragraph = paragraphOf(mark);
+        const toolLine = paragraph && roles.get(paragraph)?.toolLine;
+        return toolLine && { ...toolLine, at: toolLine.start + Math.max(offsetOf(mark!, paragraph) - toolLine.nameLength, 0) };
+      };
+      const end = placeOf(el);
+      if (!end) return [{ id }];
+      const { field, ids, content, at } = end;
+      const start = elements(row, "commentRangeStart").find((one) => attr(one, "id") === id);
+      const from = placeOf(start);
+      const isSame = from?.field === field && from.ids.sourceId === ids.sourceId;
+      const words = started.words && content.text.slice(isSame ? from.at : 0, at);
+      const isPart = !(end.text.slice(0, end.nameLength) + words).replace(/\s+/g, "").endsWith(started.words.replace(/\s+/g, ""));
+      return [{ id, on: { sourceId: ids.sourceId, field, start: isSame ? from.at : 0, words, isPart } }];
+    });
   }
 
   private pageWords(): string[] {
@@ -249,7 +297,7 @@ class BodyReader {
       const [{ cc, qc } = { cc: [], qc: [] }] = footnote.sources;
       return { ...footnote, cc, qc, sources: footnote.sources.map((source) => ({ ...source, screenshots: undefined })), added: footnote.added && [{ signOffs: footnote.added.signOffs, shown: [], content: NO_CONTENT }] };
     });
-    const xml = `<w:body xmlns:w="${W}">${writeIndex(entries, new Bookmarks(entries), this.record.round)}</w:body>`;
+    const xml = `<w:body xmlns:w="${W}">${writeIndex(entries, new Bookmarks(entries), this.record.round, this.record.newComments)}</w:body>`;
     return this.paragraphs(new DOMParser().parseFromString(xml, "text/xml").documentElement!).map(({ text }) => oneLine(text));
   }
 
@@ -329,7 +377,7 @@ class BodyReader {
       otherText: withWords([...otherText, ...this.detachedLines(row)]),
       ...this.readPictures([row]),
     };
-    return { row: read, roles, signOffTables, oddLines, shown: [...shown.values()], foundLines, missingLines: toolLines };
+    return { row: read, roles, signOffTables, oddLines, shown: [...shown.values()], foundLines, missingLines: toolLines, comments: this.readComments(row, roles) };
   }
 
   /** The lines the tool wrote in a source's row. */

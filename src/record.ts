@@ -4,6 +4,7 @@ import type { FormattedText } from "./formatted-text";
 import type { Change } from "./labels";
 import { LeadError } from "./lead-error";
 import type { SignOff } from "./sign-offs";
+import type { NewComment } from "./sub-doc-comments";
 
 /** The namespace that tells the record apart from other data in a Word file. It must never change. */
 export const RECORD_NAMESPACE = "urn:sub-doc-tool:record";
@@ -24,6 +25,8 @@ export interface SubDocRecord {
   unplacedScreenshots?: string[];
   /** Every comment the tool wrote, so that a later round can tell them from the ones people make in the sub doc. */
   comments?: RecordedComment[];
+  /** The article comments that the index lists as new. It is null if the round before didn't say which ones it had. */
+  newComments?: NewComment[] | null;
   /** The lines in the part of the sub doc for the article comments that aren't in any entry. */
   otherCommentLines?: string[];
 }
@@ -35,6 +38,15 @@ export interface RecordedComment {
   from: "article" | "tool";
   /** The IDs that Word keeps for an article comment in the article, if the draft has any. */
   articleIds?: string[];
+  /** Who wrote it, when, and what it says. Word gives a copied comment another ID, but keeps these. Versions before 0.18.0 left them out. */
+  author?: string;
+  date?: string;
+  dateUtc?: string;
+  text?: string;
+  /** It has symbols, which can become other characters in the sub doc. */
+  hasSymbols?: true;
+  /** For a note of the tool's: the ID here of the article comment it is beside. */
+  about?: string;
 }
 
 export interface RecordedFootnote extends Omit<Footnote, "sources" | "comments"> {

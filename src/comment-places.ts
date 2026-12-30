@@ -12,6 +12,9 @@ export interface PlacedThread extends Span {
   withoutSentence?: Span & { note?: FormattedText[] };
   /** What the article had, line by line, if a tracked change touched the commented words or the entry doesn't show all of them. */
   note?: FormattedText[];
+  /** What people answered in an earlier sub doc, to the comment and to the note. */
+  answers?: ArticleComment[];
+  noteAnswers?: ArticleComment[];
 }
 
 /** The text a numbered mark is attached to, as offsets into the text of its paragraph. */
@@ -45,6 +48,8 @@ export interface OtherThread {
   /** The part of that line which the comment is on. */
   on: Span;
   note?: FormattedText[];
+  answers?: ArticleComment[];
+  noteAnswers?: ArticleComment[];
 }
 
 /** The text of a paragraph or a whole footnote, and everything in it in order. */

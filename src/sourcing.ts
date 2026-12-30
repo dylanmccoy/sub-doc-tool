@@ -15,7 +15,7 @@ const hasObject = (block: Element) => /^(?:drawing|pict|object|AlternateContent|
  * It also gives the fields from the draft that someone changed.
  */
 export function takeContent(element: Element, stored: StoredRow, round: number, isOwnRow: boolean): { content: RowContent; changedFields: EditedLines["fields"] } {
-  const { row, roles, signOffTables, oddLines } = stored;
+  const { row, roles, signOffTables, oddLines, comments } = stored;
   const edited = new EditedLines(stored, round);
   const cells = childElements(element).flatMap(cellsIn);
   const isLeft = (cell: Element) => elements(cell, "*").some((el) => signOffTables.includes(el) || roles.has(el));
@@ -33,6 +33,7 @@ export function takeContent(element: Element, stored: StoredRow, round: number, 
     widths: cells.length === 2 ? widthsOf(cells) : undefined,
     marks: edited.marks,
     parts: [],
+    comments,
   };
   let prompt: string | undefined;
   /** A copy of what is left of a paragraph without the tool's words. */
