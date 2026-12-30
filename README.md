@@ -39,11 +39,12 @@ the current one first. The new index and headings give each footnote a label, it
 - **New**: no match in the previous round. Its sign-offs are blank.
 - **Deleted**: no match in the new draft. Its entry goes in a section at the end, and stays there in later rounds.
 
-The comparison uses the text stored in the previous sub doc, so typing over the visible text doesn't matter. An edited
-footnote is matched by its BTL, its sentence and ATL, and the footnotes around it. A new BTL on the same sentence is still the same
-footnote. Repeated ones such as "Id." are matched by their sentence and the footnotes around them. When that isn't enough to be
-certain, they aren't matched, and the reasons name the footnote that it may be. A Changed footnote asks again for each job that someone has
-already dated. Work counts as done when it has a name and nothing but a date, so "by Oct 15" still needs attention.
+The comparison uses the text stored in the previous sub doc, so typing over the visible text doesn't matter. An edited footnote
+is matched by its BTL, its sentence and ATL, and the footnotes around it. When only the BTL is new, on the same sentence and
+between the same footnotes, it is still the same footnote. Repeated ones such as "Id." are matched by their sentence and the
+footnotes around them. When that isn't enough to be certain, they aren't matched, and the reasons name the footnote that it may
+be. A Changed footnote asks again for each job that someone has already dated. Work counts as done when it has a name and
+nothing but a date, so "by Oct 15" still needs attention.
 
 Everything people added follows its source, as Word stored it: screenshots with their size and quality, notes, custom fields,
 formatting, lists, tables, links, text boxes, and sign-offs with their names and dates. A deleted footnote's entry keeps its

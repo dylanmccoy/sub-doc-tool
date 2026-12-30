@@ -29,15 +29,18 @@ export function btlLikeness(a: string, b: string): number {
   return share(shared, some.length + others.length);
 }
 
-/** The words of a BTL that can tell sources apart, without numbers, abbreviations and the words that many citations have. */
-const tellingWords = (btl: string) => (btl.toLowerCase().match(/(?<![\p{L}\p{N}.])\p{L}{3,}(?![\p{L}\p{N}]|\.(?=\s*[^\s]))/gu) ?? []).filter((word) => !COMMON.has(word));
-const COMMON = new Set(["see", "also", "but", "accord", "and", "the", "for", "supra", "infra", "note", "notes", "ibid", "idem", "text", "accompanying"]);
+/**
+ * The page in a source, in "Doe, supra note 1, at 5", "34 Inv. Rep. 5, 7" or "Doe (n 1) 5". No other number counts as one, because it
+ * can be all that tells two sources apart: "Lamp Act § 5", "Lamp Report 5 (1801)", or the first page of a case.
+ */
+const PAGE = /(?<=\bat\s|[\d#][,)]\s)(?!(?:1[5-9]|20)\d\d(?!\d))\d+(?:[–-]\d+)?(?=[.;,](?:\s|$)|\s\(|$)/g;
 
-/** The same for only the words that can tell sources apart. It is 0 when there are none. */
-export const sourceLikeness = (a: string, b: string) => btlLikeness(tellingWords(a).join(" "), tellingWords(b).join(" "));
+/** A BTL without its pages and the numbers of the footnotes it refers to. */
+export const withoutPages = (btl: string) => numberless(btl).replace(PAGE, "#");
 
 /**
- * Whether a BTL still has every word and number that it had before, whatever was added. Nothing less is certain: a name or a
+ * Whether a BTL still has every word and number that it had before, whatever was added. The numbers of
+ * the footnotes it refers to don't count. Nothing less is certain: a name or a
  * number can be all that tells two sources apart.
  */
 export function stillCites(before: string, now: string): boolean {

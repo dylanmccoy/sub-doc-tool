@@ -1,6 +1,6 @@
 import { atlOrWhyNot } from "./entry";
 import { lines, trim, type FormattedText } from "./formatted-text";
-import { isDeleted } from "./labels";
+import { DELETED_TITLE, isDeleted } from "./labels";
 import { currentSources, type RecordedFootnote, type RecordedSource } from "./record";
 
 /** What the tool writes in a source's row. The reader uses the same words to tell them from what people add. */
@@ -45,7 +45,7 @@ export const PROMPTS = { name: "Unassigned: type a name", date: "pick a date" };
 export const HEADING_GAP = "   ";
 /** The parts of a sub doc after the entries, and what each one says first. */
 export const DELETED = {
-  title: "Deleted footnotes",
+  title: DELETED_TITLE,
   about:
     "The tool found no match for these footnotes in a later draft. Each one has the number it had before, and its sourcing. A footnote " +
     "that was edited can be here too, if the tool wasn't certain which one it is now. Its new version then has an entry of its own, " +

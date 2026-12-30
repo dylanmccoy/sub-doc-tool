@@ -1,8 +1,7 @@
 import { mentionedFootnotes, mentionedNeighbors } from "./cross-references";
 import type { Footnote } from "./draft-reader";
-import { DELETED } from "./entry-fields";
 import { sameFormats } from "./formatted-text";
-import type { Change } from "./labels";
+import { DELETED_TITLE, type Change } from "./labels";
 import { stillCites } from "./likeness";
 import { matchFootnotes } from "./matcher";
 import { hasPlaceholder } from "./placeholders";
@@ -43,7 +42,7 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
       if (previous !== undefined) return { previous, change: changes.describe(previous, n) };
       const maybe = possiblePreviousOf.get(n);
       if (maybe !== undefined) {
-        const reason = `Added, moved or edited in ${current}. It may be old footnote ${before[maybe]!.number}, under “${DELETED.title}”`;
+        const reason = `Added, moved or edited in ${current}. It may be old footnote ${before[maybe]!.number}, under “${DELETED_TITLE}”`;
         return { possible: maybe, change: { label: "New", reason } };
       }
       const reason = {
@@ -103,7 +102,19 @@ class Differences {
   }
 
   /** Whether two footnotes are the same one, and it still has the source that a reference to it can mean. */
-  private isSameTarget = (b: number, n: number) => this.matches.get(b) === n && (this.before[b]!.btl === this.now[n]!.btl || stillCites(this.before[b]!.btl, this.now[n]!.btl));
+  private isSameTarget(b: number, n: number): boolean {
+    const [before, now] = [this.before[b]!.btl, this.now[n]!.btl];
+    return this.matches.get(b) === n && (before === now || (stillCites(before, now) && this.keepsNotes(before, now)));
+  }
+
+  /** Whether the footnotes that an old BTL refers to are still in the new one, by the numbers they have now. */
+  private keepsNotes(before: string, now: string): boolean {
+    const notesNow = mentionedFootnotes(now);
+    return mentionedFootnotes(before).every((number) => {
+      const n = this.matches.get(this.before.findIndex((one) => one.number === number));
+      return n !== undefined && notesNow.includes(this.now[n]!.number);
+    });
+  }
 
   /** Whether a number belongs to the same footnote in both rounds, or to none. */
   private isSameNote(number: number): boolean {

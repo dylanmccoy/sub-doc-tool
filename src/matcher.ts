@@ -1,7 +1,7 @@
 import { mentionedFootnotes } from "./cross-references";
 import type { Footnote } from "./draft-reader";
-import { btlLikeness, sentenceLikeness, sourceLikeness, wordCount } from "./likeness";
-import { citesItself, PREVIOUS_SOURCE } from "./sources";
+import { btlLikeness, sentenceLikeness, stillCites, withoutPages, wordCount } from "./likeness";
+import { citesItself, FIRST_SIGNAL, PREVIOUS_SOURCE } from "./sources";
 
 type Key = (footnote: Footnote) => string;
 const BTL: Key = ({ btl }) => btl;
@@ -12,14 +12,13 @@ const hasWords = (text: string) => /\p{L}/u.test(text);
 /** "Id." and "See Doe, supra note 5" can be the text of any footnote. A full citation nearly always has a number. */
 const standsAlone = (btl: string) => /\d/.test(btl) && !PREVIOUS_SOURCE.test(btl) && !/\b(?:supra|infra)\b/i.test(btl) && mentionedFootnotes(btl).length === 0;
 
-/**
- * Whether two BTLs have a whole citation in common, word for word, between semicolons. The sources aren't used, because BTLs that
- * can't be cut up with certainty are a single one.
- */
-function shareCitation(a: string, b: string): boolean {
-  const [some, others] = [a, b].map((btl) => btl.split(";").map((part) => part.trim().replace(/\.$/, ""))) as [string[], string[]];
-  return some.some((part) => wordCount(part) >= 4 && standsAlone(part) && others.includes(part));
-}
+/** The whole citations between the semicolons of a BTL, without their signals. The sources aren't used, because BTLs that can't be cut up with certainty are a single one. */
+const citationsIn = (btl: string) =>
+  btl
+    .split(";")
+    .map((part) => part.trim().replace(FIRST_SIGNAL, "").replace(/\.$/, ""))
+    // A semicolon inside brackets isn't between two citations, as in "(on file; last visited May 2, 2024)".
+    .filter((part) => /^[\p{Lu}\d][^()]*(?:\([^()]*\)[^()]*)*$/u.test(part) && wordCount(part) >= 4 && standsAlone(part));
 
 export interface Matches {
   /** The place in the new round of each place in the previous one, for the footnotes that are certainly the same. */
@@ -142,10 +141,38 @@ class Matcher {
     const { fullSentence, btl: oldBtl } = this.before[b]!;
     // "Id." and "See supra note 5" can be the text of any footnote, and "The court agreed." the sentence of any.
     const namesSource = citesItself(oldBtl);
-    const hasSameNames = sourceLikeness(oldBtl, this.now[n]!.btl) >= 0.6;
-    if (this.isInSamePlace(b, n)) return text === 1 || (btl === 1 && text >= (namesSource ? 0.5 : 0.8)) || (Math.min(btl, text) >= 0.5 && sum >= 1.4 && hasSameNames);
-    if (text === 1) return (btl >= 0.5 && ((namesSource && hasSameNames) || shareCitation(oldBtl, this.now[n]!.btl))) || (wordCount(fullSentence) >= LONG_SENTENCE && this.isOnlyOneThere(b, n));
-    return namesSource && btl === 1 && text >= 0.8;
+    const isSameBtl = btl === 1 && this.haveSameNotes(b, n);
+    if (this.isInSamePlace(b, n)) return text === 1 || (isSameBtl && text >= (namesSource ? 0.5 : 0.8)) || (Math.min(btl, text) >= 0.5 && sum >= 1.4 && (this.keepsSources(b, n) || this.shareCitation(b, n)));
+    if (namesSource && isSameBtl && text >= 0.8) return true;
+    return text === 1 && ((btl >= 0.5 && this.shareCitation(b, n)) || (wordCount(fullSentence) >= LONG_SENTENCE && this.isOnlyOneThere(b, n)));
+  }
+
+  /**
+   * Whether two footnotes have a whole citation in common that no other footnote has. How alike two citations are shows nothing:
+   * "United States v. Doe" and "United States v. Roe" differ only in the word that counts.
+   */
+  private shareCitation(b: number, n: number): boolean {
+    const isOnlyOne = (round: Footnote[], citation: string) => round.filter(({ btl }) => btl.includes(citation)).length === 1;
+    const others = citationsIn(this.now[n]!.btl);
+    return citationsIn(this.before[b]!.btl).some((one) => others.includes(one) && isOnlyOne(this.before, one) && isOnlyOne(this.now, one));
+  }
+
+  /** Whether the new BTL still cites everything that the old one did, maybe on other pages, whatever was added. */
+  private keepsSources(b: number, n: number): boolean {
+    const [before, now] = [this.before[b]!, this.now[n]!];
+    // Words that name no source, such as "Id. at 5", are still the same ones only on the same sentence.
+    if (!citesItself(before.btl) && before.fullSentence !== now.fullSentence) return false;
+    return stillCites(withoutPages(before.btl), withoutPages(now.btl)) && this.haveSameNotes(b, n);
+  }
+
+  /** Whether the footnotes that the old BTL refers to are still behind the new one. "Doe, supra note 1" and "Doe, supra note 2" can be two works. */
+  private haveSameNotes(b: number, n: number): boolean {
+    const [before, now] = [this.before[b]!.btl, this.now[n]!.btl];
+    const [notes, notesNow] = [mentionedFootnotes(before), mentionedFootnotes(now)];
+    // Drafts can have numbers that nobody updated.
+    if (before === now || notes.length === 0) return true;
+    const known = [...this.found].filter(([from]) => notes.includes(this.before[from]!.number));
+    return known.length > 0 && known.every(([, to]) => notesNow.includes(this.now[to]!.number));
   }
 
   /** Whether the nearest footnotes with a match before these two match each other, and the nearest ones after them too. */

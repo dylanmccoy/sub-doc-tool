@@ -275,7 +275,13 @@ const edits: [name: string, before: string[], now: string[], expected: string[],
     ["Lamps glow. | Doe, Lamps 5 (1801).", "Tar sticks. | Hale, Ice 88.", "Wax melts. | Moss 7."],
     ["1 > 1 Unchanged", "- > 2 New", "3 > 3 Unchanged", "2 > - Deleted"],
   ],
-  ["a few words of both changed", ["Most lamps in town glow at night. | Doe, Lamps 5 (1801)."], ["Many lamps in town glow at night. | Doe, Lamps 9 (1801)."], ["1 > 1 Changed"]],
+  [
+    "a few words of the sentence changed, and a number that may be a page or a part of the title",
+    ["Most lamps in town glow at night. | Doe, Lamps 5 (1801)."],
+    ["Many lamps in town glow at night. | Doe, Lamps 9 (1801)."],
+    ["- > 1 New", "1 > - Deleted"],
+    ["1 ? 1"],
+  ],
   [
     "the same source with another page, on another sentence",
     ["Lamps glow. | Doe, Lamps 5 (1801).", "Oils burn. | Roe 6."],
@@ -434,6 +440,80 @@ const edits: [name: string, before: string[], now: string[], expected: string[],
     ["1 > 1 Unchanged", "- > 2 New", "- > 3 New", "3 > 4 Renumbered", "2 > - Deleted"],
     ["2 ? 3"],
   ],
+  ...[
+    ["See United States v. Jones, 12 F.3d 45 (2d Cir. 1999).", "See United States v. Brown, 88 F.3d 21 (2d Cir. 1999)."],
+    ["See Smith v. United States, 12 F.3d 45 (2d Cir. 1999).", "See Brown v. United States, 88 F.3d 21 (2d Cir. 1999)."],
+    ["See United States v. Jones, 12 F.3d 45 (2d Cir. 1999).", "See United States v. Jones, 88 F.3d 21 (2d Cir. 1999)."],
+    ["See United States v. Jones, 12 F.3d 45 (2d Cir. 1999).", "See United States v. Jones, 12 F.3d 99 (2d Cir. 1999)."],
+    ["See Oil Commission, Lamp Report 5 (1801).", "See Oil Commission, Lamp Report 6 (1801)."],
+    ["Jane Doe, Lamps, https://lamps.test (on file; Last visited May 2, 2024).", "Richard Roe, Lamps, https://oils.test (on file; Last visited May 2, 2024)."],
+  ].flatMap(([before, now]): (typeof edits)[number][] => [
+    [
+      `another source that shares a name or a form, on a short sentence that moved: ${before} ${now}`,
+      ["Lamps glow. | Doe 5.", `The court agreed. | ${before}`, "Oils burn. | Roe 6.", "Wax melts. | Moss 7."],
+      ["Lamps glow. | Doe 5.", "Oils burn. | Roe 6.", `The court agreed. | ${now}`, "Wax melts. | Moss 7."],
+      ["1 > 1 Unchanged", "3 > 2 Renumbered", "- > 3 New", "4 > 4 Unchanged", "2 > - Deleted"],
+      ["2 ? 3"],
+    ],
+    [
+      `another source that shares a name or a form, on a similar sentence in the same place: ${before} ${now}`,
+      ["Lamps glow. | Doe 5.", `The court of appeals held that the search of the car was lawful. | ${before}`, "Wax melts. | Moss 7."],
+      ["Lamps glow. | Doe 5.", `The court of appeals held that the sale of the farm was void. | ${now}`, "Wax melts. | Moss 7."],
+      ["1 > 1 Unchanged", "- > 2 New", "3 > 3 Unchanged", "2 > - Deleted"],
+      ["2 ? 2"],
+    ],
+  ]),
+  [
+    "a citation in common that other footnotes also have",
+    ["Lamps glow. | 42 U.S.C. § 1983.", "The court agreed. | See 42 U.S.C. § 1983; Smith v. Jones, 12 F.3d 45 (2d Cir. 1999).", "Oils burn. | Roe 6."],
+    ["Lamps glow. | 42 U.S.C. § 1983.", "Oils burn. | Roe 6.", "The court agreed. | See 42 U.S.C. § 1983; Brown v. Green, 88 F.3d 21 (2d Cir. 1999)."],
+    ["1 > 1 Unchanged", "3 > 2 Renumbered", "- > 3 New", "2 > - Deleted"],
+    ["2 ? 3"],
+  ],
+  ...["Doe, supra note 2.", "Doe, supra note 2, at 9."].map((now): (typeof edits)[number] => [
+    `another work by the same author, behind a cross-reference: ${now}`,
+    ["Lamps glow. | Jane Doe, Lamps 5 (1801).", "Oils burn. | Jane Doe, Oils 6 (1802).", `The court of appeals held that the search of the car was lawful. | ${now.replace("2", "1").replace("9", "5")}`],
+    ["Lamps glow. | Jane Doe, Lamps 5 (1801).", "Oils burn. | Jane Doe, Oils 6 (1802).", `The court of appeals held that the sale of the farm was void. | ${now}`],
+    ["1 > 1 Unchanged", "2 > 2 Unchanged", "- > 3 New", "3 > - Deleted"],
+    ["3 ? 3"],
+  ]),
+  ...[
+    ["Smith v. Jones, 12 F.3d 45, 47 (2d Cir. 1999).", "Smith v. Jones, 12 F.3d 45, 49–50 (2d Cir. 1999)."],
+    ["Doe, supra note 1, at 5.", "Doe, supra note 1, at 9."],
+    ["Doe (n 1) 5.", "Doe (n 1) 9."],
+    ["Smith v. Jones, 12 F.3d 45 (2d Cir. 1999).", "Smith v. Jones, 12 F.3d 45 (2d Cir. 1999). But see Hale, Ice 9."],
+  ].map(([before, now]): (typeof edits)[number] => [
+    `another page or source beside what was cited, and a few words of the sentence: ${now}`,
+    ["Lamps glow. | Jane Doe, Lamps 5 (1801).", `Most lamps in town glow at night. | ${before}`],
+    ["Lamps glow. | Jane Doe, Lamps 5 (1801).", `Many lamps in town glow at night. | ${now}`],
+    ["1 > 1 Unchanged", "2 > 2 Changed"],
+  ]),
+  [
+    "an ATL that grew, and another source that shares a name",
+    ["Lamps glow, | Lamps glow, but oils burn. | See United States v. Jones, 12 F.3d 45 (2d Cir. 1999)."],
+    ["Lamps glow, but oils burn. | See United States v. Brown, 12 F.3d 99 (2d Cir. 1999)."],
+    ["- > 1 New", "1 > - Deleted"],
+    ["1 ? 1"],
+  ],
+  [
+    "an Id. with another page, on a longer ATL of the same sentence",
+    ["Lamps glow | Lamps glow in every town. | Id. at 5.", "Oils burn. | Roe 6."],
+    ["Lamps glow in every town. | Id. at 9.", "Oils burn. | Roe 6."],
+    ["1 > 1 Changed", "2 > 2 Unchanged"],
+  ],
+  [
+    "an Id. with another page, on a sentence that only has the form of the old one",
+    ["Lamps glow. | Doe 5.", "The court of appeals held that the search of the car was lawful. | Id. at 5."],
+    ["Lamps glow. | Doe 5.", "The court of appeals held that the sale of the farm was void. | Id. at 9."],
+    ["1 > 1 Unchanged", "- > 2 New", "2 > - Deleted"],
+    ["2 ? 2"],
+  ],
+  [
+    "a note behind a cross-reference that refers to another note now",
+    ["Lamps glow. | Doe 5.", "Oils burn. | Roe 6.", "Wax melts. | See supra note 1.", "Ice cracks. | See supra note 3."],
+    ["Lamps glow. | Doe 5.", "Oils burn. | Roe 6.", "Wax melts. | See supra note 2.", "Ice cracks. | See supra note 3."],
+    ["1 > 1 Unchanged", "2 > 2 Unchanged", "3 > 3 Changed", "4 > 4 Changed"],
+  ],
   ["empty footnotes without a sentence", [" | ", "Lamps glow. | Doe 5."], [" | Roe 6.", "Lamps glow. | Doe 5."], ["- > 1 New", "2 > 2 Unchanged", "1 > - Deleted"]],
   [
     "a small wording change, from several to most",
@@ -450,8 +530,8 @@ for (const [name, before, now, expected, pairs = []] of edits) {
 }
 
 test("the reason says which parts were edited, and an Id. after an edited BTL may mean another source", () => {
-  const before = footnotes("Lamps in town glow. | Doe, Lamps 5 (1801).", "Oils burn. | Id.", "Wax melts. | See supra note 1.");
-  const now = footnotes("Lamps in towns glow. | Doe, Lamps 9 (1801).", "Oils burn. | Id.", "Wax melts. | See supra note 2.");
+  const before = footnotes("Lamps in town glow. | Jane Doe, Lamps, 5 Inv. L. Rev. 4, 34.", "Oils burn. | Id.", "Wax melts. | See supra note 1.");
+  const now = footnotes("Lamps in towns glow. | Jane Doe, Lamps, 5 Inv. L. Rev. 4, 35.", "Oils burn. | Id.", "Wax melts. | See supra note 2.");
   expect(compare(before, now, 1).footnotes.map(({ change }) => `${change.label}: ${change.reason}`)).toEqual([
     "Changed: The BTL changed. The sentence changed",
     "Changed: “Id.” may refer to a different source now",

@@ -88,7 +88,7 @@ const EG = "(?:e\\.\\s?g\\.|eg|for\\s+example)";
 const ENDS_SIGNAL = "(?![\\p{L}\\p{N}]),?\\s*";
 const SEE = `(?:but\\s+)?(?:see|cf\\.?)${ALSO}`;
 const SIGNAL = `(?:(?:${SEE}|accord|contra|compare)(?:,?\\s*${EG})?|${EG})${ENDS_SIGNAL}`;
-const FIRST_SIGNAL = new RegExp(`^${SIGNAL}`, "iu");
+export const FIRST_SIGNAL = new RegExp(`^${SIGNAL}`, "iu");
 /** A signal after other words. A capital there is part of a name, as in "The Lamp Accord". */
 const LATER_SIGNAL = new RegExp(`(?<![\\p{L}\\p{N}.])(?:${SEE}(?:,?\\s*${EG})?|${EG})${ENDS_SIGNAL}`, "gu");
 /** The end of a sentence before a signal. In some styles the signal isn't capitalized: "Lamp (n 3) 4. cf Wick (n 5)". */
