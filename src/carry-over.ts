@@ -4,7 +4,7 @@ import { cutWords, explain, isBlank, trimWords, wordsOf } from "./edit-paragraph
 import { NO_CONTENT, type AddedRow, type Entry, type EntrySource, type PartOfBtl } from "./entry";
 import { BACK_TO_INDEX, HEADING_GAP, headingParts, MISSING_PROOF, NOTES } from "./entry-fields";
 import { NONE } from "./index-page";
-import type { RecordedFootnote, RecordedSource } from "./record";
+import { currentSources, type RecordedFootnote, type RecordedSource } from "./record";
 import { JOBS, toSignOff } from "./sign-offs";
 import { takeContent, trimBlanks } from "./sourcing";
 import { DRAWING, type Content, type StoredRow, type SubDoc } from "./sub-doc-reader";
@@ -64,7 +64,7 @@ export class CarryOver {
       if (isMissing && stored.row.otherText.some((line) => line !== DRAWING)) this.addUnclear(stored.row);
     }
     for (const footnote of record.footnotes) {
-      if (!footnote.sources.every(({ id }) => this.hasEveryJob(id))) this.unclear.add(headingParts(footnote)[0]);
+      if (!footnote.sources.every(({ id, oldPart }) => oldPart || this.hasEveryJob(id))) this.unclear.add(headingParts(footnote)[0]);
     }
   }
 
@@ -122,7 +122,7 @@ export class CarryOver {
     const own = new Set(withSources.length > 0 || !footnoteId ? withSources : tables.slice(0, 1));
 
     let current = footnoteId;
-    let sourceAbove = isCopy ? this.subDoc.record.footnotes.find(({ id }) => id === footnoteId)?.sources.at(-1)?.id : undefined;
+    let sourceAbove = isCopy ? currentSources(this.subDoc.record.footnotes.find(({ id }) => id === footnoteId)?.sources ?? []).at(-1)?.id : undefined;
     let isBelow = isCopy ?? false;
     if (start && added.has(start)) this.place([this.headingWords(start)], current, isBelow, [start]);
     for (const block of blocks) {
@@ -229,6 +229,15 @@ export class CarryOver {
     const { round } = this.subDoc.record;
     const original = written ?? [...toSignOff(round, "CC", cc), ...toSignOff(round, "QC", qc)];
     return { signOffs: [...signOffs, ...original.filter(({ job }) => !signOffs.some((one) => one.job === job))], content, added: this.addedBelow.get(id) ?? [] };
+  }
+
+  /** Whether a source has a row of its own. */
+  hasRow = (id: string) => this.own.has(id);
+
+  /** Whether another row shows a source, or follows its row. */
+  isUsed(id: string): boolean {
+    const added = [...[...this.around.values()].flatMap((around) => around.added), ...[...this.addedBelow.values()].flat()];
+    return this.addedBelow.has(id) || added.some(({ shown }) => shown.some(({ sourceId }) => sourceId === id));
   }
 
   /** Where someone left only some of a part of the BTL, the row shows the whole part and their line, unless other rows have the rest. */

@@ -2,7 +2,7 @@ import type { Document, Element } from "@xmldom/xmldom";
 import { ENTRY_BOOKMARK, INDEX } from "./bookmarks";
 import { cutWords, explain, isBlank, wordsOf } from "./edit-paragraph";
 import { EditedLines } from "./edited-lines";
-import { NO_PROOF, PROOF_PROMPTS } from "./entry-fields";
+import { NO_PROOF, OLD_PROMPTS, PROOF_PROMPTS } from "./entry-fields";
 import type { RowContent } from "./entry";
 import { fieldStart, type StoredRow } from "./sub-doc-reader";
 import { attr, childElements, elements, findW, isW, RELATIONSHIPS, W } from "./word-file";
@@ -39,10 +39,10 @@ export function takeContent(element: Element, stored: StoredRow, round: number, 
   const cleaned = (block: Element): Element => {
     const copy = block.cloneNode(true) as Element;
     if (!isW(copy, "p")) return copy;
-    for (const words of PROOF_PROMPTS) {
+    for (const words of [...OLD_PROMPTS, ...PROOF_PROMPTS]) {
       const at = wordsOf(copy).indexOf(words);
       if (at < 0) continue;
-      prompt ??= words;
+      if (!OLD_PROMPTS.includes(words)) prompt ??= words;
       cutWords(copy, at, at + words.length);
     }
     return copy;

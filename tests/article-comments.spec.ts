@@ -460,6 +460,25 @@ test("three rounds have each comment once, and only the comments that people mad
   expect(createSubDoc({ draft, previousSubDoc: answered }).warnings).toContain("Sub doc comments aren't carried over. Look at the ones in the round 2 sub doc: FN 1.");
 });
 
+test("when a BTL changed, its comments are on the new text only, and none is in the rows for the old one", () => {
+  const draftOf = (oils: string) => draftWith(p(t("Lamps "), on(1, t("glow.")), fn(1)), { 1: p(NOTE, t(" See Doe, Oils 5 (1803); "), on(2, t(oils)), t(" (1804).")) });
+  const one = createSubDoc({ draft: draftOf("Roe, Wicks 6") });
+  const typed = editEntries(one.subDoc, (xml) => xml.replace(/(Notes<\/w:t><\/w:r><w:r><w:t xml:space="preserve"> {2})/, "$1My note."));
+  let subDoc = createSubDoc({ draft: draftOf("Roe, Wicks 66"), previousSubDoc: typed }).subDoc;
+  for (let round = 2; round < 4; round++) {
+    expect(brief(readShownComments(subDoc))).toEqual([
+      ["FN 1 ATL: glow.", "Comment 1"],
+      ["FN 1 BTL: Roe, Wicks 66", "Comment 2"],
+    ]);
+    const words = strFromU8(unzipSync(subDoc)["word/document.xml"]!);
+    expect(words).toContain("Old BTL part");
+    expect(words).toContain("My note.");
+    const next = createSubDoc({ draft: draftOf("Roe, Wicks 66"), previousSubDoc: subDoc });
+    expect(next.warnings.join()).not.toContain("comment");
+    subDoc = next.subDoc;
+  }
+});
+
 test("a comment on a footnote's mark is on its whole ATL, in the entry of each footnote that shares it", () => {
   const { shown, warnings } = make(draftWith(p(t("Lamps glow."), on(1, fn(1)), fn(2)) + p(on(2, fn(3)), t("Oil."))));
   expect(brief(shown)).toEqual([

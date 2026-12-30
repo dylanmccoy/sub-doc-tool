@@ -258,9 +258,9 @@ test("the sub doc says what isn't supported yet, and where the proof of an edite
   const words = readIndex(subDoc).filter((block) => typeof block === "string").join("\n");
   expect(words).toContain("It shows round 2 as it was when the round was created.");
   expect(words).toContain("Don't use this sub doc for real work yet, and keep the earlier sub docs.");
-  expect(words).toContain("can't recognize a footnote that was edited");
+  expect(words).toContain("isn't certain that a footnote was edited");
   expect(words).toContain("doesn't carry over sub doc comments");
-  expect(words).not.toMatch(/screenshots|\bnotes/);
+  expect(words).not.toMatch(/can\'t recognize|screenshots|\bnotes/);
   const proof = readBack(subDoc).map(({ sources }) => sources[0]!.proof[0]);
   expect(proof).toEqual([
     expect.stringMatching(/^No proof yet\. If this footnote was edited, look for its proof under “Deleted footnotes” at the end\./),
@@ -408,7 +408,11 @@ test("a sub doc that people edited in desktop Word can start a new round", () =>
   const previousSubDoc = readFileSync("tests/fixtures/worked-in.docx");
   const { footnotes } = readSubDoc(previousSubDoc).record;
   const { subDoc, warnings } = next(previousSubDoc, ...footnotes.map(({ atl, btl }) => `${atl} (all of it). | ${btl}`).reverse());
-  expect(warnings).toEqual([expect.stringMatching(/some may be missing or out of date: FN 3, FN 5, FN 6\.$/)]);
+  // "Supra note 1" and "Id." have the same words, but the footnotes they refer to changed places.
+  expect(warnings).toEqual([
+    "The BTL of these footnotes changed or may mean another source now, so someone has to move their earlier sourcing to the right source: FN 3 (was 4), FN 5 (was 2).",
+    expect.stringMatching(/some may be missing or out of date: FN 3, FN 5, FN 6\.$/),
+  ]);
   const [first] = readBack(subDoc, { hasSourcing: true }).find(({ heading }) => heading.startsWith("FN 6 (was 1)"))!.sources;
   // Its ATL changed.
   expect(first!.signOffs.map(({ round, job, who, date }) => [round, job, who, date].join(" "))).toEqual([
