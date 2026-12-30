@@ -58,7 +58,7 @@ export const UNPLACED = {
     "to. Move each one to its entry, or delete it.",
 };
 export const SECTIONS = [DELETED, UNPLACED];
-/** What versions 0.9.0 and 0.10.0 wrote outside the entries in other words. Nobody typed it. */
+/** What versions 0.9.0 to 0.11.0 wrote outside the entries in other words. Nobody typed it. */
 export const EARLIER_WORDS = [
   "Don't use this sub doc for real work yet. This version of the tool doesn't carry over screenshots, notes or sub doc comments from " +
     "earlier rounds, so keep the earlier sub docs. It also can't recognize a footnote that was edited: its old version is " +

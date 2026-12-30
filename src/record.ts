@@ -7,7 +7,7 @@ import type { SignOff } from "./sign-offs";
 
 /** The namespace that tells the record apart from other data in a Word file. It must never change. */
 export const RECORD_NAMESPACE = "urn:sub-doc-tool:record";
-/** Add one when an older version of the tool would misread the record. Version 0.10.0 and earlier don't know old parts of a BTL. */
+/** Add one when an older version of the tool would misread the record. Versions before 0.13.0 don't know old parts of a BTL. */
 const FORMATS = { first: 1, withOldParts: 2 } as const;
 
 /** What a sub doc remembers for later rounds. People don't see it, and nothing they do in Word changes it. */
@@ -22,9 +22,20 @@ export interface SubDocRecord {
   footnotes: RecordedFootnote[];
   /** The fingerprint of each screenshot in the part of the sub doc for unplaced things. */
   unplacedScreenshots?: string[];
+  /** Every comment the tool wrote, so that a later round can tell them from the ones people make in the sub doc. */
+  comments?: RecordedComment[];
 }
 
-export interface RecordedFootnote extends Omit<Footnote, "sources"> {
+export interface RecordedComment {
+  /** The ID that Word keeps for it in this sub doc, whatever people do to it. */
+  id: string;
+  /** Where it came from. The tool's own notes are beside article comments. */
+  from: "article" | "tool";
+  /** The IDs that Word keeps for an article comment in the article, if the draft has any. */
+  articleIds?: string[];
+}
+
+export interface RecordedFootnote extends Omit<Footnote, "sources" | "comments"> {
   /** Stays the same in every round, whatever the footnote's number is. */
   id: string;
   /** What this round's heading says about it. Round 1 has none. */

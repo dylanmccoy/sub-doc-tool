@@ -79,6 +79,12 @@ export class WordFile {
     return link && { target: link.target, bytes: link.isExternal ? undefined : this.files[link.target] };
   }
 
+  /** The addresses that a part, such as "comments", links to on the web, by ID. */
+  webLinks(kind: string): Map<string, string> {
+    const [path] = this.targets(this.documentPath, kind);
+    return new Map(path === undefined ? [] : this.links(path).flatMap(({ id, target, isExternal }) => (isExternal ? [[id, target]] : [])));
+  }
+
   /** Every link of the main document, or of another part. */
   linksOf = (path = this.documentPath): Link[] => this.links(path);
 
@@ -141,6 +147,10 @@ const resolvePath = (path: string) =>
 
 export const isW = (el: Element, name: string) => el.namespaceURI === W && el.localName === name;
 export const attr = (el: Element, name: string) => el.getAttributeNS(W, name);
+/** An attribute in any namespace, since each part about comments has its own. */
+export const anyAttr = (el: Element, name: string) => Array.from(el.attributes).find((one) => one.localName === name)?.value;
+/** The ID of the file or address that an element links to. */
+export const linkId = (el: Element) => Array.from(el.attributes).find((one) => one.localName === "id" && one.namespaceURI?.endsWith("/relationships"))?.value;
 export const RELATIONSHIPS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 export const childElements = (el: Element | undefined) =>
   Array.from(el?.childNodes ?? []).filter((node): node is Element => node.nodeType === 1);

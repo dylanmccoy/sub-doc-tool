@@ -68,7 +68,7 @@ test("every footnote and source of a draft is stored as it was read, with an ID 
   const bytes = readFileSync("tests/fixtures/known-answer/round-1.docx");
   const { record, rows, outsideRows } = readSubDoc(createSubDoc({ draft: bytes }).subDoc);
   const withoutIds = record.footnotes.map(({ id, sources, ...rest }) => ({ ...rest, sources: sources.map(({ text, formats }) => ({ text, formats })) }));
-  expect(withoutIds).toEqual(readDraft(bytes).footnotes);
+  expect(withoutIds).toEqual(readDraft(bytes).footnotes.map(({ comments: _, ...rest }) => rest));
   const sourceIds = record.footnotes.flatMap(({ id, sources }) => sources.map((source) => ({ footnoteId: id, sourceId: source.id, isCopy: false })));
   expect(new Set(record.footnotes.map(({ id }) => id)).size).toBe(record.footnotes.length);
   expect(new Set(sourceIds.map(({ sourceId }) => sourceId)).size).toBe(sourceIds.length);
