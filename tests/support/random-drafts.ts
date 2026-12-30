@@ -19,11 +19,21 @@ interface One {
   cites: Cite[];
   /** Words that name no source, in place of citations. */
   aside?: string;
+  signal?: string;
   /** What this round's edit did to it, if anything. */
   edit?: string;
 }
 
+/** A stretch of a BTL that cites one source, by its number. "Id." has the number of the source that it leads to. */
+export interface CitedAt {
+  start: number;
+  end: number;
+  source: number;
+}
+
 export const EDITS = ["word", "sentence", "page", "word and page", "new BTL", "added source", "source before an Id."] as const;
+/** What else happens to footnotes that cite several sources. */
+const EDITS_OF_SEVERAL = ["page", "added source", "removed source", "reordered", "replaced source", "similar source", "signal", "word and page"] as const;
 
 export interface RandomPair {
   before: Footnote[];
@@ -33,9 +43,15 @@ export interface RandomPair {
    * last one is whether its text means other sources than it did, even if it has the same words.
    */
   truth: { previous: number | undefined; edit: string; isOnOtherSource: boolean }[];
+  /** Where each footnote cites what, in both drafts. */
+  cited: { before: CitedAt[][]; now: CitedAt[][] };
 }
 
-export function makeRandomPair(seed: number, size = 40): RandomPair {
+/** From here on, a source is a different one that looks like the source with this much less. */
+const SIMILAR = 1000;
+
+/** With several sources, most footnotes have up to four, some of which look alike, and more of the edits are about them. */
+export function makeRandomPair(seed: number, size = 40, hasSeveral = false): RandomPair {
   let state = seed * 7919 + 1;
   const random = () => (state = (state * 48271) % 2147483647) / 2147483647;
   const below = (count: number) => Math.floor(random() * count);
@@ -43,7 +59,14 @@ export function makeRandomPair(seed: number, size = 40): RandomPair {
   let ids = 0;
 
   /** The same source always has the same words. The numbers are different for each, because a year and a page alone prove nothing. */
-  const fullCitation = (source: number, page: number) => {
+  const fullCitation = (source: number, page: number): string => {
+    if (source >= SIMILAR) {
+      const like = fullCitation(source - SIMILAR, page);
+      const [volume, first] = [10 + source - SIMILAR, 100 + (source - SIMILAR) * 13];
+      if (/ F\.3d /.test(like)) return like.replace(/ v\. \w+/, " v. Lamont").replace(`${volume} F.3d ${first}, ${first + page}`, `${volume} F.3d ${first + 70}, ${first + 70 + page}`);
+      if (/The Uses/.test(like)) return like.replace("The Uses of", "New Uses of").replace(`Rev. ${first}, ${first + page}`, `Rev. ${first + 70}, ${first + 70 + page}`);
+      return / U\.S\.C\. /.test(like) ? `${like}(a)` : like.replace(/, (\w+) (\d+) \(/, ", $1 and Trade $2 (");
+    }
     const [name, other] = [NAMES[source % NAMES.length]!, NAMES[(source * 5 + 3) % NAMES.length]!];
     const topic = WORDS[(source * 11) % WORDS.length]!;
     const [volume, first, year] = [10 + source, 100 + source * 13, 1801 + (source % 90)];
@@ -52,7 +75,7 @@ export function makeRandomPair(seed: number, size = 40): RandomPair {
     if (source % 4 === 2) return `${volume} U.S.C. § ${first}`;
     return `${FIRST_NAMES[source % FIRST_NAMES.length]} ${name}, ${capital(topic)} ${page} (${year})`;
   };
-  const shortName = (source: number) => (source % 4 === 2 ? `${10 + source} U.S.C.` : NAMES[source % NAMES.length]!);
+  const shortName = (source: number): string => (source >= SIMILAR ? shortName(source - SIMILAR) : source % 4 === 2 ? `${10 + source} U.S.C.` : NAMES[source % NAMES.length]!);
 
   /** Many legal sentences have the same form, or are short and repeated. */
   const sentence = () => {
@@ -63,6 +86,7 @@ export function makeRandomPair(seed: number, size = 40): RandomPair {
   };
   /** Few sources, so that many are cited again. */
   const cite = (): Cite => ({ source: below(size * 0.6), page: 1 + below(60) });
+  const similar = ({ source }: Cite): Cite => ({ source: source >= SIMILAR ? source - SIMILAR : source + SIMILAR, page: 1 + below(60) });
   const newOne = (previous?: One): One => {
     const kind = random();
     const id = ids++;
@@ -70,6 +94,10 @@ export function makeRandomPair(seed: number, size = 40): RandomPair {
     if (kind < 0.06) one.aside = pick(["Emphasis added.", "See infra Part II.", "See the preceding note."]);
     else if (kind < 0.35 && previous?.cites[0]) one.cites = [{ source: previous.cites.at(-1)!.source, page: 1 + below(60) }];
     else if (kind < 0.5) one.cites.push(cite());
+    if (hasSeveral && !one.aside) {
+      while (random() < 0.6 && one.cites.length < 4) one.cites.push(random() < 0.25 ? similar(one.cites[0]!) : cite());
+      if (random() < 0.7) one.signal = pick(["See", "See, e.g.,", "But see"]);
+    }
     return one;
   };
 
@@ -77,7 +105,7 @@ export function makeRandomPair(seed: number, size = 40): RandomPair {
   const write = (all: One[], staleIds: Set<number>) => {
     const firstIn = new Map<number, number>();
     let last: number | undefined;
-    return all.map((one, i): { footnote: Footnote; meaning: string } => {
+    return all.map((one, i): { footnote: Footnote; meaning: string; cited: CitedAt[] } => {
       const meaning: number[] = [];
       const parts = one.cites.map(({ source, page }) => {
         const [first, isLast] = [firstIn.get(source), last === source];
@@ -88,14 +116,25 @@ export function makeRandomPair(seed: number, size = 40): RandomPair {
         if (first === undefined) firstIn.set(source, i + 1);
         last = source;
         meaning.push(source);
-        return first === undefined ? fullCitation(source, page) : `${shortName(source)}, supra note ${first}, at ${page}`;
+        if (first === undefined) return fullCitation(source, page);
+        // With two works by one name in that note, an author adds the title or the other party.
+        const isAlone = !hasSeveral || all[first - 1]!.cites.filter((other) => shortName(other.source) === shortName(source)).length === 1;
+        const title = isAlone ? "" : `, ${/, (?!\d)([^,]+?)(?: \d+ \(|, )/.exec(fullCitation(source, page))?.[1] ?? fullCitation(source, page).split(",")[0]}`;
+        return `${shortName(source)}${title}, supra note ${first}, at ${page}`;
       });
       if (one.aside) last = undefined;
-      const btl = one.aside ?? `${parts.join("; ").replace(/\.$/, "")}.`;
+      const signal = one.signal ? `${one.signal} ` : "";
+      const btl = one.aside ?? `${signal}${parts.join("; ").replace(/\.$/, "")}.`;
+      let at = 0;
+      const cited = one.aside ? [] : parts.map((part, k) => {
+        const start = at;
+        at += part.length + (k === 0 ? signal.length : 0) + 2;
+        return { start, end: Math.min(at, btl.length), source: meaning[k]! };
+      });
       const atl = one.words.join(" ");
       const fullSentence = `${capital(all.filter(({ sentence }) => sentence === one.sentence).map(({ words }) => words.join(" ")).join(", and "))}.`;
       const footnote = { number: i + 1, atl, fullSentence, btl, formats: { atl: [], fullSentence: [], btl: [] }, sources: splitSources({ text: btl, formats: [] }) };
-      return { footnote, meaning: one.aside ?? meaning.join() };
+      return { footnote, meaning: one.aside ?? meaning.join(), cited };
     });
   };
 
@@ -116,14 +155,20 @@ export function makeRandomPair(seed: number, size = 40): RandomPair {
     const one = structuredClone(original);
     now.push(one);
     if (random() > 0.45) return;
-    const edit = pick(EDITS);
+    const edit = pick<string>(hasSeveral && random() < 0.8 ? EDITS_OF_SEVERAL : EDITS);
+    const which = hasSeveral ? below(one.cites.length) : 0;
     if (one.aside && edit !== "word" && edit !== "sentence") return;
     one.edit = edit;
     if (edit === "word" || edit === "word and page") change(one, 1);
     if (edit === "sentence") change(one, Math.ceil(one.words.length * 0.6));
-    if (edit === "page" || edit === "word and page") one.cites[0]!.page += 1;
+    if (edit === "page" || edit === "word and page") one.cites[which]!.page += 1;
+    if (edit === "removed source" && one.cites.length > 1) one.cites.splice(which, 1);
+    if (edit === "reordered") one.cites.push(...one.cites.splice(0, 1 + which));
+    if (edit === "replaced source") one.cites[which] = cite();
+    if (edit === "similar source") one.cites[which] = similar(one.cites[which]!);
+    if (edit === "signal") one.signal = one.signal ? undefined : "See";
     if (edit === "new BTL") one.cites = [cite()];
-    if (edit === "added source") one.cites.push(cite());
+    if (edit === "added source") one.cites.splice(hasSeveral ? which : one.cites.length, 0, cite());
     if (edit === "source before an Id.") {
       one.cites = [cite()];
       // The author forgets that the next footnote's "Id." now means something else, or replaces that footnote too.
@@ -148,6 +193,7 @@ export function makeRandomPair(seed: number, size = 40): RandomPair {
   return {
     before: before.map(({ footnote }) => footnote),
     now: after.map(({ footnote }) => footnote),
+    cited: { before: before.map(({ cited }) => cited), now: after.map(({ cited }) => cited) },
     truth: now.map(({ id, edit = "none" }, i) => {
       const previous = places.get(id);
       return { previous, edit, isOnOtherSource: previous !== undefined && before[previous]!.meaning !== after[i]!.meaning };

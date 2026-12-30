@@ -139,7 +139,8 @@ function inFull(meaning: Meaning): Meaning {
 }
 
 const PREVIOUS_ONE = /^(?:id|ibid|ibidem|idem)\.?(?:,?\s+at\s+#)?$/i;
-const NAMED_NOTE = /^(\p{Lu}[^,;(]*?)(?:,\s+supra\s+note\s+#(?:,\s+at\s+#)?|\s+\(n\s+#\)(?:\s+#)?)$/u;
+/** "Doe, supra note 1, at 5", "Doe, Lamps, supra note 1" or "Doe (n 1) 5". Groups: the name, and a title that tells two works by Doe apart. */
+const NAMED_NOTE = /^(\p{Lu}[^,;(]*?)(?:,\s+([^,;(]+))??(?:,\s+supra\s+note\s+#(?:,\s+at\s+#)?|\s+\(n\s+#\)(?:\s+#)?)$/u;
 const REFERS = /(?<!\p{L})(?:id|ibid|ibidem|idem|supra|infra|(?:foot)?notes?)(?!\p{L})|\(nn?\s+#/iu;
 
 /**
@@ -150,10 +151,15 @@ export function fullCitation({ words, earlier, notes, isUnknown }: Meaning): str
   const own = withoutExplanation(words);
   if (isUnknown || splitAtSemicolons(own).length > 1) return undefined;
   if (PREVIOUS_ONE.test(own)) return earlier.length === 1 ? fullCitation(earlier[0]!) : undefined;
-  const name = NAMED_NOTE.exec(own)?.[1];
+  const [, name, title = ""] = NAMED_NOTE.exec(own) ?? [];
   if (name && notes.length === 1) {
-    const named = notes[0]!.filter((one) => findWords(one.words, name) >= 0);
-    return named.length === 1 && findWords(named[0]!.words.split(",")[0]!, name) >= 0 ? fullCitation(named[0]!) : undefined;
+    // A source can be several citations that couldn't be cut up.
+    const cited = notes[0]!.flatMap((one) => {
+      const parts = splitAtSemicolons(one.words);
+      return parts.length === 1 ? [one] : parts.map((words): Meaning => ({ words: clean(words), earlier: [], page: "", notes: [], isUnknown: one.isUnknown }));
+    });
+    const [named, another] = cited.filter((one) => findWords(one.words, name) >= 0 && findWords(one.words, title) >= 0);
+    return named && !another && findWords(named.words.split(",")[0]!, name) >= 0 ? fullCitation(named) : undefined;
   }
   return earlier.length + notes.length > 0 || REFERS.test(own) || !/\d/.test(own) ? undefined : own;
 }

@@ -155,7 +155,8 @@ const isUnclear = (text: string) => hasPlaceholder(text) || POINTS_BACK.test(tex
 const SAME: ((before: Unit, now: Unit) => boolean)[] = [
   (before, now) => plain(before.text) === plain(now.text) && isSame(before.meaning, now.meaning),
   (before, now) => withoutSignal(numberless(before.text)) === withoutSignal(numberless(now.text)) && isSame(before.meaning, now.meaning),
-  (before, now) => before.meaning.words === now.meaning.words && isSame(before.meaning, now.meaning),
+  // With another page, "Doe, supra note 1" can mean the other one of two works by Doe in that note.
+  (before, now) => before.meaning.words === now.meaning.words && isSame(before.meaning, now.meaning) && (!isReference(now) || isSameWork(before.work, now.work)),
   (before, now) => hasSameForm(before, now) && isSameWork(before.work, now.work),
   (before, now) => !hasSameForm(before, now) && isSameWork(before.work, now.work),
 ];
@@ -194,7 +195,7 @@ function pairUnits(before: Unit[], now: Unit[]): Map<number, { was: number; isEd
       const isCertain = level === 0 ? was.length === same.length && was.every((b) => isOf[b]!.join() === same.join()) : was.length === 1 && same.length === 1;
       const b = was[same.indexOf(n)];
       if (!isCertain || b === undefined || used.has(b)) return;
-      pairs.set(n, { was: b, isEdited: level > 1 || plain(numberless(before[b]!.text)) !== plain(numberless(unit.text)) });
+      pairs.set(n, { was: b, isEdited: plain(numberless(before[b]!.text)) !== plain(numberless(unit.text)) || (level > 1 && !/\sat\s/.test(unit.text)) });
       used.add(b);
     });
   });
@@ -237,8 +238,9 @@ export function matchSources(old: Cited, current: Cited): SourceMatches {
       if (previous !== undefined) matched.add(previous);
     };
     if (canDivide && new Set(owners).size === owners.length) for (const run of runs) add(run, run[0]!.owner);
-    // Something was added between citations that one row had. All that the row had is still for what it cites.
-    else add(owned, canDivide && new Set(owners).size === 1 ? owners[0] : undefined);
+    // Something was added between citations that one row had. All that the row had is still for what it cites. When the row still starts
+    // and ends the same, a semicolon in a title can't have joined something else to it.
+    else add(owned, new Set(owners).size === 1 && (canDivide || (runs[0]![0]!.owner !== undefined && runs.at(-1)![0]!.owner !== undefined)) ? owners[0] : undefined);
   });
 
   const removed = new Set(old.sources.flatMap((_, i) => (!matched.has(i) && isRemoved(before.filter(({ source }) => source === i), before, now, pairs) ? [i] : [])));
@@ -255,6 +257,8 @@ function isRemoved(units: Unit[], before: Unit[], now: Unit[], pairs: Map<number
     now.every((other, n) => {
       if (!work || SAME.some((isPair) => isPair({ ...unit, work, text }, other))) return false;
       const pair = pairs.get(n);
+      // An "Id." that can't be followed can be this source, wherever it was before.
+      if (isReference(other) && !other.work) return false;
       if (pair && !pair.isEdited) return true;
       // An "Id." can lead somewhere else only because the author forgot to change it.
       if (!pair) return !isReference(other) && other.work !== undefined && areOthers(work, other.work);

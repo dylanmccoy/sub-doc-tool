@@ -6,6 +6,7 @@ import type { AnswerKey } from "./known-answer/answer-key";
 import { findLocalArticle, makeFullLengthPair } from "./known-answer/full-length";
 import { citesItself, splitSources } from "../src/sources";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
+import { countPlaced, fromKey } from "./support/placed-sources";
 import { makeRandomPair } from "./support/random-drafts";
 
 /** A footnote as "sentence | BTL", or "ATL | full sentence | BTL". */
@@ -816,6 +817,18 @@ test("no match or label is wrong in the invented pair, and every footnote that w
   expect(checkAgainst(invented)).toEqual([]);
 });
 
+/** How the sources of the footnotes whose BTL changed are matched: how many old ones there are, and what became of them. */
+function checkSources({ before, now, key }: typeof invented) {
+  const { wrong, counts } = countPlaced([["key", fromKey(before, now, key)]]);
+  expect(wrong).toEqual([]);
+  const sum = (of: keyof (typeof counts)[string]) => Object.values(counts).reduce((total, one) => total + one[of], 0);
+  return { all: sum("all"), matched: sum("matched"), removed: sum("removed"), toPlace: sum("toPlace"), couldBePlaced: sum("couldBePlaced") };
+}
+
+test("no source of the invented pair gets the proof of another one", () => {
+  expect(checkSources(invented)).toEqual({ all: 16, matched: 8, removed: 1, toPlace: 7, couldBePlaced: 4 });
+});
+
 test.describe("the full-length pair, made from the local article", () => {
   const article = findLocalArticle();
   test.skip(!article, "The article isn't on this computer.");
@@ -823,6 +836,10 @@ test.describe("the full-length pair, made from the local article", () => {
     const { round1, round2, key } = makeFullLengthPair(article!);
     expect(key.round1.footnotes).toHaveLength(210);
     expect(checkAgainst({ before: readDraft(round1).footnotes, now: readDraft(round2).footnotes, key })).toEqual([]);
+  });
+  test("no source gets the proof of another one", () => {
+    const { round1, round2, key } = makeFullLengthPair(article!);
+    expect(checkSources({ before: readDraft(round1).footnotes, now: readDraft(round2).footnotes, key })).toEqual({ all: 516, matched: 496, removed: 0, toPlace: 20, couldBePlaced: 12 });
   });
 });
 

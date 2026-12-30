@@ -25,7 +25,7 @@ export const NOT_CITED = "This source is no longer cited in this footnote. Its s
 /** What an old part's row says first. */
 export const OLD_PROMPTS = [TO_PLACE, NOTHING_TO_PLACE, NOT_CITED];
 /** Beside the proof of a source whose citation changed, such as its page. */
-export const CHECK_PROOF = "The citation of this source changed after this proof was added. Check that the proof still fits, and then delete this line.";
+export const CHECK_PROOF = "This part of the BTL changed after this proof was added. Check that the proof still fits, and then delete this line.";
 export const DELETED_PROOF = "This row had no screenshot when the footnote was deleted.";
 /** For a source whose row was deleted, or merged with another. */
 export const MISSING_PROOF =

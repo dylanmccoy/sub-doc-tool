@@ -1,0 +1,212 @@
+import { expect, test } from "@playwright/test";
+import { createSubDoc } from "../src/create-sub-doc";
+import { CHECK_PROOF, NOT_CITED, TO_PLACE } from "../src/entry-fields";
+import { readSubDoc } from "../src/sub-doc-reader";
+import { buildDraft, fn, p, t } from "./fixtures/draft";
+import { editEntries } from "./support/edit-word";
+import { countPlaced, worksIn } from "./support/placed-sources";
+import { makeRandomPair, type RandomPair } from "./support/random-drafts";
+import { readBack, type SeenSource } from "./support/read-back";
+import { findDamage, readWords } from "./support/sourcing";
+
+/** A draft with one paragraph and footnote for each "sentence | BTL". */
+const draftOf = (...footnotes: string[]) => {
+  const parts = footnotes.map((one) => one.split(" | ") as [string, string]);
+  return buildDraft({ body: parts.map(([sentence], i) => p(t(sentence), fn(i + 1))).join(""), footnotes: Object.fromEntries(parts.map(([, btl], i) => [i + 1, btl])) });
+};
+const DOE = "Jane Doe, Lamps, 5 Inv. L. Rev. 4, 9 (1801)";
+const SMITH = "Smith v. Jones, 12 F.3d 45, 47 (2d Cir. 1999)";
+const ROE = "Ruth Roe, Glass and Oil 88 (1850)";
+const MOSS = "Carl Moss, Wax 7 (1805)";
+const ICE = "Ice cracks. | Nina Hale, Ice 9 (1807).";
+const lamps = (btl: string) => `Lamps glow. | ${btl}`;
+
+const round1 = (...footnotes: string[]) => createSubDoc({ draft: draftOf(...footnotes), cc: [{ person: "Ana Lark", footnotes: "1" }] }).subDoc;
+const next = (previousSubDoc: Uint8Array, ...footnotes: string[]) => createSubDoc({ draft: draftOf(...footnotes), previousSubDoc });
+
+const ROW = /<w:tr><w:trPr><w:cantSplit\/><\/w:trPr>.*?(?=<w:tr><w:trPr><w:cantSplit\/>|<\/w:tbl><w:p><w:pPr><w:pStyle w:val="Heading2"\/>|<\/w:tbl><w:sectPr)/gs;
+/** Changes the rows of the entries. */
+const editRows = (subDoc: Uint8Array, edit: (row: string, nth: number) => string) =>
+  editEntries(subDoc, (xml) => {
+    let at = 0;
+    return xml.replace(ROW, (row) => edit(row, at++));
+  });
+const editRow = (subDoc: Uint8Array, nth: number, edit: (row: string) => string) => editRows(subDoc, (row, at) => (at === nth ? edit(row) : row));
+/** Puts words in the place of the line that asks for a screenshot. */
+const prove = (words: string) => (row: string) => row.replace(/<w:p><w:pPr><w:pStyle w:val="NoProof"\/><\/w:pPr>.*?<\/w:p>/s, () => p(t(words)));
+/** Fills in every name and date of a row. */
+const sign = (name: string, date: string) => (row: string) =>
+  row.replace(/<w:sdt><w:sdtPr><w:id w:val="\d+"\/>(?:<w:showingPlcHdr\/>)?(<w:text\/>|<w:date>).*?<\/w:sdt>/gs, (_, kind: string) => t(kind === "<w:text/>" ? name : date));
+const paragraphWith = (words: string) => new RegExp(`<w:p>(?:(?!</w:p>).)*?${words}.*?</w:p>`, "s");
+
+const sourcesOf = (subDoc: Uint8Array, heading = "FN 1") => readBack(subDoc, { hasSourcing: true }).find((entry) => entry.heading.startsWith(heading))!.sources;
+const NAMES = new Map([[TO_PLACE, "TO PLACE"], [NOT_CITED, "NOT CITED"], [CHECK_PROOF, "CHECK"]]);
+const partOf = ({ fields }: SeenSource) => Object.entries(fields).find(([name]) => /BTL part/.test(name))!;
+/** Its part of the BTL, and what the right side says, without the line that asks for a screenshot. */
+const seen = (source: SeenSource) => {
+  const [name, words] = partOf(source);
+  return [`${name.startsWith("Old") ? "Old: " : ""}${words.join(" / ")}`, ...source.proof.filter((line) => !line.startsWith("No proof yet")).map((line) => NAMES.get(line) ?? line)].join(" | ");
+};
+const rowsOf = (subDoc: Uint8Array, heading?: string) => sourcesOf(subDoc, heading).map(seen);
+/** Nothing that the tool wrote is taken for something that people typed. */
+const typed = (subDoc: Uint8Array) => {
+  const { rows, outsideRows } = readSubDoc(subDoc);
+  return [...outsideRows, ...rows.flatMap(({ otherText }) => otherText)];
+};
+
+test("in every round, a screenshot stays with its source while others are added, removed and reordered", () => {
+  let subDoc = editRows(round1(lamps(`See ${DOE}; ${SMITH}; ${MOSS}.`)), (row, i) => sign(["Ana", "Ben", "Di"][i]!, "Oct 6, 2026")(prove(["DOE", "SMITH", "MOSS"][i]!)(row)));
+  const rounds: [btl: string, rows: string[]][] = [
+    [`See ${MOSS}; ${ROE}; ${DOE.replace("9 (", "12 (")}; ${SMITH}.`, [`See ${MOSS}; | CHECK | MOSS`, `${ROE};`, `${DOE.replace("9 (", "12 (")}; | CHECK | DOE`, `${SMITH}. | SMITH`]],
+    // The one without a screenshot leaves nothing behind.
+    [`See ${SMITH}; ${MOSS}.`, [`See ${SMITH}; | CHECK | SMITH`, `${MOSS}. | CHECK | MOSS`, `Old: ${DOE.replace("9 (", "12 (")}; | NOT CITED | DOE`]],
+    [`See ${SMITH}; ${MOSS}.`, [`See ${SMITH}; | CHECK | SMITH`, `${MOSS}. | CHECK | MOSS`, `Old: ${DOE.replace("9 (", "12 (")}; | NOT CITED | DOE`]],
+  ];
+  for (const [btl, rows] of rounds) {
+    const round = next(subDoc, ICE, lamps(btl));
+    subDoc = round.subDoc;
+    expect(round.warnings.filter((one) => !one.startsWith("Every footnote"))).toEqual([]);
+    expect(rowsOf(subDoc, "FN 2")).toEqual(rows);
+    for (const { proof, signOffs } of sourcesOf(subDoc, "FN 2")) {
+      const who = { DOE: "Ana", SMITH: "Ben", MOSS: "Di" }[proof.at(-1)!];
+      if (who) expect(signOffs.filter(({ date }) => date === "Oct 6, 2026").map((one) => one.who)).toEqual([who, who]);
+      else expect(signOffs.some(({ date }) => date === "Oct 6, 2026")).toBe(false);
+    }
+    expect(findDamage(subDoc)).toEqual([]);
+    expect(typed(subDoc).sort()).toEqual(["DOE", "MOSS", "SMITH"]);
+  }
+});
+
+test("the line that asks to check the proof goes when someone deletes it, and comes back only when the citation changes again", () => {
+  const changed = next(editRow(round1(lamps(`${ROE}.`)), 0, prove("ROE")), lamps(`${ROE.replace("88", "91")}.`)).subDoc;
+  expect(rowsOf(changed)).toEqual([`${ROE.replace("88", "91")}. | CHECK | ROE`]);
+  const checked = editRow(changed, 0, (row) => row.replace(paragraphWith("This part of the BTL changed after"), ""));
+  const third = next(checked, ICE, lamps(`${ROE.replace("88", "91")}.`)).subDoc;
+  expect(rowsOf(third, "FN 2")).toEqual([`${ROE.replace("88", "91")}. | ROE`]);
+  expect(rowsOf(next(third, ICE, lamps(`${ROE.replace("88", "95")}.`)).subDoc, "FN 2")).toEqual([`${ROE.replace("88", "95")}. | CHECK | ROE`]);
+});
+
+test("sourcing that someone moved to the right row stays there in every later round", () => {
+  const TITLE = "Carl Moss, Wax and Tar 7 (1805)";
+  const second = next(editRow(round1(lamps(`See ${DOE}; ${MOSS}.`)), 1, prove("MOSS")), lamps(`See ${DOE}; ${TITLE}.`)).subDoc;
+  expect(rowsOf(second)).toEqual([`See ${DOE};`, `${TITLE}.`, `Old: ${MOSS}. | TO PLACE | MOSS`]);
+  let subDoc = editRow(editRow(second, 2, (row) => row.replace(p(t("MOSS")), p())), 1, prove("MOSS"));
+  for (const [btl, rows] of [
+    [`See ${ROE}; ${DOE}; ${TITLE}.`, [`See ${ROE};`, `${DOE};`, `${TITLE}. | MOSS`]],
+    [`See ${TITLE}; ${ROE}.`, [`See ${TITLE}; | CHECK | MOSS`, `${ROE}.`]],
+    [`See ${ROE}; ${DOE}.`, [`See ${ROE};`, `${DOE}.`, `Old: See ${TITLE}; | NOT CITED | MOSS`]],
+  ] as const) {
+    subDoc = next(subDoc, lamps(btl)).subDoc;
+    expect(rowsOf(subDoc)).toEqual(rows);
+    expect(findDamage(subDoc)).toEqual([]);
+  }
+});
+
+test("sourcing for a source that is no longer cited is marked for someone to place when a new source may be that one", () => {
+  const second = next(editRow(round1(lamps(`See ${DOE}; ${MOSS}.`)), 1, prove("MOSS")), lamps(`See ${DOE}.`));
+  expect([second.warnings, rowsOf(second.subDoc)]).toEqual([[], [`See ${DOE}.`, `Old: ${MOSS}. | NOT CITED | MOSS`]]);
+  // Another source.
+  const third = next(second.subDoc, lamps(`See ${DOE}; ${SMITH}.`));
+  expect([third.warnings, rowsOf(third.subDoc)]).toEqual([[], [`See ${DOE};`, `${SMITH}.`, `Old: ${MOSS}. | NOT CITED | MOSS`]]);
+  // The same one, back again.
+  const fourth = next(third.subDoc, lamps(`See ${DOE}; ${SMITH}; ${MOSS}.`));
+  expect(fourth.warnings.join()).toContain("someone has to move their earlier sourcing to the right source: FN 1.");
+  expect(rowsOf(fourth.subDoc)).toEqual([`See ${DOE};`, `${SMITH};`, `${MOSS}.`, `Old: ${MOSS}. | TO PLACE | MOSS`]);
+});
+
+test("a row for an old “Id.” says which source it cited", () => {
+  const second = next(editRow(round1(lamps(`See ${DOE}; id. at 12; ${MOSS}.`)), 1, prove("DOE 12")), lamps(`See ${ROE}; id. at 12; ${MOSS}.`)).subDoc;
+  const [, , , old] = sourcesOf(second);
+  expect(seen(old!)).toBe("Old: id. at 12; | TO PLACE | DOE 12");
+  expect(old!.fields["It cited"]).toEqual([expect.stringContaining("Jane Doe, Lamps, 5 Inv. L. Rev. 4")]);
+  const third = next(second, ICE, lamps(`See ${ROE}; id. at 12; ${MOSS}.`)).subDoc;
+  expect(sourcesOf(third, "FN 2")[3]!.fields).toEqual(old!.fields);
+  for (const subDoc of [second, third]) expect([findDamage(subDoc), typed(subDoc)]).toEqual([[], ["DOE 12"]]);
+});
+
+test.describe("rows that people split", () => {
+  /** The tool keeps a list without a signal in one row. */
+  const LIST = lamps(`${ROE}; ${MOSS}.`);
+  const withoutBookmarks = (row: string) => row.replace(/<w:bookmark(?:Start|End)[^>]*>/g, "");
+  const only = (words: string) => (row: string) => row.replace(new RegExp(`(BTL part 1 of 1.*?)${ROE.replace(/[()]/g, "\\$&")}[^<]*`, "s"), `$1${words}`);
+  const split = () => editRow(round1(LIST), 0, (row) => prove("ROE")(only(`${ROE};`)(row)) + prove("MOSS")(withoutBookmarks(only(`${MOSS}.`)(row))));
+
+  test("each one follows its own source in every round", () => {
+    let subDoc = split();
+    for (const [btl, rows] of [
+      [`${ROE}; ${MOSS}.`, [`${ROE}; | ROE`, `${MOSS}. | MOSS`]],
+      [`See ${MOSS}; ${SMITH}; ${ROE}.`, [`See ${MOSS}; | CHECK | MOSS`, `${SMITH};`, `${ROE}. | ROE`]],
+      [`See ${SMITH}; ${ROE}.`, [`See ${SMITH};`, `${ROE}. | ROE`, `Old: See ${MOSS}; | NOT CITED | MOSS`]],
+      [`See ${SMITH}; ${ROE.replace("88", "90")}.`, [`See ${SMITH};`, `${ROE.replace("88", "90")}. | CHECK | ROE`, `Old: See ${MOSS}; | NOT CITED | MOSS`]],
+    ] as const) {
+      subDoc = next(subDoc, ICE, lamps(btl)).subDoc;
+      expect(rowsOf(subDoc, "FN 2")).toEqual(rows);
+      expect(findDamage(subDoc)).toEqual([]);
+      const ids = readSubDoc(subDoc).record.footnotes.flatMap(({ sources }) => sources.map(({ id }) => id));
+      expect(new Set(ids).size).toBe(ids.length);
+    }
+  });
+
+  test("a page of one of them changed", () => {
+    const { subDoc, warnings } = next(split(), lamps(`${ROE}; ${MOSS.replace("7", "8")}.`));
+    expect([warnings, rowsOf(subDoc)]).toEqual([[], [`${ROE}; | ROE`, `${MOSS.replace("7", "8")}. | CHECK | MOSS`]]);
+  });
+
+  test("a citation cut in the middle stays whole, and nothing is lost", () => {
+    const [first, rest] = [ROE.slice(0, 12), `${ROE.slice(12)}; ${MOSS}.`];
+    const before = editRow(round1(LIST), 0, (row) => prove("ONE")(only(first)(row)) + prove("TWO")(withoutBookmarks(only(rest)(row))));
+    const { subDoc } = next(before, lamps(`${ROE}; ${MOSS.replace("7", "8")}.`));
+    expect(readWords(subDoc).join("\n")).toMatch(/ONE[^]*TWO/);
+    expect(findDamage(subDoc)).toEqual([]);
+  });
+});
+
+const pairs = function* (count: number): Iterable<[string, RandomPair]> {
+  for (let seed = 1; seed <= count; seed++) yield [`${seed}`, makeRandomPair(seed, 40, true)];
+};
+
+test("in random drafts, no source gets the proof of another one", () => {
+  test.setTimeout(120_000);
+  const { wrong, counts } = countPlaced(pairs(150));
+  expect(wrong).toEqual([]);
+  const sum = (of: "all" | "matched") => Object.values(counts).reduce((total, one) => total + one[of], 0);
+  // Without matched sources, all of these would be left for someone to place.
+  expect(sum("all")).toBeGreaterThan(4000);
+  expect(sum("matched") / sum("all")).toBeGreaterThan(0.55);
+});
+
+test("in random sub docs, every proof is there once and beside its own source, also in a third round", () => {
+  test.setTimeout(120_000);
+  for (const [name, { before, now, cited }] of pairs(5)) {
+    const files = [before, now].map((all) => draftOf(...all.map(({ atl, btl }) => `${atl} | ${btl}`)));
+    let subDoc = createSubDoc({ draft: files[0]! }).subDoc;
+    const works: Set<number>[] = [];
+    readBack(subDoc).forEach(({ sources }, i) => works.push(...worksIn(sources.map((source) => ({ text: textOf(source, before[i]!.btl, sources.length) })), cited.before[i]!)));
+    subDoc = editRows(subDoc, (row, i) => prove(`Proof ${i}`)(row));
+    for (const [round, file] of [files[1]!, files[0]!].entries()) {
+      subDoc = createSubDoc({ draft: file, previousSubDoc: subDoc }).subDoc;
+      const [footnotes, truth] = round === 0 ? [now, cited.now] : [before, cited.before];
+      const found: number[] = [];
+      readBack(subDoc, { hasSourcing: true }).forEach(({ heading, section, sources }, i) => {
+        const live = section ? [] : sources.filter((source) => sources.length === 1 || !partOf(source)[0].startsWith("Old"));
+        const inRows = section ? [] : worksIn(live.map((source) => ({ text: textOf(source, footnotes[i]!.btl, live.length) })), truth[i]!);
+        for (const source of sources) {
+          for (const line of source.proof.filter((one) => one.startsWith("Proof "))) {
+            const nth = Number(line.slice(6));
+            found.push(nth);
+            const row = live.indexOf(source);
+            if (row >= 0) expect([...works[nth]!].filter((work) => !inRows[row]!.has(work)), `${name}, round ${round + 2}, ${heading}, ${line}`).toEqual([]);
+          }
+        }
+      });
+      expect(found.sort((a, b) => a - b)).toEqual(works.map((_, i) => i));
+      expect(findDamage(subDoc)).toEqual([]);
+    }
+  }
+});
+
+/** The part of a row, with the space after it that Word doesn't show. */
+function textOf(source: SeenSource, btl: string, count: number): string {
+  const words = Object.entries(source.fields).find(([name]) => /BTL part/.test(name))?.[1][0] ?? btl;
+  return count > 1 && !btl.endsWith(words) ? `${words} ` : words;
+}

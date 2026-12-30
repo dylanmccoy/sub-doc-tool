@@ -36,7 +36,8 @@ const SAME: Case[] = [
   ["an explanation", `See ${DOE}; ${SMITH}.`, `See ${DOE}; ${SMITH} (holding that lamps are goods; citing nothing).`, ["1 > 1", "2* > 2"]],
   ["another explanation", `See ${DOE} (on file); ${SMITH}.`, `See ${DOE} (arguing that oil burns); ${SMITH}.`, ["1* > 1", "2 > 2"]],
   ["only the number of the note", `See ${SMITH}; Doe, supra note 1, at 9.`, `See ${SMITH}; Doe, supra note 2, at 9.`, ["1 > 1", "2 > 2"], { before: [`${DOE}.`], now: [`${MOSS}.`, `${DOE}.`] }],
-  ["an Id. behind the source whose page changed", `See ${ROE}; id. at 90.`, `See ${ROE.replace("88", "89")}; id. at 90.`, ["1* > 1", "2* > 2"]],
+  ["an Id. behind the source whose page changed", `See ${ROE}; id. at 90.`, `See ${ROE.replace("88", "89")}; id. at 90.`, ["1* > 1", "2 > 2"]],
+  ["an Id. without a page behind the source whose page changed", `See ${ROE}; accord id.`, `See ${ROE.replace("88", "89")}; accord id.`, ["1* > 1", "2* > 2"]],
   ["two different pages of one book, cited in the other order", `See ${ROE}; ${ROE.replace("88", "91")}.`, `See ${ROE.replace("88", "91")}; ${ROE}.`, ["2* > 1", "1* > 2"]],
 ];
 
@@ -46,6 +47,7 @@ const LISTS: Case[] = [
   ["a list in another order", `${ROE}; ${MOSS}.`, `${MOSS}; ${ROE}.`, ["1 > 1"]],
   ["a source added after a list", `${ROE}; ${MOSS}.`, `${ROE}; ${MOSS}; Nina Hale, Ice 9 (1807).`, ["1 > 1", "- > 2"]],
   ["a source added in a list", `${ROE}; ${MOSS}.`, `${ROE}; Nina Hale, Ice 9 (1807); ${MOSS}.`, ["1* > 1"]],
+  ["a source added in a list that can't be divided", "Ship Lamp Act § 1 (1820); Harbor Rules 8 (1821).", "Ship Lamp Act § 1 (1820); Lamp Book 44 (1820); Harbor Rules 8 (1821).", ["1* > 1"]],
   ["two sources that would be one row now", `See ${ROE}; ${MOSS}.`, `${ROE}; ${MOSS}.`, ["1* > 1", "2 > 2"]],
   ["a list that is two rows now", `${ROE}; ${MOSS}.`, `See ${ROE}; ${MOSS}.`, ["- > 1", "- > 2", "1 to place"]],
   ["a source gone from a list", `${ROE}; ${MOSS}; Nina Hale, Ice 9 (1807).`, `${ROE}; Nina Hale, Ice 9 (1807).`, ["- > 1", "1 to place"]],
