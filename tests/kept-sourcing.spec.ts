@@ -114,6 +114,31 @@ test("sourcing that someone moved to the right row stays there in every later ro
   }
 });
 
+test("sign-offs that someone moved from an old row to the row of the right source stay there in every later round", () => {
+  const TITLE = "Carl Moss, Wax and Tar 7 (1805)";
+  const first = editRow(round1(lamps(`See ${DOE}; ${MOSS}.`)), 1, (row) => sign("Ana", "Oct 6, 2026")(prove("MOSS")(row)));
+  const second = next(first, lamps(`See ${DOE}; ${TITLE}.`)).subDoc;
+  expect(rowsOf(second)[2]).toBe(`Old: ${MOSS}. | TO PLACE | MOSS`);
+  // The lines and the proof go to the row of the source, and the old row is deleted.
+  const LINE = /<w:tr>(?:(?!<w:tr>).)*?Ana(?:(?!<w:tr>).)*?<\/w:tr>/gs;
+  let lines = "";
+  const withoutOld = editRow(second, 2, (row) => {
+    lines = row.match(LINE)!.join("").replace(/<w:bookmark(?:Start|End)[^>]*>/g, "");
+    return "";
+  });
+  let subDoc = editRow(withoutOld, 1, (row) => prove("MOSS")(row).replace(/(?=<\/w:tbl>)/, () => lines));
+  const moved = ["1 CC Ana Oct 6, 2026", "1 QC Ana Oct 6, 2026"];
+  const doneIn = (source: SeenSource) => source.signOffs.filter(({ who }) => who === "Ana").map(({ round, job, who, date }) => `${round} ${job} ${who} ${date}`);
+  expect(doneIn(sourcesOf(subDoc)[1]!)).toEqual(moved);
+  for (const btl of [`See ${DOE}; ${TITLE}.`, `See ${SMITH}; ${DOE}; ${TITLE}.`, `See ${TITLE}; ${SMITH}.`]) {
+    subDoc = next(subDoc, lamps(btl)).subDoc;
+    // No other source gets them.
+    for (const source of sourcesOf(subDoc)) expect(doneIn(source)).toEqual(source.proof.includes("MOSS") ? moved : []);
+    expect(sourcesOf(subDoc).filter(({ proof }) => proof.includes("MOSS")).map((source) => partOf(source)[1][0])).toEqual([expect.stringContaining(TITLE)]);
+    expect(findDamage(subDoc)).toEqual([]);
+  }
+});
+
 test("sourcing for a source that is no longer cited is marked for someone to place when a new source may be that one", () => {
   const second = next(editRow(round1(lamps(`See ${DOE}; ${MOSS}.`)), 1, prove("MOSS")), lamps(`See ${DOE}.`));
   expect([second.warnings, rowsOf(second.subDoc)]).toEqual([[], [`See ${DOE}.`, `Old: ${MOSS}. | NOT CITED | MOSS`]]);

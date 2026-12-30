@@ -9,7 +9,7 @@ import type { SignOff } from "./sign-offs";
 export const RECORD_NAMESPACE = "urn:sub-doc-tool:record";
 /**
  * Add one when an older version of the tool would misread the record. Versions before 0.13.0 don't know old parts of a BTL, and those before
- * 0.16.0 take the lines about proof to check and sources that are no longer cited for something that people typed.
+ * 0.17.0 take the lines about proof to check and sources that are no longer cited for something that people typed.
  */
 const FORMATS = { first: 1, withOldParts: 2, withMatchedSources: 3 } as const;
 
@@ -27,6 +27,8 @@ export interface SubDocRecord {
   unplacedScreenshots?: string[];
   /** Every comment the tool wrote, so that a later round can tell them from the ones people make in the sub doc. */
   comments?: RecordedComment[];
+  /** The lines in the part of the sub doc for the article comments that aren't in any entry. */
+  otherCommentLines?: string[];
 }
 
 export interface RecordedComment {

@@ -61,7 +61,14 @@ export const UNPLACED = {
     "People put these outside the entries of an earlier sub doc, such as in its index, so the tool can't tell which footnote they belong " +
     "to. Move each one to its entry, or delete it.",
 };
-export const SECTIONS = [DELETED, UNPLACED];
+/** The article comments that aren't in any entry. */
+export const OTHER_COMMENTS = {
+  title: "Other article comments",
+  about:
+    "The tool found no entry for these article comments. Each has a line that says what it was on in the article, as far as the tool can tell. " +
+    "The next round makes this section again from its draft, so don't add anything here.",
+};
+export const SECTIONS = [DELETED, OTHER_COMMENTS, UNPLACED];
 /** What earlier versions wrote outside the entries in other words. Nobody typed it. */
 export const EARLIER_WORDS = [
   "Don't use this sub doc for real work yet, and keep the earlier sub docs. When this version of the tool isn't certain that a " +

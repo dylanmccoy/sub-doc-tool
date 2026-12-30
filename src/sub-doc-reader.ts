@@ -196,7 +196,7 @@ class BodyReader {
       else sections.at(-1)!.outsideRows.push(paragraph);
     }
 
-    const toolLines = [...this.indexLines(), ...SECTIONS.flatMap(({ title, about }) => [title, about]), ...EARLIER_WORDS];
+    const toolLines = [...this.indexLines(), ...SECTIONS.flatMap(({ title, about }) => [title, about]), ...EARLIER_WORDS, ...(this.record.otherCommentLines ?? []).map(oneLine)];
     const rows: [Element, StoredRow][] = [];
     const outsideRows: Content[] = [];
     const starts: Stored["starts"] = new Map();

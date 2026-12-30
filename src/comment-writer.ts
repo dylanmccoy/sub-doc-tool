@@ -1,10 +1,12 @@
-import type { ArticleComment, CommentParagraph } from "./article-comments";
+import type { ArticleComment, CommentParagraph, Thread } from "./article-comments";
 import type { Anchor } from "./bookmarks";
+import type { OtherThread } from "./comment-places";
 import type { Entry } from "./entry";
 import type { ToolField } from "./entry-fields";
-import { slice } from "./formatted-text";
+import { slice, type FormattedText } from "./formatted-text";
 import { escape, formattedRuns, run } from "./markup";
 import type { RecordedComment } from "./record";
+import type { Span } from "./sentences";
 import { RELATIONSHIPS, W } from "./word-file";
 
 const MICROSOFT = "http://schemas.microsoft.com/office";
@@ -34,28 +36,32 @@ export class WrittenComments {
   private readonly keptIds = new Set<string>();
   private lastId = 0x10000000;
 
-  constructor(entries: Entry[]) {
+  constructor(entries: Entry[], others: OtherThread[]) {
     // An ID that the tool makes up must not be the one of a comment that it hasn't written yet.
-    this.usedIds = new Set(entries.flatMap(({ comments = [] }) => comments.flatMap(({ thread }) => thread.flatMap(({ durableIds }) => durableIds.map(normalId)))));
+    this.usedIds = new Set([...entries.flatMap(({ comments = [] }) => comments), ...others].flatMap(({ thread }) => thread.flatMap(({ durableIds }) => durableIds.map(normalId))));
   }
 
   /** The ranges in a field of an entry. Each comment is written when its range is asked for, so ask once. */
-  anchorsIn(entry: Entry, field: ToolField["key"], length: number): Anchor[] {
-    return (entry.comments ?? [])
-      .filter(({ on }) => on === field)
-      .flatMap(({ thread: [first, ...replies], start, end, note }) => {
-        const top = this.add(first, "article");
-        const all = [top, ...replies.map((reply) => this.add(reply, "article", top.paraId))];
-        if (note) {
-          const paragraphs = note.map((line) => ({ ...line, links: [], symbols: [] }));
-          // It is only about the comment, so it is resolved with it.
-          all.push(this.add({ author: TOOL_AUTHOR, initials: "SDT", durableIds: [], paragraphs, isResolved: first.isResolved }, "tool"));
-        }
-        return [
-          { at: Math.min(start, length), isEnd: false, xml: all.map(({ id }) => `<w:commentRangeStart w:id="${id}"/>`).join("") },
-          { at: Math.min(end, length), isEnd: true, xml: all.map(({ id }) => `<w:commentRangeEnd w:id="${id}"/><w:r><w:commentReference w:id="${id}"/></w:r>`).join("") },
-        ];
-      });
+  anchorsIn(entry: Entry, field: ToolField["key"], length: number, showsSentence: boolean): Anchor[] {
+    return (entry.comments ?? []).flatMap(({ thread, on, start, end, note, withoutSentence }) => {
+      if (on === field) return this.anchors(thread, { start, end }, length, note);
+      return withoutSentence && !showsSentence && field === "ATL" ? this.anchors(thread, withoutSentence, length, withoutSentence.note) : [];
+    });
+  }
+
+  /** The start and end of a comment's range, with its replies and the tool's note. */
+  anchors([first, ...replies]: Thread, { start, end }: Span, length: number, note?: FormattedText[]): Anchor[] {
+    const top = this.add(first, "article");
+    const all = [top, ...replies.map((reply) => this.add(reply, "article", top.paraId))];
+    if (note) {
+      const paragraphs = note.map((line) => ({ ...line, links: [], symbols: [] }));
+      // It is only about the comment, so it is resolved with it.
+      all.push(this.add({ author: TOOL_AUTHOR, initials: "SDT", durableIds: [], paragraphs, isResolved: first.isResolved }, "tool"));
+    }
+    return [
+      { at: Math.min(start, length), isEnd: false, xml: all.map(({ id }) => `<w:commentRangeStart w:id="${id}"/>`).join("") },
+      { at: Math.min(end, length), isEnd: true, xml: all.map(({ id }) => `<w:commentRangeEnd w:id="${id}"/><w:r><w:commentReference w:id="${id}"/></w:r>`).join("") },
+    ];
   }
 
   private add(comment: Omit<ArticleComment, "id">, from: RecordedComment["from"], parent?: string): Written {
