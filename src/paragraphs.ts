@@ -112,6 +112,13 @@ export function readParagraphs(root: Element, styles: Styles, { picture = PLACEH
     if (joined.length > 0) paragraphs.push(readParagraph(joined, styles, picture, moves, between));
     joined = [];
   };
+  // What was in a deleted row or cell. An article comment can be on it, or on words around it too.
+  const gone: Omit<Place, "at"> = { isGone: true, edit: "deleted" };
+  const deletedSteps = (el: Element): Step[] => {
+    if (isCommentAnchor(el)) return [anchorStep(el, { at: 0, ...gone })];
+    if (isW(el, "p")) return [...readParagraph([el], styles, picture, moves, new Map(), gone).steps, { kind: "break", at: 0, ...gone }];
+    return isRepeat(el) ? [] : childElements(el).flatMap(deletedSteps);
+  };
   const visit = (el: Element) => {
     if (isW(el, "p")) {
       joined.push(el);
@@ -139,19 +146,6 @@ export function readParagraphs(root: Element, styles: Styles, { picture = PLACEH
 const COMMENT_ANCHORS = { commentRangeStart: "commentStart", commentRangeEnd: "commentEnd", commentReference: "comment" } as const;
 const isCommentAnchor = (el: Element) => el.namespaceURI === W && el.localName! in COMMENT_ANCHORS;
 const anchorStep = (el: Element, place: Place): Step => ({ kind: COMMENT_ANCHORS[el.localName as keyof typeof COMMENT_ANCHORS], id: attr(el, "id") ?? "", ...place });
-
-/** What was in a deleted row or cell. An article comment can be on it, or on words around it too. */
-const deletedSteps = (el: Element): Step[] => {
-  const place: Place = { at: 0, isGone: true, edit: "deleted" };
-  return childElements(el).flatMap((child): Step[] => {
-    if (isRepeat(child)) return [];
-    if (isCommentAnchor(child)) return [anchorStep(child, place)];
-    if (isW(child, "footnoteReference")) return [{ kind: "mark", id: attr(child, "id") ?? "", custom: isOn(attr(child, "customMarkFollows"), false), ...place }];
-    if (isW(child, "t") || isW(child, "delText")) return [{ kind: "text", text: child.textContent ?? "", ...place }];
-    if (isW(child, "tab") || isW(child, "br")) return [{ kind: "text", text: " ", ...place }];
-    return [...deletedSteps(child), ...(isW(child, "p") ? [{ kind: "break", ...place } as const] : [])];
-  });
-};
 
 /** Finds the name of the move that each piece of moved text belongs to. */
 function findMoves(root: Element): Map<Element, Move> {
@@ -185,7 +179,7 @@ export const isGone = (el: Element) => isDeletion(el) || isDeletedFromTable(el) 
 const EDITS: Record<string, Edit> = { ins: "inserted", del: "deleted", moveFrom: "movedAway", moveTo: "movedHere" };
 
 /** Reads one paragraph, which can be stored as several that were joined. The last one gives its style and section. */
-function readParagraph(joined: Element[], styles: Styles, picture: string, moves: Map<Element, Move>, between: Map<Element, Step[]>): Paragraph {
+function readParagraph(joined: Element[], styles: Styles, picture: string, moves: Map<Element, Move>, between: Map<Element, Step[]>, within: Omit<Place, "at"> = { isGone: false }): Paragraph {
   const last = joined.at(-1)!;
   const result: Paragraph = {
     text: "",
@@ -201,7 +195,7 @@ function readParagraph(joined: Element[], styles: Styles, picture: string, moves
   // One item per open field: true until its result starts, because the instruction isn't shown.
   const inInstruction: boolean[] = [];
   // The tracked change and the link that what is being read is in.
-  let around: Omit<Place, "at"> = { isGone: false };
+  let around = within;
   let link: string | undefined;
   const place = (): Place => ({ at: result.text.length, ...around });
   const show = (text: string, format?: Format, symbol?: FontSymbol) => {
@@ -222,7 +216,7 @@ function readParagraph(joined: Element[], styles: Styles, picture: string, moves
     const outside = { around, link };
     const edit = el.namespaceURI === W ? EDITS[name] : undefined;
     // What is deleted is read too, because a field can start or end there and an article comment can be on it.
-    if (edit) around = { isGone: around.isGone || isDeletion(el), edit, move: moves.get(el) ?? around.move };
+    if (edit) around = { isGone: around.isGone || isDeletion(el), edit: around.isGone && !isDeletion(el) ? around.edit : edit, move: moves.get(el) ?? around.move };
     if (isW(el, "hyperlink")) link = linkId(el) ?? link;
     childElements(el).forEach(visit);
     ({ around, link } = outside);
@@ -275,7 +269,7 @@ function readParagraph(joined: Element[], styles: Styles, picture: string, moves
 
   joined.forEach((p, i) => {
     if (i > 0) result.steps.push({ kind: "break", ...place() });
-    result.steps.push(...between.get(p)!.map((step) => ({ ...step, at: result.text.length })));
+    result.steps.push(...(between.get(p) ?? []).map((step) => ({ ...step, at: result.text.length })));
     childElements(p).forEach(visit);
   });
   return result;

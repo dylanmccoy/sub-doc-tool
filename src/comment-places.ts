@@ -41,11 +41,19 @@ interface Block {
 }
 type Located = Step & { block: Block };
 type TextStep = Extract<Located, { kind: "text" }>;
+/** Something a comment can be on. A part that was cut from a step knows which one. */
+type Item = Extract<Located, { kind: "text" | "mark" | "unshown" }> & { cutFrom?: Item };
 
 /** Where in the sub doc a comment goes. */
 type Target = Omit<PlacedThread, "thread" | "note"> & { footnote: number };
 
 const isText = (step: Located): step is TextStep => step.kind === "text";
+const isItem = (step: Located): step is Item => isText(step) || step.kind === "mark" || step.kind === "unshown";
+const THING = "\uFFFC";
+/** What is in some items, with a sign for each thing that isn't text, so that places in it can be compared. */
+const contentOf = (items: Item[]) => items.map((one) => (isText(one) ? one.text : `${THING}${one.kind === "unshown" ? one.text : ""}`)).join("");
+/** The step that an item is, or that it was cut from. */
+const stepOf = (one: Item) => one.cutFrom ?? one;
 const hasWord = (text: string) => /[\p{L}\p{N}]/u.test(text);
 const textOf = (steps: Located[]) => steps.map((step) => (isText(step) || step.kind === "unshown" ? step.text : step.kind === "break" ? " " : "")).join("");
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -65,9 +73,10 @@ export function placeComments(threads: Thread[], cited: CitedParagraph[], notes:
   const steps = [...cited.map(paragraphBlock), ...noteBlocks.values()].flatMap((block) => block.steps);
   const placed = new Map<number, PlacedThread[]>();
   const unplaced: UnplacedThread[] = [];
+  const moves = readMoves(steps);
   const ranges = threads.map((thread) => findRange(thread, steps));
-  for (const { thread, covered, history = covered, at } of mergeMoved(ranges, steps, noteBlocks)) {
-    const places = at ? findPlaces(covered, history, at, steps) : [];
+  for (const { thread, covered, history = covered, at } of mergeMoved(ranges, moves, noteBlocks)) {
+    const places = at ? findPlaces(covered, history, at, moves) : [];
     for (const { targets, note } of places) {
       for (const { footnote, ...target } of targets) placed.set(footnote, [...(placed.get(footnote) ?? []), { thread, ...target, ...(note && { note }) }]);
     }
@@ -124,15 +133,14 @@ function findRange(thread: Thread, steps: Located[]): CommentRange {
  * When someone moves commented words with Track Changes on, Word leaves a comment in the old place and makes a copy in the new
  * one. Only the copy is still there once the change is accepted, so that one is kept, with any reply that it lacks.
  */
-function mergeMoved(ranges: CommentRange[], steps: Located[], notes: Map<string, Block>): CommentRange[] {
+function mergeMoved(ranges: CommentRange[], moves: Moves, notes: Map<string, Block>): CommentRange[] {
   const isSame = (a: ArticleComment, b: ArticleComment) =>
     a.author === b.author && a.date === b.date && a.paragraphs.map(({ text }) => text).join("\n") === b.paragraphs.map(({ text }) => text).join("\n");
-  const pieces = steps.filter(isText);
   const result = new Set(ranges);
   const taken = new Set<CommentRange>();
   for (const before of ranges) {
     if (before.covered.length === 0 || !withoutSpaces(before.covered).every(({ isGone }) => isGone)) continue;
-    const after = ranges.find((one) => one !== before && !taken.has(one) && isSame(before.thread[0], one.thread[0]) && isCopy(before.covered, one.covered, pieces, notes));
+    const after = ranges.find((one) => one !== before && !taken.has(one) && isSame(before.thread[0], one.thread[0]) && isCopy(before.covered, one.covered, moves, notes));
     if (!after) continue;
     taken.add(after);
     result.delete(before);
@@ -144,58 +152,42 @@ function mergeMoved(ranges: CommentRange[], steps: Located[], notes: Map<string,
       return { ...comment, durableIds: [...comment.durableIds, ...old!.durableIds] };
     });
     after.thread = [...thread, ...missing] as Thread;
-    // The rest of the old place shows what else was done to the words.
-    const move = withoutSpaces(after.covered).find((step) => step.move?.isNewPlace)?.move;
-    const first = move ? before.covered.findIndex((step) => step.edit === "movedAway" && step.move?.name === move.name) : -1;
-    if (first >= 0) {
-      const rest = before.covered.slice(first).filter((step) => !(step.edit === "movedAway" && step.move?.name === move!.name));
-      after.history = [...before.covered.slice(0, first), ...after.covered, ...rest];
-    }
+    const copied = followMoves(before.covered, moves).find(({ places }) => places.some((to) => isSameRange(to, inNewPlace(after.covered))));
+    if (copied) after.history = splice(before.covered, copied.from, after.covered);
   }
   return [...result];
 }
 
-/** The text and marks among some steps, without the spaces and anchors. */
-const withoutSpaces = (steps: Located[]) => steps.filter((step) => (isText(step) ? step.text.trim() : step.kind === "mark"));
+const withoutSpaces = (steps: Located[]) => steps.filter(isItem).filter((one) => contentOf([one]).trim());
+const inNewPlace = (steps: Located[]) => steps.filter(isItem).filter((one) => one.move?.isNewPlace && one.edit !== "inserted");
 
-/** Whether a comment in the new place of a move covers the same words or marks as one in the old place. */
-function isCopy(old: Located[], current: Located[], pieces: TextStep[], notes: Map<string, Block>): boolean {
-  // A mark counts by the footnote it is for, since its copy has another ID.
-  const contents = (steps: Located[]) => oneLine(steps.map((step) => (step.kind === "mark" ? textOf(notes.get(step.id)?.steps ?? []) : textOf([step]))).join(""));
-  const haveSameContents = (a: Located[], b: Located[]) => contents(a) !== "" && contents(a) === contents(b);
-  const from = placeInMove(old, false, pieces);
-  const to = placeInMove(current, true, pieces);
-  if (from && to) {
-    if (from.name !== to.name) return false;
-    // If someone changed the moved text later, the places in it can't be compared.
-    if (from.moved !== to.moved) return haveSameContents(from.own, to.own);
-    return from.start === to.start || (from.start < to.end && to.start < from.end);
-  }
-  // Some moves are stored as a deletion and an insertion.
+/** Whether a comment is exactly where the moved words or things of another one are now. */
+function isCopy(old: Located[], current: Located[], moves: Moves, notes: Map<string, Block>): boolean {
+  const followed = followMoves(old, moves);
+  const now = inNewPlace(current);
+  if (followed.length > 0 || now.length > 0) return followed.some(({ places }) => places.some((to) => isSameRange(to, now)));
+  // Some moves are stored as a deletion and an insertion. A mark counts by the footnote it is for, since its copy has another ID.
+  const contents = (steps: Located[]) => oneLine(steps.map((step) => (step.kind === "mark" ? textOf(notes.get(step.id)?.steps ?? []) : step.kind === "unshown" ? step.text || THING : textOf([step]))).join(""));
   const inserted = withoutSpaces(current);
-  return !from && !to && inserted.every(({ edit }) => edit === "inserted") && haveSameContents(withoutSpaces(old), inserted);
+  return inserted.every(({ edit }) => edit === "inserted") && contents(inserted) !== "" && contents(withoutSpaces(old)) === contents(inserted);
 }
 
-/** Which part of the text of a move some steps are, not counting what was changed there later. */
-function placeInMove(covered: Located[], isNewPlace: boolean, pieces: TextStep[]): { name: string; moved: string; start: number; end: number; own: Located[] } | undefined {
-  const own = withoutSpaces(covered).filter((step) => step.move?.isNewPlace === isNewPlace && step.edit !== (isNewPlace ? "inserted" : "deleted"));
-  const [first] = own;
-  if (!first) return undefined;
-  const { name } = first.move!;
-  const move = movesIn(pieces, isNewPlace).find((one) => (isText(first) ? one.includes(first) : one[0]!.move!.name === name && one.some(({ block }) => block === first.block))) ?? [];
-  const order = orderOf(first, pieces);
-  const start = textOf(move.filter((one) => pieces.indexOf(one) < order)).length;
-  return { name, moved: textOf(move), start, end: start + textOf(own).length, own };
+function isSameRange(a: Item[], b: Item[]): boolean {
+  const [one, other] = [withoutSpaces(a), withoutSpaces(b)];
+  return one.length === other.length && one.every((item, i) => stepOf(item) === stepOf(other[i]!)) && contentOf(one).trim() === contentOf(other).trim();
 }
 
-/** The position of a step among all pieces of text. For a mark, that of the text after it. */
-function orderOf(step: Located, pieces: TextStep[]): number {
-  if (isText(step)) return pieces.indexOf(step);
-  const { steps } = step.block;
-  const next = steps.slice(steps.indexOf(step)).find(isText);
-  if (next) return pieces.indexOf(next);
-  const last = steps.filter(isText).at(-1);
-  return last ? pieces.indexOf(last) + 1 : 0;
+/** Puts what is in the new place of moved words where they were. */
+const splice = (covered: Located[], from: Item[], here: Located[]): Located[] => {
+  const first = covered.indexOf(from[0]!);
+  return [...covered.slice(0, first), ...here, ...covered.slice(first).filter((step) => !from.includes(step as Item))];
+};
+
+/** Everything from the first to the last of some items, with what was put between them since. */
+function runOf(items: Item[]): Located[] {
+  const { steps } = items[0]!.block;
+  const run = steps.slice(steps.indexOf(stepOf(items[0]!)), steps.indexOf(stepOf(items.at(-1)!)) + 1);
+  return run.map((step) => items.find((one) => stepOf(one) === step) ?? step);
 }
 
 interface CommentPlace {
@@ -203,55 +195,68 @@ interface CommentPlace {
   note?: FormattedText[];
 }
 
-/** Commented words that were moved away, and what is in their new place, if that is certain. */
-interface MovedWords {
-  from: TextStep[];
-  to?: TextStep[];
-}
-
 /** Finds where in the sub doc a comment goes. That is several places only if its words were moved to several. */
-function findPlaces(covered: Located[], history: Located[], at: Located, steps: Located[]): CommentPlace[] {
-  const texts = covered.filter(isText);
+function findPlaces(covered: Located[], history: Located[], at: Located, moves: Moves, isFollowed = false): CommentPlace[] {
+  const items = covered.filter(isItem);
+  const texts = items.filter(isText);
   const kept = texts.filter(({ isGone }) => !isGone);
   const isEdited = texts.some(({ isGone, text }) => isGone && text.trim());
-  const moved = followMoves(texts, steps);
-  const place = (targets: Target[], here?: MovedWords): CommentPlace[] => (targets.length > 0 ? [{ targets, note: noteAbout(history, moved, here) }] : []);
+  const place = (targets: Target[], had = history): CommentPlace[] => (targets.length > 0 ? [{ targets, note: noteAbout(had, moves) }] : []);
   if (hasWord(textOf(kept)) || (!isEdited && textOf(kept).trim())) return place(onWords(kept));
 
-  const followed = moved.filter(({ to }) => to);
+  const followed = isFollowed ? [] : followMoves(covered, moves).filter(({ places }) => places.length === 1).map(({ from, places }) => ({ from, run: runOf(places[0]!) }));
   if (followed.length > 0) {
-    const left = ({ to }: MovedWords) => to!.filter(({ isGone }) => !isGone);
-    const alive = followed.filter((one) => hasWord(textOf(left(one))));
-    if (alive.length === 0) return place(beside(followed[0]!.to!, followed[0]!.to![0]!), followed[0]);
-    const seen = new Set<string>();
-    return alive.flatMap((one) => {
-      const targets = onWords(left(one)).filter(({ footnote, on }) => !seen.has(`${on} ${footnote}`));
-      for (const { footnote, on } of targets) seen.add(`${on} ${footnote}`);
-      return place(targets, one);
-    });
+    const left = (run: Located[]) => run.filter(isText).filter(({ isGone }) => !isGone);
+    const alive = followed.filter(({ run }) => hasWord(textOf(left(run))));
+    if (alive.length === 0) {
+      const [{ from, run }] = followed as [(typeof followed)[number]];
+      return findPlaces(run, splice(history, from, run), run[0]!, moves, true);
+    }
+    // Parts that are in the same ATL or BTL again have one comment.
+    const together = new Map<string, typeof followed>();
+    for (const one of alive) {
+      const key = onWords(left(one.run)).map(({ on, footnote }) => `${on} ${footnote}`).join();
+      if (key) together.set(key, [...(together.get(key) ?? []), one]);
+    }
+    return [...together.values()].flatMap((parts) =>
+      place(onWords(parts.flatMap(({ run }) => left(run)).sort((a, b) => a.at - b.at)), parts.reduce((had, { from, run }) => splice(had, from, run), history)),
+    );
   }
-  if (!isEdited) {
-    const marks = covered.filter((step) => step.kind === "mark" && !step.custom);
-    const shown = marks.flatMap((mark) => mark.block.atls.filter((_, i) => numberedMarks(mark.block)[i] === mark));
-    // The entry doesn't show the mark, so the comment is on everything the mark is attached to.
-    if (marks.length > 0) return place(shown.map(wholeAtl));
-    const unshown = covered.find((step) => step.kind === "unshown" || step.kind === "mark");
-    if (unshown) return place(allAround(unshown));
-  }
-  return place(beside(texts, texts[0] ?? at));
+  if (isEdited) return place(beside(texts, texts[0]!));
+  const marks = items.filter((step) => step.kind === "mark" && !step.custom);
+  // The entry doesn't show the mark, so the comment is on everything the mark is attached to.
+  if (marks.length > 0) return place(marks.flatMap((mark) => mark.block.atls.filter((_, i) => numberedMarks(mark.block)[i] === mark)).map(wholeAtl));
+  const unshown = items.find((step) => !isText(step));
+  // Nobody can tell where something went that was moved away without a certain new place.
+  if (items.some(({ edit }) => edit === "movedAway")) return [];
+  const thing = unshown ?? texts[0] ?? at;
+  const { note } = thing.block;
+  if (!note) return place(atlsWith(thing).map((one) => (unshown ? wholeAtl(one) : besideIn(one, thing))));
+  if (!unshown) return place(beside(texts, thing));
+  return place(note.footnote === undefined ? [] : [{ footnote: note.footnote, on: "BTL", ...whole(note.btl.end - note.btl.start) }]);
 }
 
 const wholeAtl = ({ footnote, atl }: CitedParagraph["atls"][number]): Target => ({ footnote, on: "ATL", ...whole(atl.end - atl.start) });
 
-/** The whole ATL or BTL that has something the sub doc doesn't show. */
-function allAround(unshown: Located): Target[] {
-  const { note } = unshown.block;
-  if (!note) return atlsAround([], unshown).map(wholeAtl);
-  return note.footnote === undefined ? [] : [{ footnote: note.footnote, on: "BTL", ...whole(note.btl.end - note.btl.start) }];
-}
-
 /** The marks of a paragraph that its ATLs belong to, in the same order. */
 const numberedMarks = ({ steps }: Block) => steps.filter((step) => step.kind === "mark" && !step.custom && !step.isGone);
+
+/**
+ * The ATLs that a place without words is inside. It has to have words of the ATL on both sides, or its mark after it. At the edge of
+ * an ATL it could as well belong to the sentence beside it.
+ */
+function atlsWith(at: Located): CitedParagraph["atls"] {
+  const { steps, atls } = at.block;
+  const index = steps.indexOf(at);
+  const marks = numberedMarks(at.block);
+  const wordAt = (step: TextStep, found: number) => atls.filter(({ atl }) => atl.start <= step.at + found && step.at + found < atl.end);
+  const before = steps.slice(0, index).filter(isText).filter(({ isGone, text }) => !isGone && hasWord(text)).at(-1);
+  const after = steps.slice(index).find((step): step is Item => !step.isGone && (isText(step) ? hasWord(step.text) : marks.includes(step)));
+  if (!before || !after) return [];
+  const last = before.text.search(/[\p{L}\p{N}][^\p{L}\p{N}]*$/u);
+  const next = isText(after) ? wordAt(after, after.text.search(/[\p{L}\p{N}]/u)) : atls.slice(marks.indexOf(after)).slice(0, 1);
+  return wordAt(before, last).filter(({ atl }) => next.some((one) => one.atl.start === atl.start && one.atl.end === atl.end));
+}
 
 /** Attaches a comment to words that are still there, if they are all in one ATL or BTL. Marks in a row share an ATL. */
 function onWords(kept: TextStep[]): Target[] {
@@ -279,8 +284,10 @@ function beside(gone: TextStep[], at: Located): Target[] {
     const { footnote, btl } = block.note;
     return footnote === undefined ? [] : [{ footnote, on: "BTL", ...nearestWord(block.text.slice(btl.start, btl.end), at.at - btl.start) }];
   }
-  return atlsAround(gone, at).map(({ footnote, atl }) => ({ footnote, on: "ATL", ...nearestWord(block.text.slice(atl.start, atl.end), at.at - atl.start) }));
+  return atlsAround(gone, at).map((one) => besideIn(one, at));
 }
+
+const besideIn = ({ footnote, atl }: CitedParagraph["atls"][number], { at, block }: Located): Target => ({ footnote, on: "ATL", ...nearestWord(block.text.slice(atl.start, atl.end), at - atl.start) });
 
 function nearestWord(text: string, at: number): Span {
   const words = Array.from(text.matchAll(/[\p{L}\p{N}](?:[^\s—–]*[\p{L}\p{N}])?/gu), ({ index, 0: word }) => ({ start: index, end: index + word.length }));
@@ -309,25 +316,21 @@ function atlsAround(gone: TextStep[], at: Located): CitedParagraph["atls"] {
   }
 
   const sentence = findSentences(before.text, before.marks.map(({ offset }) => offset)).find(({ end }) => end > before.words.start);
-  const isLeft = before.kept.some(({ start, end }) => sentence && start < sentence.end && sentence.start < end && hasWord(before.text.slice(Math.max(start, sentence.start), Math.min(end, sentence.end))));
-  if (!isLeft) return [];
-  const next = marks.findIndex((mark) => block.steps.indexOf(mark) > block.steps.indexOf(at));
-  const spaces = /^\s*/.exec(block.text.slice(at.at))![0].length;
-  const limit = marks[next]?.at ?? Infinity;
-  const from = Math.min(at.at + spaces, limit);
-  const nextAtl = block.atls[next]?.atl;
-  const isInNext = from === limit && nextAtl !== undefined && nextAtl.start <= from;
-  return block.atls.filter(({ atl }) => (isInNext ? atl.start === nextAtl!.start && atl.end === nextAtl!.end : atl.start <= from && from < atl.end));
+  if (!sentence) return [];
+  // The next word that is left of its sentence, or the one before, shows which ATL has the rest now.
+  const words = before.kept.flatMap(({ start, step }) => Array.from(step.text.matchAll(/[\p{L}\p{N}]/gu), ({ index }) => ({ was: start + index, now: step.at + index }))).filter(({ was }) => sentence.start <= was && was < sentence.end);
+  const near = words.find(({ was }) => was >= before.words.start) ?? words.at(-1);
+  return near ? block.atls.filter(({ atl }) => atl.start <= near.now && near.now < atl.end) : [];
 }
 
 /** The paragraph that something was in before the tracked changes. Text that was inserted and then deleted counts too. */
-function paragraphBefore({ steps }: Block, at: Located, gone: TextStep[]): { text: string; marks: { offset: number; step: Located }[]; words: Span; kept: Span[] } {
+function paragraphBefore({ steps }: Block, at: Located, gone: TextStep[]): { text: string; marks: { offset: number; step: Located }[]; words: Span; kept: { start: number; step: TextStep }[] } {
   const index = steps.indexOf(at);
   const start = steps.slice(0, index).map(({ kind }) => kind).lastIndexOf("break") + 1;
   const length = steps.slice(start).findIndex(({ kind }, i) => kind === "break" && start + i >= index);
   let text = "";
   const marks: { offset: number; step: Located }[] = [];
-  const kept: Span[] = [];
+  const kept: { start: number; step: TextStep }[] = [];
   let position = 0;
   let first: number | undefined;
   let last = 0;
@@ -338,7 +341,7 @@ function paragraphBefore({ steps }: Block, at: Located, gone: TextStep[]): { tex
     if (!isText(step)) continue;
     const from = text.length;
     text += step.text.replaceAll("\n", " ");
-    if (!step.isGone) kept.push({ start: from, end: text.length });
+    if (!step.isGone) kept.push({ start: from, step });
     if (gone.includes(step) && step.text.trim()) {
       first ??= from + step.text.length - step.text.trimStart().length;
       last = from + step.text.trimEnd().length;
@@ -349,51 +352,68 @@ function paragraphBefore({ steps }: Block, at: Located, gone: TextStep[]): { tex
   return { text, marks, words: wordsIn(text, { start: first, end: last }) ?? { start: first, end: last }, kept };
 }
 
-/** Finds the new place of the words that were moved away, one move at a time. */
-function followMoves(texts: TextStep[], steps: Located[]): MovedWords[] {
-  if (!texts.some(({ edit }) => edit === "movedAway")) return [];
-  const pieces = steps.filter(isText);
-  const newPlaces = movesIn(pieces, true);
-  return movesIn(pieces, false).flatMap((old): MovedWords[] => {
-    const from = texts.filter((step) => old.includes(step));
-    const wanted = textOf(from);
+/** All the text and other things of each move, without what was changed there since. */
+interface Moves {
+  old: Item[][];
+  current: Item[][];
+}
+
+interface Followed {
+  from: Item[];
+  /** Where they can be now. It is only certain if there is one. */
+  places: Item[][];
+}
+
+/** The one answer to where something that was moved is now. */
+function followMoves(covered: Located[], { old, current }: Moves): Followed[] {
+  const items = covered.filter(isItem);
+  return old.flatMap((move): Followed[] => {
+    const from = items.filter((one) => move.includes(one));
+    const wanted = contentOf(from);
     if (!wanted.trim()) return [];
     const { name } = from[0]!.move!;
-    const start = textOf(old.slice(0, old.indexOf(from[0]!))).length;
-    const places = newPlaces.filter(([one]) => one!.move!.name === name);
-    const same = places.filter((one) => textOf(one) === textOf(old));
-    if (same.length === 1) return [{ from, to: cut(same[0]!, start, start + wanted.length) }];
-    // Someone changed the text after moving it. The words have to be there once, or it isn't certain which ones they are.
-    const found = name ? places.flatMap((one) => [...textOf(one).matchAll(literally(wanted.trim()))].map(({ index }) => cut(one, index, index + wanted.trim().length))) : [];
-    return [{ from, to: found.length === 1 ? found[0] : undefined }];
+    const isSame = (one: Item[]) => one[0]!.move!.name === name && contentOf(one) === contentOf(move);
+    const same = current.filter(isSame);
+    const start = contentOf(move.slice(0, move.indexOf(from[0]!))).length;
+    if (same.length === 1 && old.filter(isSame).length === 1) return [{ from, places: [cut(same[0]!, start, start + wanted.length)] }];
+    // Someone changed the text after moving it.
+    const words = wanted.trim();
+    const named = name ? current.filter(([one]) => one!.move!.name === name) : [];
+    return [{ from, places: named.flatMap((one) => [...contentOf(one).matchAll(literally(words))].map(({ index }) => cut(one, index, index + words.length))) }];
   });
 }
 
 const literally = (text: string) => new RegExp(text.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"), "gu");
 
-/** The text of each move, in its old or its new place, without what was changed there since. */
-function movesIn(pieces: TextStep[], isNewPlace: boolean): TextStep[][] {
-  const moves: TextStep[][] = [];
-  let previous = -2;
-  pieces.forEach((step, i) => {
-    if (step.move?.isNewPlace !== isNewPlace || step.edit === (isNewPlace ? "inserted" : "deleted")) return;
-    // Without a name, only text that is stored together is one move.
-    const same = step.move.name ? moves.find(([one]) => one!.move!.name === step.move!.name) : previous === i - 1 && !moves.at(-1)?.[0]!.move!.name ? moves.at(-1) : undefined;
-    if (same) same.push(step);
-    else moves.push([step]);
-    previous = i;
-  });
-  return moves;
+function readMoves(steps: Located[]): Moves {
+  const items = steps.filter(isItem);
+  const movesIn = (isNewPlace: boolean) => {
+    const moves: Item[][] = [];
+    let previous = -2;
+    items.forEach((step, i) => {
+      if (step.move?.isNewPlace !== isNewPlace || step.edit === (isNewPlace ? "inserted" : "deleted")) return;
+      // Without a name, only what is stored together is one move.
+      const same = step.move.name ? moves.find(([one]) => one!.move!.name === step.move!.name) : previous === i - 1 && !moves.at(-1)?.[0]!.move!.name ? moves.at(-1) : undefined;
+      if (same) same.push(step);
+      else moves.push([step]);
+      previous = i;
+    });
+    return moves;
+  };
+  return { old: movesIn(false), current: movesIn(true) };
 }
 
-/** Cuts pieces of text to a part of what they say together. */
-function cut(pieces: TextStep[], start: number, end: number): TextStep[] {
+/** Cuts items to a part of what they say together. */
+function cut(items: Item[], start: number, end: number): Item[] {
   let at = 0;
-  return pieces.flatMap((step) => {
-    const [from, to] = [Math.max(0, start - at), Math.min(step.text.length, end - at)];
-    at += step.text.length;
+  return items.flatMap((step): Item[] => {
+    const length = contentOf([step]).length;
+    const [from, to] = [Math.max(0, start - at), Math.min(length, end - at)];
+    at += length;
+    if (from >= to) return [];
+    if (!isText(step) || to - from === length) return [step];
     // What is gone takes up no room.
-    return from < to ? [from === 0 && to === step.text.length ? step : { ...step, text: step.text.slice(from, to), at: step.isGone ? step.at : step.at + from }] : [];
+    return [{ ...step, text: step.text.slice(from, to), at: step.isGone ? step.at : step.at + from, cutFrom: step }];
   });
 }
 
@@ -416,8 +436,8 @@ interface NotePiece {
 }
 
 /** Says what the article had, if tracked changes made any difference to the commented words. */
-function noteAbout(covered: Located[], moved: MovedWords[], here: MovedWords | undefined): FormattedText[] | undefined {
-  const pieces = piecesOf(covered, moved, here);
+function noteAbout(covered: Located[], moves: Moves): FormattedText[] | undefined {
+  const pieces = piecesOf(covered, moves);
   const without = (isLeftOut: (format?: Format) => unknown) => oneLine(pieces.map(({ text, format }) => (isLeftOut(format) ? "" : text)).join(""));
   const isChanged = pieces.some(({ text, change }) => change && text.trim()) || without((format) => format?.strikethrough) !== without((format) => format?.underline);
   if (!isChanged) return undefined;
@@ -439,23 +459,23 @@ function noteAbout(covered: Located[], moved: MovedWords[], here: MovedWords | u
 }
 
 /** The commented text with what was done to each piece. Words that the comment follows are as they are in their new place. */
-function piecesOf(covered: Located[], moved: MovedWords[], here: MovedWords | undefined): NotePiece[] {
+function piecesOf(covered: Located[], moves: Moves): NotePiece[] {
   const pieces: NotePiece[] = [];
   const add = (text: string, change?: NotePiece["change"], format?: Format) => {
     const last = pieces.at(-1);
     if (last && last.change === change && last.format === format) last.text += text;
     else pieces.push({ text, change, format });
   };
-  const isWithin = ({ move }: Located) => [true, false].every((isNewPlace) => covered.some((one) => isText(one) && one.move?.name === move?.name && one.move?.isNewPlace === isNewPlace));
+  const followed = followMoves(covered, moves);
+  const isHere = (to: Item[]) => to.every((one) => covered.some((step) => stepOf(step as Item) === stepOf(one)));
   for (const step of covered) {
     if (step.kind === "break") add(" ");
     if (!isText(step)) continue;
     const text = step.text.replaceAll("\n", " ");
-    const words = step.edit === "movedAway" ? moved.find(({ from }) => from.includes(step)) : undefined;
-    if (words && words === here) {
-      if (step === words.from[0]) for (const one of words.to!) add(one.text.replaceAll("\n", " "), one.isGone ? "movedThenDeleted" : "movedHere", MARKED[one.isGone ? "deleted" : "movedHere"]);
-    } else if ((step.edit === "movedAway" || step.edit === "movedHere") && isWithin(step)) add(text, "movedWithin", MARKED[step.edit]);
-    else if (words?.to?.every(({ isGone }) => isGone)) add(text, "movedThenDeleted", GONE);
+    const move = followed.find(({ from, places }) => from.includes(step) || places.flat().some((one) => stepOf(one) === stepOf(step)));
+    if (step.edit === "deleted" && step.move?.isNewPlace) add(text, "movedThenDeleted", GONE);
+    else if ((step.edit === "movedAway" || step.edit === "movedHere") && move?.places.some(isHere)) add(text, "movedWithin", MARKED[step.edit]);
+    else if (step.edit === "movedAway" && move && move.places.length > 0 && move.places.flat().every(({ isGone }) => isGone)) add(text, "movedThenDeleted", GONE);
     else add(text, step.edit, step.edit && MARKED[step.edit]);
   }
   return pieces;

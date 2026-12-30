@@ -28,11 +28,11 @@ version 0.8.0 don't have this, so they can't be used for later rounds.
 Tracked changes are read as if they were all accepted, including the footnote numbers.
 
 Article comments on an ATL or a BTL are copied into the entry as Word comments on the same words, with their authors, dates,
-replies and resolved status. One on a footnote's mark, or on something else that
-the sub doc doesn't show, goes on the whole ATL. If a tracked change deleted all the commented
-words, the comment goes on the next word, and if they were moved, it follows them. A second comment, from "sub-doc-tool", then
-shows what the article had. Article comments anywhere else, such as on several footnotes or on text without one, aren't copied yet. The
-page lists them after it makes the sub doc.
+replies and resolved status. One on a footnote's mark goes on the
+whole ATL, and one on something else that the sub doc doesn't show, such as hidden text, goes on the whole ATL or BTL it is in. If
+a tracked change deleted all the commented words, the comment goes on the next word of their sentence, and if they were moved, it
+follows them. A second comment, from "sub-doc-tool", then shows what the article had. Article comments anywhere
+else, such as on several footnotes or on text without one, aren't copied yet. The page lists them after it makes the sub doc.
 
 ## Later rounds
 
