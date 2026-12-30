@@ -22,6 +22,9 @@ export const JOBS: Job[] = ["CC", "QC"];
 export const toSignOff = (round: number, job: Job, people: string[]): SignOff[] =>
   (people.length > 0 ? people : [""]).map((name) => ({ round: String(round), job, name, date: "" }));
 
+/** The sign-offs that the tool wrote in a source's row: its own, or a blank one for each person assigned. */
+export const writtenSignOffs = ({ cc, qc, signOffs }: { cc: string[]; qc: string[]; signOffs?: SignOff[] }, round: number): SignOff[] => signOffs ?? [...toSignOff(round, "CC", cc), ...toSignOff(round, "QC", qc)];
+
 const YEAR = "(?:\\d{4}|['’]?\\d{2})";
 const MONTH = "(?:0?[1-9]|1[0-2])";
 const DAY = "(?:0?[1-9]|[12]\\d|3[01])";
@@ -40,6 +43,22 @@ const DATES = [
 
 /** Finished work has a name and a date. Anything more than a date can mean that it isn't done, such as "by Oct 15". */
 export const isDone = ({ name, date }: SignOff) => name !== "" && DATES.some((form) => form.test(date));
+
+/** What the tool adds to a date that it can't trust, so that it never counts as done in a later round either. */
+export const UPDATED = "(from a date that Word kept updating)";
+export const STRUCK_OUT = "(struck out)";
+
+/** Starts the line above a table of sign-offs that someone pasted in a row. The next round knows the table by it. */
+export const NOT_COUNTED = "These sign-offs don't count";
+
+/** Why a sign-off with a date isn't finished, in words for the lead. */
+export function whyNotDone(signOff: SignOff): string | undefined {
+  const { date } = signOff;
+  if (!date || isDone(signOff)) return undefined;
+  if (date.endsWith(UPDATED)) return "the date updates itself";
+  if (date.endsWith(STRUCK_OUT)) return "the date is crossed out";
+  return isDone({ ...signOff, name: "Anyone" }) ? "there is no name" : `“${date}” isn't a date the tool can read`;
+}
 
 /** The sign-offs of a job from the last time that it was asked for. */
 export function lastAsked(signOffs: SignOff[], job: Job): SignOff[] {

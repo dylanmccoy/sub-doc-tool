@@ -98,6 +98,40 @@ test("finished sign-offs never go to a source that nobody signed for", () => {
   expect(datesOf(replaced)).toEqual(["2 CC, 2 QC", "1 CC Oct 6, 2026, 1 QC Oct 6, 2026"]);
 });
 
+test.describe("finished sign-offs of an earlier round don't go to another source when nobody has started on the last round's", () => {
+  /** Of each row: its part of the BTL, if it has another one, and its sign-offs, such as "1 CC Ana". */
+  const linesOf = (subDoc: Uint8Array) =>
+    sourcesOf(subDoc).map((source) => [Object.keys(source.fields).some((name) => name.startsWith("Old")) ? "old" : "now", source.signOffs.map(({ round, job, who }) => `${round} ${job}${who === "Ana" ? " Ana" : ""}`).join(", ")].join(": "));
+  const DONE = "1 CC Ana, 1 QC Ana";
+  const NAMED = [["Reed, Wax 8 (1806)", "Reed, Wax 800 (1806)", "Reed, Wax 90 (1806)"], ["Hale, Ice 9 (1807)", "Hale, Ice 900 (1807)", "Hale, Ice 90 (1807)"]];
+  /** One source, or two that the same person finished on the same day. */
+  for (const some of [NAMED.slice(0, 1), NAMED]) {
+    const btl = (i: number) => `See ${some.map((one) => one[i]).join("; ")}.`;
+    const all = (line: string) => some.map(() => line);
+    const signed = (subDoc: Uint8Array) => editRows(subDoc, sign("Ana", "Oct 6, 2026"));
+
+    test(`the sentence changed, and then the BTL, with ${some.length} in it`, () => {
+      const second = next(signed(round1(`Wax melts. | ${btl(0)}`)), `Wax melts fast. | ${btl(0)}`).subDoc;
+      expect(linesOf(second)).toEqual(all(`now: ${DONE}, 2 CC, 2 QC`));
+      const third = next(second, `Wax melts fast. | ${btl(1)}`);
+      expect(linesOf(third.subDoc)).toEqual([...all("now: 2 CC, 2 QC"), ...all(`old: ${DONE}`)]);
+      expect(linesOf(next(third.subDoc, `Wax melts fast. | ${btl(2)}`).subDoc)).toEqual([...all("now: 2 CC, 2 QC"), ...all(`old: ${DONE}`)]);
+    });
+
+    test(`someone placed them, and then the BTL changed again, with ${some.length} in it`, () => {
+      const second = next(signed(round1(`Wax melts. | ${btl(0)}`)), `Wax melts. | ${btl(1)}`).subDoc;
+      expect(linesOf(second)).toEqual([...all("now: 2 CC, 2 QC"), ...all(`old: ${DONE}`)]);
+      const LINE = /<w:tr>(?:(?!<w:tr>).)*?Ana(?:(?!<w:tr>).)*?<\/w:tr>/gs;
+      const lines: string[] = [];
+      const cut = editRows(second, (row) => row.replace(LINE, (line) => (lines.push(line.replace(/<w:bookmark(?:Start|End)[^>]*>/g, "")), "")));
+      const placed = editRows(cut, (row, i) => (i < some.length ? row.replace(/(?=<\/w:tbl>)/, () => lines.slice(i * 2, i * 2 + 2).join("")) : row));
+      const third = next(placed, `Wax melts. | ${btl(2)}`);
+      expect(linesOf(third.subDoc)).toEqual([...all("now: 2 CC, 2 QC"), ...all(`old: ${DONE}`)]);
+      expect(third.warnings).toEqual([]);
+    });
+  }
+});
+
 test("sourcing that someone moved to the right row stays there in every later round", () => {
   const TITLE = "Carl Moss, Wax and Tar 7 (1805)";
   const second = next(editRow(round1(lamps(`See ${DOE}; ${MOSS}.`)), 1, prove("MOSS")), lamps(`See ${DOE}; ${TITLE}.`)).subDoc;

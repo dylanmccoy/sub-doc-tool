@@ -106,7 +106,7 @@ test("names and dates that people filled in follow each source, and finished wor
   worked = sign(worked, 4, "Ana Lark", "Oct 6, 2026");
   worked = sign(worked, 6, "Flo Hart", "soon");
   const { subDoc, warnings } = next(worked, WAX, LAMPS, OILS);
-  expect(warnings).toEqual([]);
+  expect(warnings).toEqual(["These sign-offs have a date but count as unfinished: FN 3 (CC: “soon” isn't a date the tool can read). They are kept as they are."]);
   expect(signOffs(subDoc)).toEqual([
     ["FN 1 (was 3)", ["1 CC Flo Hart: soon", "1 QC Cy Fenn"]],
     ["FN 2 (was 1)", ["1 CC Di Reed: Oct 6, 2026", "1 QC Ben Moss"], ["1 CC Ana Lark", "1 QC Eli Voss"]],
@@ -273,12 +273,11 @@ test("the sub doc says what isn't supported yet, and where the proof of an edite
 
 test.describe("when it isn't certain which source a sign-off belongs to, the lead is told where to look", () => {
   const rowsOf = (xml: string) => [...xml.matchAll(/<w:tr><w:trPr><w:cantSplit\/><\/w:trPr>.*?NoProof.*?<\/w:tr>/gs)].map(([row]) => row);
-  const warning = (...where: string[]) => [expect.stringMatching(new RegExp(`some may be missing or out of date: ${where.join(", ")}\\.$`))];
   const signed = () => sign(round1(), 0, "Di Reed", "Oct 6, 2026");
 
   test("a row was deleted", () => {
     const { subDoc, warnings } = next(editEntries(signed(), (xml) => xml.replace(rowsOf(xml)[0]!, "")), LAMPS, OILS, WAX, ICE);
-    expect(warnings).toEqual(warning("FN 1"));
+    expect(warnings).toEqual([expect.stringMatching(/^The rows of these sources are gone: FN 1 \(BTL part 1 of 2\)\. /)]);
     expect(signOffs(subDoc)[0]).toEqual(["FN 1", ["1 CC Ana Lark", "1 QC Ben Moss"], ["1 CC Ana Lark", "1 QC Ben Moss"]]);
   });
 
@@ -292,7 +291,7 @@ test.describe("when it isn't certain which source a sign-off belongs to, the lea
 
   test("the line of one job was deleted", () => {
     const { subDoc, warnings } = next(editEntries(round1(), (xml) => xml.replace(/<w:tr>(?:(?!<w:tr>).)*?>QC<.*?<\/w:tr>/s, "")), LAMPS, OILS, WAX, ICE);
-    expect(warnings).toEqual(warning("FN 1"));
+    expect(warnings).toEqual([expect.stringMatching(/^These .* no longer in their sources' rows\. FN 1 \(BTL part 1 of 2\): QC of round 1 by Ben Moss\. The new/)]);
     expect(signOffs(subDoc)[0]![1]).toEqual(["1 CC Ana Lark", "1 QC Ben Moss"]);
   });
 });
@@ -327,7 +326,7 @@ test.describe("custom field text is carried over, or the lead is told where to l
     const second = next(typed(), OILS, ICE).subDoc;
     expect(topic(second)).toEqual(["Oil prices"]);
     const { warnings } = next(editEntries(second, (xml) => xml.replace(/_sd_f1_s1/, "gone").replace(/<w:tag w:val="sd:f1\.s1"\/>/, "")), OILS, ICE, WAX);
-    expect(warnings).toEqual([expect.stringMatching(/some may be missing or out of date: FN 1\.$/)]);
+    expect(warnings).toEqual([expect.stringMatching(/^The tool can't tell which row .*: FN 1\. /)]);
   });
 });
 
@@ -410,8 +409,11 @@ test("a sub doc that people edited in desktop Word can start a new round", () =>
   const { subDoc, warnings } = next(previousSubDoc, ...footnotes.map(({ atl, btl }) => `${atl} (all of it). | ${btl}`).reverse());
   // "Supra note 1" and "Id." have the same words, but the footnotes they refer to changed places.
   expect(warnings).toEqual([
+    expect.stringMatching(/^The tool can't tell which row .*: FN 3 \(BTL part 3 of 3\), FN 5\. /),
+    expect.stringMatching(/^Screenshots .* missing or were replaced: FN 3 \(BTL part 3 of 3\)\. /),
+    expect.stringMatching(/^Someone changed the ATL, BTL .*: FN 3, FN 6\. /),
+    expect.stringMatching(/^These .* no longer in their sources' rows\. FN 6 \(BTL part 1 of 2\): CC of .* and QC of .*, FN 6 \(BTL part 2 of 2\): CC of .* and QC of /),
     "The BTL of these footnotes changed or may mean another source now, so someone has to move their earlier sourcing to the right source: FN 3 (was 4), FN 5 (was 2).",
-    expect.stringMatching(/some may be missing or out of date: FN 3, FN 5, FN 6\.$/),
   ]);
   const [first] = readBack(subDoc, { hasSourcing: true }).find(({ heading }) => heading.startsWith("FN 6 (was 1)"))!.sources;
   // Its ATL changed.

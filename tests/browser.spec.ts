@@ -57,14 +57,35 @@ test("open from disk, select a draft, download the sub doc, with no network requ
   expect(readdirSync("dist")).toEqual(["sub-doc-tool.html"]);
 });
 
-test("screenshots and notes are in the next round that the page makes", async ({ page }) => {
+test("the lead is told what is damaged before a new round, can cancel or go on, and the screenshots and notes are in it", async ({ page }) => {
   const current = readFileSync("tests/fixtures/worked-in.docx");
   await page.getByLabel("The next round").check();
   await page.getByLabel("Current sub doc (.docx)").setInputFiles("tests/fixtures/worked-in.docx");
   await page.getByLabel("Article draft").setInputFiles(draftFile);
-  const downloading = page.waitForEvent("download");
+  let downloads = 0;
+  page.on("download", () => downloads++);
   await createButton(page).click();
+
+  // Something is wrong with it, so the lead decides first.
+  const goOn = page.getByRole("button", { name: "Create it anyway" });
+  const problem = "The tool can't tell which row belongs to these sources";
+  await expect(messages(page).getByRole("heading")).toHaveText("Check the current sub doc first");
+  await expect(messages(page).getByRole("listitem").first()).toContainText(problem);
+  await expect(createButton(page)).toBeDisabled();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(messages(page)).toHaveText("Canceled. No sub doc was made.");
+  await expect(goOn).toBeHidden();
+  await expect(createButton(page)).toBeFocused();
+  expect(downloads).toBe(0);
+
+  await createButton(page).click();
+  const downloading = page.waitForEvent("download");
+  await goOn.click();
   const subDoc = readFileSync(await (await downloading).path());
+  await expect(messages(page)).toContainText("Round 2 sub doc created");
+  await expect(messages(page)).toContainText(problem);
+  await expect(goOn).toBeHidden();
+  expect(consoleErrors).toEqual([]);
   expect(readPictures(subDoc)).toEqual(readPictures(current));
   expect(readWords(subDoc)).toContain("Notes See p. 4.");
   expect(findDamage(subDoc)).toEqual([]);

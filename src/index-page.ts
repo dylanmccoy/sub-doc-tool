@@ -11,6 +11,8 @@ const about = (round: number) =>
   "Click a footnote number to go to its entry. If a click doesn't work, hold Ctrl, or Command on a Mac, while you click. " +
   `This index is a snapshot. It shows round ${round} as it was when the round was created. It doesn't update as people work, so ` +
   "a sign-off listed here may already be done.";
+/** Finds the round in the words above. */
+export const ROUND_SHOWN = /It shows round (\d+) as it was/;
 const NOT_READY =
   "Don't use this sub doc for real work yet, and keep the earlier sub docs. When this version of the tool isn't certain that a " +
   "footnote was edited, its old version is labeled Deleted and has the sourcing, and its new version is labeled New. When it " +

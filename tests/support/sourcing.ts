@@ -111,6 +111,9 @@ export function findDamage(subDoc: Uint8Array): string[] {
     const anchor = w(link, "anchor");
     if (anchor && !places.has(anchor.toLowerCase())) damage.push(`A link goes to ${anchor}, which isn't there`);
   }
+  for (const holder of ["body", "tc"].flatMap((name) => all(document, name))) {
+    for (const el of Array.from(holder.childNodes as Iterable<Element>)) if (!/^(?:p|tbl|sdt|customXml|tcPr|sectPr|bookmarkStart|bookmarkEnd)$/.test(el.localName!)) damage.push(`${el.nodeName} isn't in a paragraph or a table`);
+  }
   for (const cell of all(document, "tc")) if ((cell.lastChild as Element | null)?.localName !== "p") damage.push("A cell doesn't end with a paragraph");
   for (const name of ["del", "ins", "commentReference", "moveFrom", "moveTo"]) if (all(document, name).length > 0) damage.push(`It still has ${name}`);
 

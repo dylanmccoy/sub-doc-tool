@@ -6,7 +6,7 @@ import { CarriedFile } from "./carried-file";
 import type { Previous } from "./carry-over";
 import type { OtherThread } from "./comment-places";
 import { WrittenComments } from "./comment-writer";
-import { addedRowsOf, hasSourcing, NO_CONTENT, signOffsOf, type AddedRow, type Entry, type EntrySource, type PartOfBtl, type RowContent } from "./entry";
+import { addedRowsOf, hasSourcing, NO_CONTENT, notesOf, signOffsOf, type AddedRow, type Entry, type EntrySource, type PartOfBtl, type RowContent } from "./entry";
 import { BACK_TO_INDEX, CHECK_PROOF, DELETED, deletedPrompt, GAP, HEADING_GAP, headingParts, MISSING_PROOF, NAME_STYLE, NEW_PROOF, NO_PROOF, NOT_CITED, NOTES, NOTHING_TO_PLACE, OTHER_COMMENTS, PROMPTS, SIGN_OFF_HEADER, TO_PLACE, toolFields, UNPLACED, type ToolField } from "./entry-fields";
 import { slice, type FormattedText } from "./formatted-text";
 import { writeIndex } from "./index-page";
@@ -262,6 +262,7 @@ const sourceRecord = ({ cc, qc }: Entry, { id, oldPart, isRemoved, meant, text, 
   cc: signOffs ? namesIn(signOffs, "CC").filter(Boolean) : cc,
   qc: signOffs ? namesIn(signOffs, "QC").filter(Boolean) : qc,
   ...(signOffs && { signOffs }),
+  ...(oldPart && { notes: content ? notesOf(content) : [] }),
   screenshots: [...screenshots.map(({ bytes }) => fingerprint(bytes)), ...(content?.screenshots ?? [])],
 });
 

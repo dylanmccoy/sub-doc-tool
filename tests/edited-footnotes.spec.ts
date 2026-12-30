@@ -129,10 +129,11 @@ test.describe("in later rounds", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  test("a row that someone deleted after placing it doesn't come back", () => {
+  test("a row that someone deleted doesn't come back, and the lead is told what is gone with it", () => {
     const placed = editRow(editRow(second(), 3, () => ""), 2, () => "");
     const { subDoc, warnings } = next(placed, EDITED, OILS, ICE);
-    expect(warnings).toEqual([]);
+    // The second one had nothing that someone had to place, and only names.
+    expect(warnings).toEqual([expect.stringMatching(/^Rows for old parts of a BTL were deleted, .* FN 1 \(Old BTL part 1 of 2, round 1\): notes, CC of round 1 by Ana Lark and QC of round 1 by Ana Lark\. The new/)]);
     expect(sourcesOf(subDoc, "FN 1").map(seen)).toEqual([
       ["BTL part 1 of 2: See Doe, Old Oils 5 (1803);", "2 CC -, 2 QC -", "", "No proof yet"],
       ["BTL part 2 of 2: Roe, New Wicks 6 (1804).", "2 CC -, 2 QC -", "", "No proof yet"],
