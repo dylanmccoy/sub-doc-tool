@@ -450,8 +450,7 @@ function citedAround(gone: TextStep[], at: Located): { one: CitedText; field?: S
 }
 
 /**
- * The paragraph that something was in. For old words, that is what it had before the tracked changes, with what was inserted and then
- * deleted. Added words were never there without the words that were added around them, so for them it is all the text.
+ * The paragraph that something was in. For old words, that is what it had before the tracked changes. Added words were never there without the words that were added around them, so for them it is all the text.
  */
 function paragraphBefore({ steps }: Block, at: Located, gone: TextStep[]): { text: string; marks: { offset: number; step: Located }[]; words: Span; kept: { start: number; step: TextStep }[] } {
   const index = steps.indexOf(at);
@@ -466,7 +465,7 @@ function paragraphBefore({ steps }: Block, at: Located, gone: TextStep[]): { tex
   let last = 0;
   for (const step of steps.slice(start, length < 0 ? undefined : start + length)) {
     if (step === at) position = text.length;
-    if (!isInAdded && !step.isGone && isAdded(step)) continue;
+    if (!isInAdded && isAdded(step)) continue;
     if (step.kind === "mark" && !step.custom) marks.push({ offset: text.length, step });
     if (!isText(step)) continue;
     const from = text.length;
@@ -641,7 +640,11 @@ function noteOnRest(covered: Located[], changes?: FormattedText[]): FormattedTex
 function shorten({ text, formats }: FormattedText, longest = 400): FormattedText {
   if (text.length <= longest) return { text, formats };
   const between = " … ";
-  const [first, last] = [Math.floor(longest / 2), text.length - Math.floor(longest / 3)];
+  // It is cut between words, unless there is only one very long one.
+  const start = text.slice(0, longest / 2).search(/\s\S*$/);
+  const end = text.slice(-longest / 3).search(/\s\S/);
+  const first = start > 0 ? start : Math.floor(longest / 2);
+  const last = text.length - Math.floor(longest / 3) + (end >= 0 ? end + 1 : 0);
   const move = first + between.length - last;
   return {
     text: text.slice(0, first) + between + text.slice(last),

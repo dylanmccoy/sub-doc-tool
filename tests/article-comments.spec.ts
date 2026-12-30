@@ -373,6 +373,7 @@ test("a comment on a deleted word of text that was added is in the entry that ha
     ["the whole added sentence before its footnote", p(wax, on(1, addedThenCut(" Lamps glow.")), add(fn(2)), oil), ["FN 2 ATL: Wax melts."]],
     ["the whole old sentence before its footnote", p(wax, on(1, tracked("del", gone(" Lamps glow."))), fn(2), oil), ["FN 2 ATL: Wax melts."]],
     ["the whole old sentence before two footnotes", p(wax, on(1, tracked("del", gone(" Lamps glow."))), fn(2), fn(4), oil), ["FN 2 ATL: Wax melts.", "FN 3 ATL: Wax melts."]],
+    ["old words of a sentence without a footnote, before an added one that lost a word", p(wax, t(" Lamps "), on(1, tracked("del", gone("often "))), t("glow."), add(t(" ")), addedThenCut("Dim "), add(t("Wicks last."), fn(2)), oil), ["Deleted in the article: “often”"]],
     ["an old sentence replaced before its footnote", p(wax, on(1, tracked("del", gone(" Lamps glow."))), add(t(" Wicks last.")), fn(2), oil), ["FN 2 ATL: Wicks"]],
     ["beside an old word that is deleted too", p(wax, on(1, tracked("del", gone(" Dim")), addedThenCut(" Bright")), add(t(" Lamps glow.")), fn(2), oil), ["FN 2 ATL: Lamps"]],
   ];
@@ -840,6 +841,7 @@ test("the tool's notes stay short when a comment is on a long part of the articl
   expect(article).toContain("Lamp number 0 glows. ~~Oil number 0 burns. ~~");
   expect(article).toContain(" … ");
   expect(article!.endsWith('Wax melts."')).toBe(true);
+  expect(article).toMatch(/ … (Lamp|number|\d+|glows\.|~~|Oil|burns\.)/);
   expect(changes!.length).toBeLessThan(600);
   expect(changes).toContain("others");
 });
