@@ -1,6 +1,7 @@
 import { mentionedFootnotes, mentionedNeighbors } from "./cross-references";
 import type { Footnote } from "./draft-reader";
-import { btlLikeness, citesSame, sentenceLikeness, stillCites, withoutPages, wordCount } from "./likeness";
+import { btlLikeness, citesSame, sentenceLikeness, stillCites, tellingLikeness, withoutPages, wordCount, wordsOnlyIn } from "./likeness";
+import { meanSame, Meanings } from "./meaning";
 import { citesItself, FIRST_SIGNAL, PREVIOUS_SOURCE, refersToEarlier } from "./sources";
 
 type Key = (footnote: Footnote) => string;
@@ -30,7 +31,11 @@ export interface Matches {
   matches: Map<number, number>;
   /** The same for footnotes that may be the same, or may not. Each is in no more than one of these pairs. */
   possible: Map<number, number>;
+  /** The matches, by their place in the new round, whose BTL has the same words but may mean another source now, such as "Id." */
+  citesAnother: Set<number>;
 }
+
+const wordsIn = ({ atl, fullSentence }: Footnote) => `${atl} ${fullSentence}`;
 
 /** Finds the footnotes that are the same in both rounds, by their places in each. A wrong match is worse than a missed one. */
 export const matchFootnotes = (before: Footnote[], now: Footnote[]): Matches => new Matcher(before, now).run();
@@ -55,8 +60,8 @@ const SIMILAR = 0.5;
 const NEARLY_SAME = 0.8;
 
 /**
- * A certain match takes two signs that agree, out of what a footnote cites, its sentence and its place. A sign that says nothing,
- * such as the text "Id.", doesn't count, and a better sentence somewhere else tells against a match.
+ * A certain match nearly always takes two signs that agree, out of what a footnote cites, its sentence and its place. A sign
+ * that says nothing, such as the text "Id.", doesn't count, and a better sentence somewhere else tells against a match.
  */
 class Matcher {
   /** The place in the new round of each place in the previous one. */
@@ -72,12 +77,14 @@ class Matcher {
     const rules = [
       () => this.matchUnique(EVERYTHING, (b) => hasWords(this.before[b]!.fullSentence) || standsAlone(this.before[b]!.btl)),
       () => this.matchByPosition(),
-      () => this.matchUnique(BTL_AND_SENTENCE, (b) => hasWords(this.before[b]!.fullSentence)),
+      () => this.matchUnique(BTL_AND_SENTENCE, (b, n) => hasWords(this.before[b]!.fullSentence) && !this.hasExactRival(b, n)),
       () => this.matchUnique(BTL, (b, n) => standsAlone(this.before[b]!.btl) && !this.isRepeated(this.before[b]!) && this.hasSupport(b, n) && !this.hasRival(b, n)),
       () => this.matchEdited(),
     ];
     while (rules.some((rule) => rule()));
-    return { matches: this.found, possible: this.findPossible() };
+    const [meant, means] = [new Meanings(this.before), new Meanings(this.now)];
+    const citesAnother = [...this.found].flatMap(([b, n]) => (this.before[b]!.btl === this.now[n]!.btl && !meanSame(meant.of(b), means.of(n)) ? [n] : []));
+    return { matches: this.found, possible: this.findPossible(), citesAnother: new Set(citesAnother) };
   }
 
   private match(before: number, now: number): void {
@@ -168,12 +175,26 @@ class Matcher {
     return kept.length > 0;
   }
 
+  /** Whether two footnotes are on different words, and one without a match is on exactly the words of either, such as another part of the same sentence. */
+  private hasExactRival(b: number, n: number): boolean {
+    if (this.likeness(b, n).text === 1) return false;
+    return this.freeNow().some((other) => this.likeness(b, other).text === 1) || this.freeBefore().some((other) => this.likeness(other, n).text === 1);
+  }
+
   /** Whether another footnote without a match is nearly as much like one of these two as they are like each other. */
   private hasRival(b: number, n: number): boolean {
     const pair = this.likeness(b, n);
-    // A footnote on exactly the same words can always be a rewritten one, and so can one on a better sentence than an unrelated one.
-    const isRival = (other: Likeness) => other.sum > pair.sum - MARGIN || (other.text === 1 && pair.text < 1) || (pair.text < SIMILAR && other.text >= RELATED && other.text > pair.text);
-    return this.freeNow().some((other) => other !== n && isRival(this.likeness(b, other))) || this.freeBefore().some((other) => other !== b && isRival(this.likeness(other, n)));
+    const [before, now] = [this.before[b]!, this.now[n]!];
+    /** Whether another footnote has as many of a sentence's own words, so that the pair may only have the form of a sentence in common. */
+    const hasBetterSentence = (sentence: Footnote, inPair: Footnote, other: Footnote) => {
+      const [onlyInPair, onlyInOther] = wordsOnlyIn(wordsIn(sentence), wordsIn(inPair), wordsIn(other));
+      return onlyInOther >= onlyInPair;
+    };
+    const isRival = (other: Likeness, isBetter: () => boolean) => other.sum > pair.sum - MARGIN || (pair.text < 1 && (other.text === 1 || (other.text >= RELATED && isBetter())));
+    return (
+      this.freeNow().some((other) => other !== n && isRival(this.likeness(b, other), () => hasBetterSentence(before, now, this.now[other]!))) ||
+      this.freeBefore().some((other) => other !== b && isRival(this.likeness(other, n), () => hasBetterSentence(now, before, this.before[other]!)))
+    );
   }
 
   /** Whether two footnotes would certainly be the same one if no other footnote were like either of them. */
@@ -267,11 +288,12 @@ class Matcher {
   /** Pairs up what is left where a footnote could be an edited version of another one, the most alike first. */
   private findPossible(): Map<number, number> {
     const now = this.freeNow();
-    const pairs = this.freeBefore().flatMap((b) => now.map((n) => ({ b, n, ...this.likeness(b, n) })));
+    const pairs = this.freeBefore().flatMap((b) => now.map((n) => ({ b, n, ...this.likeness(b, n), telling: tellingLikeness(wordsIn(this.before[b]!), wordsIn(this.now[n]!)) })));
     const possible = new Map<number, number>();
     const used = new Set<number>();
-    // A citation alone can have moved to another footnote, so a sentence comes first.
-    const score = ({ text, sum }: Likeness) => (text >= RELATED ? sum + 1 : sum);
+    // Two sentences can have only their form in common, so the telling words count most. A citation can move on its own, so it
+    // only decides between sentences that are about as good.
+    const score = ({ btl, text, telling }: Likeness & { telling: number }) => (text >= RELATED ? 1 + (text + 2 * telling) / 3 + btl / 10 : btl / 2);
     for (const { b, n, btl, text } of pairs.sort((one, other) => score(other) - score(one))) {
       if (possible.has(b) || used.has(n)) continue;
       if (text < RELATED && !(btl >= 0.6 && (citesItself(this.before[b]!.btl) || this.isInSamePlace(b, n)))) continue;

@@ -13,8 +13,8 @@ import type { SubDoc } from "./sub-doc-reader";
 
 /**
  * Makes the entries of the next round from the previous sub doc and the footnotes of the new draft. Sign-offs and sourcing
- * follow their sources. When a BTL changed, its sources start with new rows, and what people did for the old ones stays in the
- * entry for someone to place. Sub doc comments don't follow yet.
+ * follow their sources. When a BTL changed, or may mean another source with the same words, its sources start with new rows, and
+ * what people did for the old ones stays in the entry for someone to place. Sub doc comments don't follow yet.
  */
 export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Entry[]; deletedEarlier: number; round: number; warnings: string[]; previous: Previous } {
   const { record } = subDoc;
@@ -48,7 +48,7 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
       const old = { id, oldPart, text, formats, signOffs, content, added: carryRows(added, false) };
       return isNeeded(old) ? [old] : [];
     });
-  /** Gives a BTL that changed new rows, and keeps the old ones that have anything in them. */
+  /** Gives a BTL that changed, or that may mean another source now, new rows, and keeps the old ones that have anything in them. */
   const replace = (old: RecordedSource[], { btl, formats, sources: now }: Footnote): EntrySource[] => {
     const replaced = currentSources(old).map((source) => ({ source, ...carryOver.contentOf(source) }));
     // Work that nobody has started moves to the new rows, if everyone who has it has it for the whole footnote.
@@ -100,7 +100,7 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
   });
 
   const current = footnotes.map((footnote, i): Entry => {
-    const { change, previous } = compared[i]!;
+    const { change, previous, citesAnother } = compared[i]!;
     const people = { cc: [], qc: [] };
     if (previous === undefined) {
       const sources = footnote.sources.map((source) => ({ ...source, id: newIds.source() }));
@@ -109,7 +109,7 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
     const old = before[previous]!;
     const isChanged = change.label === "Changed";
     const btl = { text: footnote.btl, formats: footnote.formats.btl };
-    const sources = footnote.btl === old.btl ? carryAll(old.sources, divideLike(old.sources, btl), isChanged) : replace(old.sources, footnote);
+    const sources = footnote.btl === old.btl && !citesAnother ? carryAll(old.sources, divideLike(old.sources, btl), isChanged) : replace(old.sources, footnote);
     return { ...footnote, ...carryAround(old, isChanged), id: old.id, change, ...people, sources };
   });
   const deletedEarlier = record.footnotes.filter(isDeleted).map((one) => carryDeleted(one));
@@ -121,7 +121,7 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
   const toPlace = current.filter(({ sources }) => sources.some((source) => source.oldPart && hasSourcing(source))).map((one) => headingParts(one)[0]);
   const warnings = [
     ...wrongFileWarnings(compared.map(({ change }) => change), deleted.length, record.round),
-    ...(toPlace.length > 0 ? [`The BTL of these footnotes changed, so someone has to move their earlier sourcing to the right source: ${toPlace.join(", ")}.`] : []),
+    ...(toPlace.length > 0 ? [`The BTL of these footnotes changed or may mean another source now, so someone has to move their earlier sourcing to the right source: ${toPlace.join(", ")}.`] : []),
     ...carryOver.warnings(),
   ];
   return { entries, deletedEarlier: deletedEarlier.length, round, warnings, previous: carryOver.previous };

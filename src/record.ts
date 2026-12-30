@@ -49,8 +49,8 @@ export interface RecordedSource extends FormattedText {
   /** Stays the same in every round, and no other source in the sub doc has it, even in another footnote. */
   id: string;
   /**
-   * The name of its field in the sub doc, such as "Old BTL part 1 of 2, round 1". The BTL changed after that round, so this
-   * is no longer a part of it, but the entry still has its sourcing. These come after the sources that the BTL has now.
+   * The name of its field in the sub doc, such as "Old BTL part 1 of 2, round 1". The BTL changed after that round, or may mean another
+   * source, so this is no longer a part of it, but the entry still has its sourcing. These come after the sources that the BTL has now.
    */
   oldPart?: string;
   /**

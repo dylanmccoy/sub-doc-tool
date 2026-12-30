@@ -6,7 +6,7 @@ const wordsOf = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N
 export const wordCount = (text: string) => wordsOf(text).length;
 
 /** A text without the numbers of the footnotes it refers to. Those change when a footnote is added somewhere else. */
-function numberless(text: string): string {
+export function numberless(text: string): string {
   let at = 0;
   let left = "";
   for (const { start, end } of findCrossReferences(text)) {
@@ -18,7 +18,13 @@ function numberless(text: string): string {
 
 /** How much of two BTLs is the same, from 0 to 1. The order doesn't count, because sources can change places. */
 export function btlLikeness(a: string, b: string): number {
-  const [some, others] = [a, b].map((text) => wordsOf(numberless(text))) as [string[], string[]];
+  return sharedWords(wordsOf(numberless(a)), wordsOf(numberless(b)));
+}
+
+/** How many of two texts' telling words are the same, from 0 to 1, in any order. Two sentences can have a form in common and little else. */
+export const tellingLikeness = (a: string, b: string) => sharedWords(tellingWords(a), tellingWords(b));
+
+function sharedWords(some: string[], others: string[]): number {
   const left = new Map<string, number>();
   for (const word of others) left.set(word, (left.get(word) ?? 0) + 1);
   let shared = 0;
@@ -67,6 +73,28 @@ export function stillCites(before: string, now: string): boolean {
 export function citesSame(a: string, b: string): boolean {
   const [some, others] = [a, b].map((btl) => numberless(btl).split(";").map((part) => wordsOf(part.trim().replace(FIRST_SIGNAL, "")).join(" ")).sort().join(";"));
   return some === others;
+}
+
+/** Words that any sentence can have. */
+const COMMON_WORDS = new Set("a an and any are as at be been but by for from had has have if in into is it its may no not of on or so such than that the their these this those to under was were which who will with would".split(" "));
+
+const tellingWords = (text: string) => wordsOf(numberless(text)).filter((word) => !COMMON_WORDS.has(word));
+
+/** How many telling words of a sentence each of two others has that the other one doesn't. The form that all three share says nothing. */
+export function wordsOnlyIn(sentence: string, one: string, another: string): [one: number, another: number] {
+  const count = (text: string) => {
+    const counts = new Map<string, number>();
+    for (const word of tellingWords(text)) counts.set(word, (counts.get(word) ?? 0) + 1);
+    return counts;
+  };
+  const [own, inOne, inAnother] = [count(sentence), count(one), count(another)];
+  let [onlyOne, onlyAnother] = [0, 0];
+  for (const [word, times] of own) {
+    const difference = Math.min(times, inOne.get(word) ?? 0) - Math.min(times, inAnother.get(word) ?? 0);
+    onlyOne += Math.max(0, difference);
+    onlyAnother += Math.max(0, -difference);
+  }
+  return [onlyOne, onlyAnother];
 }
 
 /** How much of two sentences is the same, from 0 to 1. Only words in the same order count. */

@@ -13,6 +13,8 @@ export interface Comparison {
     change: Change;
     /** Its place in the previous round, if it was there. */
     previous?: number;
+    /** Whether its BTL has the same words as before but may mean another source now, so that its sourcing may be for the old one. */
+    citesAnother?: boolean;
     /** For a new footnote: the place in the previous round of a deleted one that it may be an edited version of. */
     possible?: number;
   }[];
@@ -25,10 +27,10 @@ export interface Comparison {
  * was edited, it counts as deleted and new, and both reasons name the other one.
  */
 export function compare(before: Footnote[], now: Footnote[], previousRound: number): Comparison {
-  const { matches, possible } = matchFootnotes(before, now);
+  const { matches, possible, citesAnother } = matchFootnotes(before, now);
   const swap = (pairs: Map<number, number>) => new Map([...pairs].map(([b, n]) => [n, b]));
   const [previousOf, possiblePreviousOf] = [swap(matches), swap(possible)];
-  const changes = new Differences(before, now, matches, previousOf);
+  const changes = new Differences(before, now, matches, previousOf, citesAnother);
   const [then, current] = [`round ${previousRound}`, `round ${previousRound + 1}`];
 
   /** Tells whether other footnotes have this text, and whether one of them has no match. */
@@ -39,7 +41,7 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
   return {
     footnotes: now.map(({ btl }, n) => {
       const previous = previousOf.get(n);
-      if (previous !== undefined) return { previous, change: changes.describe(previous, n) };
+      if (previous !== undefined) return { previous, change: changes.describe(previous, n), ...(citesAnother.has(n) && { citesAnother: true }) };
       const maybe = possiblePreviousOf.get(n);
       if (maybe !== undefined) {
         const reason = `Added, moved or edited in ${current}. It may be old footnote ${before[maybe]!.number}, under “${DELETED_TITLE}”`;
@@ -79,6 +81,7 @@ class Differences {
     private readonly now: Footnote[],
     private readonly matches: Map<number, number>,
     previousOf: Map<number, number>,
+    private readonly citesAnother: Set<number>,
   ) {
     /** Whether an "Id." right after the footnote before this one may refer to a different source now. */
     let mayDiffer = false;
@@ -140,6 +143,7 @@ class Differences {
       notes.length > 1 && `Notes ${notes.join(", ")} may be different footnotes now, or cite something else`,
       neighbor && "It mentions the footnotes before or after it, which may be different ones now, or cite something else",
       previousSource && "“Id.” may refer to a different source now",
+      this.citesAnother.has(n) && notes.length === 0 && !neighbor && !previousSource && "The footnote it refers to may cite something else now",
       hasPlaceholder(`${now.btl}\n${now.fullSentence}`) && "It has a symbol, equation, picture or other content that the tool can't compare",
     ].filter((reason) => reason !== false);
     const previousNumber = before.number;

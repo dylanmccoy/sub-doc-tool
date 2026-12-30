@@ -57,7 +57,7 @@ const seen = ({ fields, signOffs, proof }: SeenSource) => {
   ];
 };
 const DONE = "1 CC Ana Lark: Oct 6, 2026, 1 QC Ana Lark: Oct 6, 2026";
-const WARNING = (...where: string[]) => `The BTL of these footnotes changed, so someone has to move their earlier sourcing to the right source: ${where.join(", ")}.`;
+const WARNING = (...where: string[]) => `The BTL of these footnotes changed or may mean another source now, so someone has to move their earlier sourcing to the right source: ${where.join(", ")}.`;
 
 test("when the BTL changed, its sources have new rows, and the earlier sourcing stays in the entry, marked for someone to place", () => {
   const before = editRow(round1(), 0, both(sign("Ana Lark", "Oct 6, 2026"), type("Notes", "Ask Ana"), prove("Page 5 says so")));
@@ -70,7 +70,7 @@ test("when the BTL changed, its sources have new rows, and the earlier sourcing 
     ["BTL part 2 of 2: Roe, Wicks 66 (1804).", "2 CC -, 2 QC -", "", "No proof yet"],
     ["Old BTL part 1 of 2, round 1: See Doe, Oils 5 (1803);", DONE, "Ask Ana", "Someone has to place this / Page 5 says so"],
     // Nobody did anything for this one, but it still shows who has it.
-    ["Old BTL part 2 of 2, round 1: Roe, Wicks 6 (1804).", "1 CC Ana Lark, 1 QC Ben Moss", "", "This row is for an earlier BTL of this footnote"],
+    ["Old BTL part 2 of 2, round 1: Roe, Wicks 6 (1804).", "1 CC Ana Lark, 1 QC Ben Moss", "", "This row is for what this footnote cited in an earlier round"],
   ]);
   expect(sources[0]!.proof[0]).toContain("look first in the rows below that someone has to place");
   expect(sources.map(({ footnote }) => footnote)).toEqual(["FN 2", "FN 2", "FN 2", "FN 2"]);
@@ -120,7 +120,7 @@ test.describe("in later rounds", () => {
       ["BTL part 2 of 2: Roe, Wicks 66 (1804).", "3 CC -, 3 QC -", "", "No proof yet"],
       ["Old BTL part 2 of 2, round 2: Roe, Wicks 66 (1804).", "2 CC Di Reed: Oct 7, 2026, 2 QC Di Reed: Oct 7, 2026", "", "Someone has to place this / Page 66 says so"],
       old,
-      ["Old BTL part 2 of 2, round 1: Roe, Wicks 6 (1804).", "1 CC Ana Lark, 1 QC Ben Moss", "", "This row is for an earlier BTL of this footnote"],
+      ["Old BTL part 2 of 2, round 1: Roe, Wicks 6 (1804).", "1 CC Ana Lark, 1 QC Ben Moss", "", "This row is for what this footnote cited in an earlier round"],
     ]);
     expect(findDamage(subDoc)).toEqual([]);
     const ids = readSubDoc(subDoc).record.footnotes.flatMap(({ sources }) => sources.map(({ id }) => id));
@@ -242,7 +242,7 @@ test("a copy in another entry says what it is about, even if nothing was in the 
   for (const drafts of [[EDITED, OILS], [EDITED, OILS, ICE]]) {
     subDoc = next(subDoc, ...drafts).subDoc;
     expect(sourcesOf(subDoc, "FN 2").at(-1)).toMatchObject({ footnote: "FN 1", fields: { "Old BTL part 1 of 2, round 1": ["See Doe, Oils 5 (1803);"] }, proof: ["Page 5 says so"] });
-    expect(sourcesOf(subDoc, "FN 1").at(-1)!.proof).toEqual(["This row is for an earlier BTL of this footnote. It has nothing that someone has to place."]);
+    expect(sourcesOf(subDoc, "FN 1").at(-1)!.proof).toEqual(["This row is for what this footnote cited in an earlier round. It has nothing that someone has to place."]);
   }
 });
 
@@ -264,8 +264,8 @@ test("the new rows of a footnote that was new point to the rows below that someo
   const second = next(round1(OILS), LAMPS, OILS).subDoc;
   const third = next(editRow(second, 0, prove("Page 5 says so")), EDITED, OILS).subDoc;
   expect(sourcesOf(third, "FN 1").map(({ proof }) => proof[0]!.slice(0, 40))).toEqual([
-    "No proof yet. The BTL changed, so look f",
-    "No proof yet. The BTL changed, so look f",
+    "No proof yet. The BTL changed or may mea",
+    "No proof yet. The BTL changed or may mea",
     "Someone has to place this. It was added ",
   ]);
 });
@@ -315,4 +315,63 @@ test("the sourcing of a full citation doesn't follow it to a new footnote", () =
   expect(sourcesOf(subDoc, "FN 2").map(seen).join()).not.toMatch(/Di Reed|Ask Ana|Page 9/);
   expect(sourcesOf(subDoc, "Old FN 3").map(seen).join()).toMatch(/Di Reed.*Ask Ana.*Page 9 says so/);
   expect(readWords(subDoc).join("\n")).toContain("It may be old footnote 3");
+});
+
+test.describe("a BTL with the same words that may mean another source", () => {
+  const [DOE, ROE, WAX] = ["Lamps glow. | Jane Doe, Lamps 5 (1801).", "Lamps glow. | Ruth Roe, Glass 88 (1850).", "Wax melts. | Moss, Wax 7 (1805)."];
+  const worked = both(sign("Di Reed", "Oct 6, 2026"), type("Notes", "Ask Ana"), prove("Page 7 says so"));
+  const OLD = (btl: string) => [`Old BTL part 1 of 1, round 1: ${btl}`, "1 CC Di Reed: Oct 6, 2026, 1 QC Di Reed: Oct 6, 2026", "Ask Ana", "Someone has to place this / Page 7 says so"];
+  const CASES: [name: string, before: string[], now: string[], btl: string, at: number][] = [
+    ["Id.", [DOE, "Oils burn in shops. | Id. at 7.", WAX], [ROE, "Most oils burn in shops. | Id. at 7.", WAX], "Id. at 7.", 2],
+    ["Id. on the same sentence", [DOE, "Oils burn in shops. | Id. at 7.", WAX], [ROE, "Oils burn in shops. | Id. at 7.", WAX], "Id. at 7.", 2],
+    ["Id. behind an added footnote", [DOE, "Oils burn in shops. | Id. at 7.", WAX], [DOE, ICE, "Oils burn in shops. | Id. at 7.", WAX], "Id. at 7.", 3],
+    ["Id. behind an added source", [DOE, "Oils burn in shops. | Id. at 7.", WAX], ["Lamps glow. | Jane Doe, Lamps 5 (1801); Ruth Roe, Glass 88 (1850).", "Oils burn in shops. | Id. at 7.", WAX], "Id. at 7.", 2],
+    ["Id. on a short sentence that moved", [DOE, "The court agreed. | Id. at 7.", WAX, OILS], [DOE, WAX, "The court agreed. | Id. at 7.", OILS], "Id. at 7.", 3],
+    ["a note number", [DOE, "Oils burn in shops. | See supra note 1.", WAX], [ROE, "Oils burn in shops. | See supra note 1.", WAX], "See supra note 1.", 2],
+    ["a note number that nobody updated", [DOE, "Oils burn in shops. | See supra note 1.", WAX], [ICE, DOE, "Oils burn in shops. | See supra note 1.", WAX], "See supra note 1.", 3],
+    ["the preceding note", [DOE, "Oils burn in shops. | See the preceding note.", WAX], [ROE, "Oils burn in shops. | See the preceding note.", WAX], "See the preceding note.", 2],
+  ];
+  for (const [name, before, now, btl, at] of CASES) {
+    test(`${name}: the earlier sourcing is marked for someone to place, in every later round`, () => {
+      let { subDoc, warnings } = next(editRow(round1(...before), 1, worked), ...now);
+      for (let round = 2; round < (/note 1/.test(btl) ? 4 : 5); round++) {
+        const heading = `FN ${at + (round === 4 ? 1 : 0)}`;
+        const [live, ...old] = sourcesOf(subDoc, heading).map(seen);
+        expect(live!.slice(0, 3)).toEqual([`BTL part 1 of 1: ${btl}`, "2 CC -, 2 QC -", ""]);
+        expect(live![3]).toContain("No proof yet");
+        expect(old).toEqual([OLD(btl)]);
+        expect(warnings.join()).toContain(`so someone has to move their earlier sourcing to the right source: ${heading}`);
+        expect(findDamage(subDoc)).toEqual([]);
+        // The last round only adds a footnote at the start.
+        ({ subDoc, warnings } = next(subDoc, ...(round === 3 ? ["Tar sticks. | Ash, Tar 3 (1809).", ...now] : now)));
+      }
+    });
+  }
+
+  const SAME: [name: string, before: string[], now: string[], at: number][] = [
+    ["a footnote was added far before an Id.", [DOE, "Oils burn in shops. | Id. at 7.", WAX], [ICE, DOE, "Oils burn in shops. | Id. at 7.", WAX], 3],
+    ["only the sentence of the source changed", [DOE, "Oils burn in shops. | Id. at 7.", WAX], ["Most lamps glow. | Jane Doe, Lamps 5 (1801).", "Oils burn in shops. | Id. at 7.", WAX], 2],
+    ["only the page of the source changed", ["Lamps glow. | Doe, Lamps, 5 Inv. L. Rev. 4, 9 (1801).", "Oils burn in shops. | Id. at 7.", WAX], ["Lamps glow. | Doe, Lamps, 5 Inv. L. Rev. 4, 10 (1801).", "Oils burn in shops. | Id. at 7.", WAX], 2],
+    ["a footnote was added after the note it refers to", [DOE, "Oils burn in shops. | See supra note 1.", WAX], [DOE, ICE, "Oils burn in shops. | See supra note 1.", WAX], 3],
+    ["it refers to nothing", [DOE, "Oils burn in shops. | Emphasis added.", WAX], [ROE, "Oils burn in shops. | Emphasis added.", WAX], 2],
+  ];
+  for (const [name, before, now, at] of SAME) {
+    test(`the sourcing stays in its row when ${name}`, () => {
+      const { subDoc, warnings } = next(editRow(round1(...before), 1, worked), ...now);
+      expect(sourcesOf(subDoc, `FN ${at}`).map((one) => seen(one).slice(2))).toEqual([["Ask Ana", "Page 7 says so"]]);
+      expect(warnings).toEqual([]);
+    });
+  }
+});
+
+test("the sourcing of a full citation doesn't follow it to a new sentence of the same form", () => {
+  const smith = "Smith v. Jones, 12 F.3d 45, 47 (2d Cir. 1999).";
+  const [doe, wax, ice] = ["Lamps glow. | Jane Doe, Lamps 5 (1801).", "Wax melts. | Moss, Wax 7 (1805).", "Ice cracks. | Hale, Ice 9 (1807)."];
+  const first = editRow(round1(doe, wax, ice, `The court held that the search of the car was lawful. | ${smith}`), 3, both(sign("Di Reed", "Oct 6, 2026"), prove("Page 47 says so")));
+  const { subDoc } = next(first, doe, `The court held that the sale of the farm was void. | ${smith}`, wax, ice, "The court held that a search of the car was lawful. | Smith, supra note 2, at 47.");
+  const has = (heading: string) => JSON.stringify(sourcesOf(subDoc, heading).map(seen));
+  expect(has("FN 2")).not.toMatch(/Di Reed|Page 47/);
+  expect(has("FN 5")).not.toMatch(/Di Reed|Page 47/);
+  expect(has("Old FN 4")).toMatch(/Di Reed.*Page 47 says so/);
+  expect(findDamage(subDoc)).toEqual([]);
 });

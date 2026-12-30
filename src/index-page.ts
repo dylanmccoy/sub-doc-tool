@@ -13,8 +13,8 @@ const about = (round: number) =>
   "a sign-off listed here may already be done.";
 const NOT_READY =
   "Don't use this sub doc for real work yet, and keep the earlier sub docs. When this version of the tool isn't certain that a " +
-  "footnote was edited, its old version is labeled Deleted and has the sourcing, and its new version is labeled New. When a BTL changed, " +
-  "someone has to move the sourcing to the right source. The tool also doesn't carry over sub doc comments.";
+  "footnote was edited, its old version is labeled Deleted and has the sourcing, and its new version is labeled New. When a BTL changed " +
+  "or may mean another source now, someone has to move the sourcing to the right source. The tool also doesn't carry over sub doc comments.";
 /** Shown where there is nothing to say, so that a cell never looks forgotten. */
 export const NONE = "–";
 

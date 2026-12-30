@@ -408,7 +408,11 @@ test("a sub doc that people edited in desktop Word can start a new round", () =>
   const previousSubDoc = readFileSync("tests/fixtures/worked-in.docx");
   const { footnotes } = readSubDoc(previousSubDoc).record;
   const { subDoc, warnings } = next(previousSubDoc, ...footnotes.map(({ atl, btl }) => `${atl} (all of it). | ${btl}`).reverse());
-  expect(warnings).toEqual([expect.stringMatching(/some may be missing or out of date: FN 3, FN 5, FN 6\.$/)]);
+  // "Supra note 1" and "Id." have the same words, but the footnotes they refer to changed places.
+  expect(warnings).toEqual([
+    "The BTL of these footnotes changed or may mean another source now, so someone has to move their earlier sourcing to the right source: FN 3 (was 4), FN 5 (was 2).",
+    expect.stringMatching(/some may be missing or out of date: FN 3, FN 5, FN 6\.$/),
+  ]);
   const [first] = readBack(subDoc, { hasSourcing: true }).find(({ heading }) => heading.startsWith("FN 6 (was 1)"))!.sources;
   // Its ATL changed.
   expect(first!.signOffs.map(({ round, job, who, date }) => [round, job, who, date].join(" "))).toEqual([
