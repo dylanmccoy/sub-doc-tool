@@ -221,11 +221,13 @@ class BodyReader {
     const rowOf = new Map(outermost(body, "tr").flatMap((row) => elements(row, "p").map((p) => [p, row])));
     const paragraphsOf = new Map<Element, Paragraph[]>();
     const sections: Section[] = [{ rows: [], outsideRows: [] }];
-    // The index has rows of its own, so above the first heading only a marker shows that a row is a source's.
     const markersOf = readMarkers([...new Set(rowOf.values())]);
+    // The index has rows of its own. Above the first heading, a marker shows that a row is a source's, or that one in the same table is.
+    const withMarkers = new Set([...markersOf].flatMap(([row, markers]) => (markers.length > 0 ? [row.parentNode] : [])));
+    const isInEntry = (row: Element) => markersOf.get(row)!.length > 0 || (withMarkers.has(row.parentNode) && !elements(row, "pStyle").some((style) => attr(style, "val") === "IndexLine"));
     for (const paragraph of this.paragraphs(body)) {
       const row = rowOf.get(paragraph.storedIn[0]!);
-      if (row && (sections.length > 1 || markersOf.get(row)!.length > 0)) {
+      if (row && (sections.length > 1 || isInEntry(row))) {
         if (!paragraphsOf.has(row)) sections.at(-1)!.rows.push(row);
         paragraphsOf.set(row, [...(paragraphsOf.get(row) ?? []), paragraph]);
       } else if (this.headingIds(paragraph).length > 0 || looksLikeHeading(paragraph)) sections.push({ heading: paragraph, rows: [], outsideRows: [] });
@@ -245,8 +247,13 @@ class BodyReader {
       const footnoteId = section.heading && this.headingIds(section.heading).filter((id) => this.headings.has(id)).at(-1);
       const start = (section.heading ?? section.outsideRows[0])?.storedIn[0];
       if (start) starts.set(start, { heading: section.heading && heading, footnoteId, title: section.title, isEmptied });
-      const all = [...section.rows, ...[...(section.heading ? [section.heading] : []), ...section.outsideRows].flatMap(({ storedIn }) => storedIn)];
-      if (all.flatMap(visible).some((el) => isW(el, "commentReference"))) commentedHeadings.add(heading);
+      const hasComment = (el: Element) => visible(el).some((one) => isW(one, "commentReference"));
+      if ([...(section.heading ? [section.heading] : []), ...section.outsideRows].some(({ storedIn }) => storedIn.some(hasComment))) commentedHeadings.add(heading);
+      for (const row of section.rows.filter(hasComment)) {
+        // The heading above can be another entry's, if its own is missing.
+        const own = markers.get(row)!.find(({ isCopy }) => !isCopy);
+        commentedHeadings.add((own && this.headings.get(own.footnoteId)) ?? heading);
+      }
       rows.push(...section.rows.map((row): [Element, StoredRow] => [row, this.readRow(row, paragraphsOf.get(row)!, markers.get(row)!, heading, footnoteId, section.title === UNPLACED.title)]));
       const outside = (paragraph: Paragraph, words: string[]) => {
         const content = {

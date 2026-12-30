@@ -1,8 +1,8 @@
-import { headingParts, nameInHeading } from "./entry-fields";
+import { headingParts } from "./entry-fields";
 import { isDeleted } from "./labels";
 import { isFromNewerVersion } from "./record";
 import { whyNotDone } from "./sign-offs";
-import type { SubDoc } from "./sub-doc-reader";
+import type { SubDoc, SubDocRow } from "./sub-doc-reader";
 
 /** What is wrong with a sub doc, each with the names of the entries where it is. */
 export type Damage = Partial<Record<"entries" | "headings" | "missingRows" | "unclearRows" | "unplacedRows" | "movedRows" | "copies" | "edits", string[]>>;
@@ -14,7 +14,7 @@ export function addDamage(damage: Damage, kind: keyof Damage, name: string): voi
 }
 
 /** Says it all in plain words, for the lead to decide whether to go on. */
-export function describeDamage(subDoc: SubDoc, damage: Damage): string[] {
+export function describeDamage(subDoc: SubDoc, damage: Damage, nameOf: (row: SubDocRow) => string): string[] {
   const { record, isRecordLost } = subDoc;
   const { round } = record;
   const list = (names: string[]) => names.join(", ");
@@ -46,8 +46,8 @@ export function describeDamage(subDoc: SubDoc, damage: Damage): string[] {
   say(damage.copies, (names) => `Someone copied these entries: ${names}. The rows of the copy are below the entry's own rows.`);
   say(missingScreenshots(subDoc), (names) => `Screenshots that were in the sub doc at the start of round ${round} are missing or were replaced: ${names}. Look for them in an earlier sub doc.`);
   say(damage.edits, (names) => `Someone changed the ATL, BTL or other text from the draft in these entries: ${names}. That doesn't affect the comparison. The new sub doc shows the draft's text, with anything they typed below it.`);
-  say(datesToCheck(subDoc), (names) => `These sign-offs have a date but count as unfinished: ${names}. They are kept as they are.`);
-  say(doubledSignOffs(subDoc), (names) => `Rows in these entries have more than one table of sign-offs: ${names}. The new sub doc has them in one table. Check that each one belongs there.`);
+  say(datesToCheck(subDoc, nameOf), (names) => `These sign-offs have a date but count as unfinished: ${names}. They are kept as they are.`);
+  say(doubledSignOffs(subDoc, nameOf), (names) => `Rows in these entries have more than one table of sign-offs: ${names}. The new sub doc has them in one table. Check that each one belongs there.`);
   return messages;
 }
 
@@ -85,18 +85,18 @@ function missingScreenshots({ record, rows, outsideRows }: SubDoc): string[] {
 }
 
 /** The sign-offs with a date that aren't done, with the reason. Nobody has to finish those of a deleted footnote. */
-function datesToCheck({ record, rows }: SubDoc): string[] {
+function datesToCheck({ record, rows }: SubDoc, nameOf: (row: SubDocRow) => string): string[] {
   const deleted = new Set(record.footnotes.filter(isDeleted).map((footnote) => headingParts(footnote)[0]));
-  return rows.flatMap(({ heading, signOffs }) => {
-    const name = nameInHeading(heading);
+  return rows.flatMap((row) => {
+    const name = nameOf(row);
     if (!name || deleted.has(name)) return [];
-    return signOffs.flatMap((one) => {
+    return row.signOffs.flatMap((one) => {
       const why = whyNotDone(one);
       return why ? [`${name} (${one.job}: ${why})`] : [];
     });
   });
 }
 
-const doubledSignOffs = ({ stored }: SubDoc) => [
-  ...new Set([...stored.rows.values()].flatMap(({ row, signOffTables }) => (signOffTables.length > 1 && row.markers.length < 2 && row.heading ? [nameInHeading(row.heading)] : []))),
+const doubledSignOffs = ({ stored }: SubDoc, nameOf: (row: SubDocRow) => string) => [
+  ...new Set([...stored.rows.values()].flatMap(({ row, signOffTables }) => (signOffTables.length > 1 && row.markers.length < 2 && nameOf(row) ? [nameOf(row)] : []))),
 ];

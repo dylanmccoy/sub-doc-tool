@@ -130,12 +130,12 @@ const CASES: Record<string, Case> = {
     edit: steps(nth(2, clear("Extra")), without("FN 2")),
     told: { headings: "FN 2", unclear: "FN 2", unmatched: "FN 1 or FN 2", ...UNPLACED },
     entries: { "FN 1": ["note 1", "note 2"], "FN 2": [""], "FN 3": ["note 4"] },
-    unplaced: ["This was between FN 1 and FN 2 in round 2, where a heading is missing or a row was moved:", "Extra"],
+    unplaced: ["This can be from FN 1 or FN 2, because a heading was missing or a row was moved in round 2:", "Extra"],
   },
   "a heading was deleted, with words above it": {
     edit: (xml) => xml.replace(headingOf(xml, "FN 2"), p(t("Extra"))),
     told: { headings: "FN 2", ...UNPLACED },
-    unplaced: ["This was between FN 1 and FN 2 in round 2, where a heading is missing or a row was moved:", "Extra"],
+    unplaced: ["This can be from FN 1 or FN 2, because a heading was missing or a row was moved in round 2:", "Extra"],
   },
   "a heading was deleted with Track Changes on": {
     edit: (xml) =>
@@ -147,6 +147,27 @@ const CASES: Record<string, Case> = {
     edit: (xml) => xml.replace(headingOf(xml, "FN 2"), (one) => one.replace(/(<w:r>(?:(?!<w:r>).)*?Unchanged)/s, `</w:p><w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr>${t("see FN 1 ")}$1`)),
     told: {},
     entries: { "FN 1": ["note 1", "note 2"], "FN 2": ["note 3"] },
+  },
+  "the first heading was deleted, and a row was added in its entry": {
+    edit: steps(nth(0, (row) => row + EMPTY_ROW("Extra")), without("FN 1")),
+    told: { headings: "FN 1" },
+    entries: { "FN 1": ["note 1", "Extra", "note 2"] },
+  },
+  "the first heading was deleted, and a row of its entry emptied": {
+    edit: steps(nth(1, clear("Extra")), without("FN 1")),
+    told: { headings: "FN 1", unclear: "FN 1 (BTL part 2 of 2)" },
+    entries: { "FN 1": ["note 1", "Extra", ""] },
+  },
+  "the first heading was deleted, and all of its rows emptied": {
+    edit: steps(nth(0, clear("Extra")), nth(1, clear("Extra")), (xml) => xml.replace(headingOf(xml, "FN 1"), p())),
+    told: { headings: "FN 1", unclear: "FN 1 (BTL part 1 of 2), FN 1 (BTL part 2 of 2)", ...UNPLACED },
+    unplaced: ["Extra", "Extra"],
+  },
+  "two headings were deleted, and the rows below them emptied": {
+    edit: steps(nth(2, clear("Extra")), nth(3, clear("Extra")), without("FN 2"), without("FN 3")),
+    told: { headings: "FN 2, FN 3", unclear: "FN 2, FN 3", unmatched: "FN 1 or FN 2 or FN 3", ...UNPLACED },
+    entries: { "FN 1": ["note 1", "note 2"] },
+    unplaced: expect.arrayContaining(["This can be from FN 1 or FN 2 or FN 3, because a heading was missing or a row was moved in round 2:"]),
   },
   "two headings were deleted": { edit: steps(without("FN 2"), without("FN 3")), told: { headings: "FN 2, FN 3" }, entries: { "FN 2": ["note 3"], "FN 3": ["note 4"] } },
   "every heading was deleted": { edit: (xml) => joinTables(xml.replace(HEADING, "")), told: { headings: "FN 1, FN 2, FN 3, FN 4, Old FN 4" }, entries: { "FN 1": ["note 1", "note 2"], "Old FN 4": ["note 5"] } },
@@ -204,7 +225,7 @@ const CASES: Record<string, Case> = {
     edit: editRows(([a, b, c, d, ...rest]) => [a!, "", c!, d! + b! + EMPTY_ROW("Extra"), ...rest]),
     told: { moved: "FN 1", unmatched: "FN 1 or FN 3", ...UNPLACED },
     entries: { "FN 1": ["note 1", "note 2"], "FN 3": ["note 4"] },
-    unplaced: ["This was between FN 1 and FN 3 in round 2, where a heading is missing or a row was moved:", "Extra"],
+    unplaced: ["This can be from FN 1 or FN 3, because a heading was missing or a row was moved in round 2:", "Extra"],
   },
   "the right side of a row was deleted": { edit: nth(2, (row) => row.replace(/<w:tc><w:tcPr>(?:(?!<w:tcPr>).)*<\/w:tc><\/w:tr>$/s, "</w:tr>")), told: { screenshots: "FN 2" }, entries: { "FN 2": ["note 3"] } },
   "both sides of a row were joined": { edit: nth(2, (row) => row.replace(/<\/w:tc><w:tc><w:tcPr>(?:(?!<w:tcPr>).)*?<\/w:tcPr>(?=(?:(?!<w:tcPr>).)*$)/s, "")), told: {}, entries: { "FN 2": ["note 3"] } },
@@ -369,6 +390,27 @@ test("sign-off dates that have no name, can't be read or update themselves are k
     ["Cy Fenn", "Oct 6, 2026"],
   ]);
   expect(readIndexTable(subDoc, "Needs attention this round").map(([who, job]) => `${who} ${job}`)).toEqual(["Unassigned CC", "Unassigned QC", "Ana Lark CC", "Ana Lark QC", "Ben Moss CC", "Ben Moss QC"]);
+});
+
+test("a date to check has the name of its own entry when a heading is missing", () => {
+  for (const [row, name] of [[0, "FN 1"], [2, "FN 2"]] as const) {
+    const edit = nth(row, (one) => one.replace(/Oct \d, 2026/, "by Friday"));
+    const expected = `${name} (CC: “by Friday” isn't a date the tool can read)`;
+    expect(told(next(editEntries(WORKED, edit), ...DRAFTS[0]!).warnings)).toEqual({ dates: expected });
+    expect(told(next(editEntries(WORKED, steps(edit, without(name))), ...DRAFTS[0]!).warnings)).toEqual({ headings: name, dates: expected });
+  }
+});
+
+test("words in the index are kept when its last table was joined to the first entry's", () => {
+  const joined = editBody(WORKED, (xml) => {
+    const [heading] = [headingOf(xml, "FN 1")];
+    const at = xml.lastIndexOf("</w:p>", xml.indexOf(heading));
+    return joinTables((xml.slice(0, at) + t(" Ask Cy") + xml.slice(at)).replace(heading, ""));
+  });
+  const { subDoc } = next(joined, ...DRAFTS[0]!);
+  expect(readWords(subDoc).join()).toContain("Ask Cy");
+  expect(missing(seen(joined), seen(subDoc))).toEqual([]);
+  expect(notesOf(subDoc, "FN 1")).toEqual(["note 1", "note 2"]);
 });
 
 test("a sub doc from a newer version of the tool gives a clear warning", () => {

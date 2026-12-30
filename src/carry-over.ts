@@ -11,7 +11,7 @@ import type { SourceIds } from "./markers";
 import type { RecordedFootnote, RecordedSource } from "./record";
 import { isDone, JOBS, toSignOff, type SignOff } from "./sign-offs";
 import { blocksIn, cellsIn, takeContent, trimBlanks } from "./sourcing";
-import { DRAWING, type Content, type StoredRow, type SubDoc } from "./sub-doc-reader";
+import { DRAWING, type Content, type StoredRow, type SubDoc, type SubDocRow } from "./sub-doc-reader";
 import { attr, childElements, elements, findW, isW, valOf, W, type WordFile } from "./word-file";
 import { wordsIn } from "./words";
 
@@ -47,8 +47,8 @@ interface Step {
   row?: { element: Element; stored: StoredRow; own?: SourceIds };
 }
 
-/** Where something without a marker belongs. When it can be for either of two footnotes, it is for neither. */
-type Owner = { footnoteId?: string; between?: [string | undefined, string | undefined] };
+/** Where something without a marker belongs. When it can be for any of several footnotes, it is for none of them. */
+type Owner = { footnoteId?: string; candidates?: string[] };
 
 /**
  * Finds where everything that people put in the previous sub doc belongs in the next one. A row with a marker goes with its
@@ -64,6 +64,8 @@ export class CarryOver {
   private readonly around = new Map<string, Around>();
   private readonly unclear = new Set<string>();
   private readonly damage: Damage = {};
+  /** What the lead knows each row by: the name of its entry, or of each that it can be for. */
+  private readonly rowNames = new Map<SubDocRow, string>();
   /** The footnotes that a row without any marker can be for. */
   private readonly unidentified = new Set<string>();
   /** The footnotes that still have a heading, and whether there are rows below it. */
@@ -214,6 +216,11 @@ export class CarryOver {
 
     if (start && added.has(start)) this.place([this.headingWords(start)], footnoteId, isCopy ?? false, [start]);
     const steps = blocks.flatMap((block): Step[] => (own.has(block) ? this.rowsIn(block).map(([element, stored]) => ({ block, row: { element, stored, own: ownOf(element, stored) } })) : [{ block }]));
+    // Word joins the index's last table to the first entry's when nothing is left between them.
+    for (const table of own) {
+      const lines = elements(table, "p").filter((p) => added.has(p) && !this.rowsIn(table).some(([row]) => elements(row, "p").includes(p)));
+      lines.forEach((p) => this.placeFromIndex(p));
+    }
     let above: SourceIds | undefined;
     let copiedFrom = isCopy ? this.subDoc.record.footnotes.find(({ id }) => id === footnoteId)?.sources.at(-1)?.id : undefined;
     const isBelow = (at: number) => isCopy || steps.slice(0, at).some(({ row }) => row);
@@ -221,6 +228,7 @@ export class CarryOver {
       if (row?.own) {
         above = row.own;
         copiedFrom = undefined;
+        this.rowNames.set(row.stored.row, this.nameOf(above.footnoteId));
         if (above.footnoteId !== footnoteId && this.headings.has(above.footnoteId)) addDamage(this.damage, "movedRows", this.nameOf(above.footnoteId));
         return;
       }
@@ -228,13 +236,15 @@ export class CarryOver {
       if (row) {
         const taken = this.take([row.element, row.stored], false);
         const isUnknown = taken.shown.length === 0 && row.stored.row.markers.length === 0;
-        if (isUnknown) for (const id of owner.between ?? [owner.footnoteId]) if (id) this.unidentified.add(id);
-        const shown = owner.between?.find((id) => taken.shown.some(({ sourceId }) => this.footnoteOf(sourceId)?.id === id));
+        if (isUnknown) for (const id of owner.candidates ?? [owner.footnoteId]) if (id) this.unidentified.add(id);
+        const shown = owner.candidates?.find((id) => taken.shown.some(({ sourceId }) => this.footnoteOf(sourceId)?.id === id));
         const belongsTo = shown ?? owner.footnoteId;
+        const names = belongsTo ? [this.nameOf(belongsTo)] : (owner.candidates ?? []).map((id) => this.nameOf(id));
+        if (names.length > 0) this.rowNames.set(row.stored.row, names.join(" or "));
         if (belongsTo) this.addRow(taken, belongsTo, copiedFrom ?? (above?.footnoteId === belongsTo ? above.sourceId : undefined));
         else {
           const inCells = childElements(row.element).flatMap(cellsIn).flatMap(blocksIn);
-          if (owner.between) addDamage(this.damage, "unplacedRows", owner.between.map((id) => this.nameOf(id)).join(" or "));
+          if (names.length > 0) addDamage(this.damage, "unplacedRows", names.join(" or "));
           this.placeBetween(inCells, owner, [row.element]);
         }
       } else if (footnoteId || above) {
@@ -243,6 +253,8 @@ export class CarryOver {
       } else {
         const lines = elements(block, "p").filter((p) => !isBlank(p));
         const isPeoples = isW(block, "tbl") ? this.rowsIn(block).length > 0 || lines.every((p) => added.has(p)) : [block, ...lines].some((p) => added.has(p));
+        // A table here can also be what is left of the first entry.
+        if (isPeoples && isW(block, "tbl") && !isUnplaced) this.vanishedFrom(0).forEach((id) => this.unidentified.add(id));
         if (isPeoples) this.place([block], undefined, false);
         else for (const p of lines.filter((one) => added.has(one))) this.placeFromIndex(p);
       }
@@ -264,25 +276,28 @@ export class CarryOver {
     const from = above === undefined || (isAboveGuest && !isRow) ? host : above;
     if (from !== undefined && idsBelow[0] === from) return { footnoteId: from };
     const base = isAboveGuest || (from !== undefined && from !== host && this.headings.has(from)) ? host : from;
-    const below = idsBelow.find((id) => !this.isGuest(id, host)) ?? this.vanishedAfter(base) ?? base;
-    return below === from ? { footnoteId: from } : { between: [from, below] };
+    const next = idsBelow.find((id) => !this.isGuest(id, host));
+    const place = this.subDoc.record.footnotes.findIndex(({ id }) => id === base);
+    const vanished = next !== undefined && next === base ? [] : this.vanishedFrom(place + 1);
+    const candidates = new Set([from, ...vanished, next ?? (vanished.length > 0 ? undefined : base)].flatMap((id) => id ?? []));
+    return candidates.size === 1 && candidates.has(from!) ? { footnoteId: from } : { candidates: [...candidates] };
   }
 
-  /** The next footnote, if neither its heading nor any row of it was found, so that what is left of it can be here. */
-  private vanishedAfter(footnoteId: string | undefined): string | undefined {
+  /** The footnotes from this place on that have neither a heading nor a row of their own, so that what is left of them can be here. */
+  private vanishedFrom(at: number): string[] {
     const { footnotes } = this.subDoc.record;
-    const at = footnotes.findIndex(({ id }) => id === footnoteId);
-    const next = at < 0 ? undefined : footnotes[at + 1];
-    if (!next || isDeleted(next) !== isDeleted(footnotes[at]!) || this.headings.has(next.id)) return undefined;
-    return next.sources.some(({ id }) => this.own.has(id)) ? undefined : next.id;
+    const isAfterTitle = at > 0 && footnotes[at] && isDeleted(footnotes[at]) !== isDeleted(footnotes[at - 1]!);
+    const rest = isAfterTitle ? [] : footnotes.slice(at);
+    const end = rest.findIndex((one) => isDeleted(one) !== isDeleted(rest[0]!) || this.headings.has(one.id) || one.sources.some(({ id }) => this.own.has(id)));
+    return rest.slice(0, end < 0 ? undefined : end).map(({ id }) => id);
   }
 
-  private placeBetween(blocks: Element[], { between = [undefined, undefined] }: Owner, storedIn = blocks): void {
+  private placeBetween(blocks: Element[], { candidates = [] }: Owner, storedIn = blocks): void {
     if (blocks.every(isBlank)) return;
-    const [above, below] = between.map((id) => id && this.nameOf(id));
-    if (above && below) {
+    if (candidates.length > 0) {
       const paragraph = this.subDoc.stored.body.ownerDocument!.createElementNS(W, "w:p");
-      this.previous.unplaced.push(explain(paragraph, `This was between ${above} and ${below} in round ${this.subDoc.record.round}, where a heading is missing or a row was moved:`));
+      const names = candidates.map((id) => this.nameOf(id)).join(" or ");
+      this.previous.unplaced.push(explain(paragraph, `This can be from ${names}, because a heading was missing or a row was moved in round ${this.subDoc.record.round}:`));
     }
     this.place(blocks, undefined, false, storedIn);
   }
@@ -363,7 +378,8 @@ export class CarryOver {
     this.place([explain(copy, `Someone put this in the index in round ${this.subDoc.record.round}: `)], footnoteId, false, [paragraph]);
   }
 
-  private addUnclear = ({ heading }: Content) => this.unclear.add(nameIn(heading));
+  private nameOfRow = (row: SubDocRow) => this.rowNames.get(row) ?? nameInHeading(row.heading);
+  private addUnclear = (row: SubDocRow) => this.unclear.add(this.nameOfRow(row) || nameIn(row.heading));
   private hasEveryJob = (id: string) => JOBS.every((job) => this.own.get(id)?.[1].row.signOffs.some((one) => one.job === job));
 
   /** Where a sign-off is missing, it has the one the tool wrote, so that nobody's assignment is lost. */
@@ -424,7 +440,7 @@ export class CarryOver {
       const known = record.footnotes.map((footnote) => headingParts(footnote)[0]).filter((name) => names.has(name));
       return [...new Set([...known, ...names])].join(", ");
     };
-    const warnings = describeDamage(this.subDoc, this.damage);
+    const warnings = describeDamage(this.subDoc, this.damage, this.nameOfRow);
     if (this.unclear.size > 0) {
       warnings.push(
         `The tool wasn't certain about every sign-off and custom field in the round ${record.round} sub doc. Compare these entries with it, because ` +
