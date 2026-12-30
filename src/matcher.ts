@@ -1,0 +1,198 @@
+import { mentionedFootnotes } from "./cross-references";
+import type { Footnote } from "./draft-reader";
+import { btlLikeness, sentenceLikeness, wordCount } from "./likeness";
+import { citesItself, PREVIOUS_SOURCE } from "./sources";
+
+type Key = (footnote: Footnote) => string;
+const BTL: Key = ({ btl }) => btl;
+const BTL_AND_SENTENCE: Key = ({ btl, fullSentence }) => JSON.stringify([btl, fullSentence]);
+const EVERYTHING: Key = ({ btl, fullSentence, atl }) => JSON.stringify([btl, fullSentence, atl]);
+
+const hasWords = (text: string) => /\p{L}/u.test(text);
+/** "Id." and "See Doe, supra note 5" can be the text of any footnote. A full citation nearly always has a number. */
+const standsAlone = ({ btl }: Footnote) => /\d/.test(btl) && !PREVIOUS_SOURCE.test(btl) && !/\b(?:supra|infra)\b/i.test(btl) && mentionedFootnotes(btl).length === 0;
+
+export interface Matches {
+  /** The place in the new round of each place in the previous one, for the footnotes that are certainly the same. */
+  matches: Map<number, number>;
+  /** The same for footnotes that may be the same, or may not. Each is in no more than one of these pairs. */
+  possible: Map<number, number>;
+}
+
+/** Finds the footnotes that are the same in both rounds, by their places in each. A wrong match is worse than a missed one. */
+export const matchFootnotes = (before: Footnote[], now: Footnote[]): Matches => new Matcher(before, now).run();
+
+/** How alike two footnotes are. Each part goes from 0 to 1. */
+interface Likeness {
+  btl: number;
+  /** The sentence and the ATL. Only the ATL tells footnotes in the same sentence apart. */
+  text: number;
+  both: number;
+}
+
+/** Another footnote that is nearly as alike as this one makes a match uncertain. */
+const MARGIN = 0.3;
+/** Enough words for a sentence that is there once to be the same one, wherever it is now. */
+const LONG_SENTENCE = 5;
+
+class Matcher {
+  /** The place in the new round of each place in the previous one. */
+  private readonly found = new Map<number, number>();
+  private readonly taken = new Set<number>();
+
+  private readonly likenesses = new Map<string, Likeness>();
+
+  constructor(private readonly before: Footnote[], private readonly now: Footnote[]) {}
+
+  run(): Matches {
+    // The surest comes first. Each match can make others sure, so it starts over after any that finds something.
+    const rules = [
+      () => this.matchUnique(EVERYTHING, (footnote) => hasWords(footnote.fullSentence) || standsAlone(footnote)),
+      () => this.matchByPosition(),
+      () => this.matchUnique(BTL_AND_SENTENCE, ({ fullSentence }) => hasWords(fullSentence)),
+      // A mark that moved, unless its old or new sentence shows that another footnote was rewritten.
+      () => this.matchUnique(BTL, (footnote) => standsAlone(footnote) && !this.isRepeated(footnote), true),
+      () => this.matchEdited(),
+    ];
+    while (rules.some((rule) => rule()));
+    return { matches: this.found, possible: this.findPossible() };
+  }
+
+  private match(before: number, now: number): void {
+    this.found.set(before, now);
+    this.taken.add(now);
+  }
+
+  private freeBefore = () => this.before.flatMap((_, b) => (this.found.has(b) ? [] : [b]));
+  private freeNow = () => this.now.flatMap((_, n) => (this.taken.has(n) ? [] : [n]));
+
+  /** Whether either round has several footnotes with this text, matched or not. */
+  private isRepeated = ({ btl }: Footnote) => [this.before, this.now].some((round) => round.filter((one) => one.btl === btl).length > 1);
+
+  /** Matches footnotes that only one footnote in each round could be. */
+  private matchUnique(key: Key, isEnough: (footnote: Footnote) => boolean, checkRivals = false): boolean {
+    const groups = this.group(key, this.freeBefore(), this.freeNow());
+    const sure = groups.filter(({ before, now }) => before.length === 1 && now.length === 1 && isEnough(this.before[before[0]!]!) && !(checkRivals && this.hasRival(before[0]!, now[0]!)));
+    for (const { before, now } of sure) this.match(before[0]!, now[0]!);
+    return sure.length > 0;
+  }
+
+  /** Matches footnotes that are between the same two footnotes in both rounds. */
+  private matchByPosition(): boolean {
+    const sizeBefore = this.found.size;
+    for (const { before, now } of this.gaps()) {
+      // Identical in every way, so their order is all that tells them apart.
+      for (const same of this.group(EVERYTHING, before, now)) {
+        if (same.before.length === same.now.length) same.before.forEach((b, i) => this.match(b, same.now[i]!));
+      }
+      // Nothing was added or deleted here, so a footnote whose text is there once is the same one, even on a changed sentence.
+      const texts = (places: number[], footnotes: Footnote[]) => JSON.stringify(places.map((i) => footnotes[i]!.btl));
+      if (texts(before, this.before) !== texts(now, this.now)) continue;
+      for (const same of this.group(BTL, before, now)) {
+        if (same.before.length === 1 && !this.found.has(same.before[0]!) && !this.hasRival(same.before[0]!, same.now[0]!)) this.match(same.before[0]!, same.now[0]!);
+      }
+    }
+    return this.found.size > sizeBefore;
+  }
+
+  /** The footnotes without a match that come right after one another, where the same footnotes are around them in both rounds. */
+  private gaps(): { before: number[]; now: number[] }[] {
+    const gaps: { before: number[]; now: number[] }[] = [];
+    for (let start = 0; start < this.before.length; start++) {
+      if (this.found.has(start)) continue;
+      let end = start;
+      while (end < this.before.length && !this.found.has(end)) end++;
+      const from = start === 0 ? 0 : this.found.get(start - 1)! + 1;
+      const to = end === this.before.length ? this.now.length : this.found.get(end)!;
+      const now = range(from, to);
+      if (now.length > 0 && !now.some((n) => this.taken.has(n))) gaps.push({ before: range(start, end), now });
+      start = end;
+    }
+    return gaps;
+  }
+
+  /** Matches footnotes that were edited, where nothing else comes close. */
+  private matchEdited(): boolean {
+    const now = this.freeNow();
+    const sure = this.freeBefore().flatMap((b) => now.flatMap((n) => (this.isSureEdit(b, n) && !this.hasRival(b, n) ? [[b, n] as const] : [])));
+    for (const [b, n] of sure) this.match(b, n);
+    return sure.length > 0;
+  }
+
+  /** Whether another footnote without a match is nearly as much like one of these two as they are like each other. */
+  private hasRival(b: number, n: number): boolean {
+    const pair = this.likeness(b, n);
+    // A footnote on exactly the same words can always be a rewritten one.
+    const isRival = (other: Likeness) => other.both > pair.both - MARGIN || (other.text === 1 && pair.text < 1);
+    return this.freeNow().some((other) => other !== n && isRival(this.likeness(b, other))) || this.freeBefore().some((other) => other !== b && isRival(this.likeness(other, n)));
+  }
+
+  /** Whether two footnotes would certainly be the same one if no other footnote were like either of them. */
+  private isSureEdit(b: number, n: number): boolean {
+    const { btl, text, both } = this.likeness(b, n);
+    const { fullSentence } = this.before[b]!;
+    if (this.isInSamePlace(b, n)) return text === 1 || (btl === 1 && text >= 0.5) || (Math.min(btl, text) >= 0.5 && both >= 1.3);
+    if (text === 1) return btl >= 0.5 || (wordCount(fullSentence) >= LONG_SENTENCE && this.isOnlyOneThere(b, n));
+    // "Id." or "See supra note 5" can be the text of any footnote.
+    return btl === 1 && text >= 0.8 && citesItself(this.before[b]!.btl);
+  }
+
+  /** Whether the nearest footnotes with a match before these two match each other, and the nearest ones after them too. */
+  private isInSamePlace(b: number, n: number): boolean {
+    let [first, last] = [b - 1, b + 1];
+    while (first >= 0 && !this.found.has(first)) first--;
+    while (last < this.before.length && !this.found.has(last)) last++;
+    let [firstNow, lastNow] = [n - 1, n + 1];
+    while (firstNow >= 0 && !this.taken.has(firstNow)) firstNow--;
+    while (lastNow < this.now.length && !this.taken.has(lastNow)) lastNow++;
+    return (this.found.get(first) ?? -1) === firstNow && (this.found.get(last) ?? this.now.length) === lastNow;
+  }
+
+  /** Whether no other footnote of either round is on the same words. */
+  private isOnlyOneThere(b: number, n: number): boolean {
+    const isAlone = (round: Footnote[], one: Footnote) => round.filter(({ fullSentence, atl }) => fullSentence === one.fullSentence && atl === one.atl).length === 1;
+    return isAlone(this.before, this.before[b]!) && isAlone(this.now, this.now[n]!);
+  }
+
+  private likeness(b: number, n: number): Likeness {
+    const known = this.likenesses.get(`${b} ${n}`);
+    if (known) return known;
+    const [before, now] = [this.before[b]!, this.now[n]!];
+    const btl = btlLikeness(before.btl, now.btl);
+    const sentence = sentenceLikeness(before.fullSentence, now.fullSentence);
+    const text = sentence && (sentence + sentenceLikeness(before.atl, now.atl)) / 2;
+    const likeness = { btl, text, both: btl + text };
+    this.likenesses.set(`${b} ${n}`, likeness);
+    return likeness;
+  }
+
+  /** Pairs up what is left where a footnote could be an edited version of another one, the most alike first. */
+  private findPossible(): Map<number, number> {
+    const now = this.freeNow();
+    const pairs = this.freeBefore().flatMap((b) => now.map((n) => ({ b, n, ...this.likeness(b, n) })));
+    const possible = new Map<number, number>();
+    const used = new Set<number>();
+    for (const { b, n, btl, text } of pairs.sort((one, other) => other.both - one.both)) {
+      if (possible.has(b) || used.has(n)) continue;
+      if (text < 0.5 && !(btl >= 0.6 && (citesItself(this.before[b]!.btl) || this.isInSamePlace(b, n)))) continue;
+      possible.set(b, n);
+      used.add(n);
+    }
+    return possible;
+  }
+
+  private group(key: Key, before: number[], now: number[]): { before: number[]; now: number[] }[] {
+    const groups = new Map<string, { before: number[]; now: number[] }>();
+    const groupOf = (footnote: Footnote) => {
+      const name = key(footnote);
+      if (!groups.has(name)) groups.set(name, { before: [], now: [] });
+      return groups.get(name)!;
+    };
+    for (const b of before) groupOf(this.before[b]!).before.push(b);
+    for (const n of now) groupOf(this.now[n]!).now.push(n);
+    return [...groups.values()];
+  }
+}
+
+const range = (from: number, to: number) => Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i);
+

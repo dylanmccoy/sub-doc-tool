@@ -258,9 +258,9 @@ test("the sub doc says what isn't supported yet, and where the proof of an edite
   const words = readIndex(subDoc).filter((block) => typeof block === "string").join("\n");
   expect(words).toContain("It shows round 2 as it was when the round was created.");
   expect(words).toContain("Don't use this sub doc for real work yet, and keep the earlier sub docs.");
-  expect(words).toContain("can't recognize a footnote that was edited");
+  expect(words).toContain("isn't certain that a footnote was edited");
   expect(words).toContain("doesn't carry over sub doc comments");
-  expect(words).not.toMatch(/screenshots|\bnotes/);
+  expect(words).not.toMatch(/can\'t recognize|screenshots|\bnotes/);
   const proof = readBack(subDoc).map(({ sources }) => sources[0]!.proof[0]);
   expect(proof).toEqual([
     expect.stringMatching(/^No proof yet\. If this footnote was edited, look for its proof under “Deleted footnotes” at the end\./),

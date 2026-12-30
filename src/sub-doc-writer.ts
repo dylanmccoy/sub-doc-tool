@@ -5,7 +5,7 @@ import { Bookmarks } from "./bookmarks";
 import { CarriedFile } from "./carried-file";
 import type { Previous } from "./carry-over";
 import { addedRowsOf, NO_CONTENT, signOffsOf, type AddedRow, type Entry, type EntrySource, type PartOfBtl, type RowContent } from "./entry";
-import { BACK_TO_INDEX, DELETED, deletedPrompt, GAP, HEADING_GAP, headingParts, NAME_STYLE, NEW_PROOF, NO_PROOF, NOTES, PROMPTS, SIGN_OFF_HEADER, toolFields, UNPLACED } from "./entry-fields";
+import { BACK_TO_INDEX, DELETED, deletedPrompt, GAP, HEADING_GAP, headingParts, MISSING_PROOF, NAME_STYLE, NEW_PROOF, NO_PROOF, NOTES, PROMPTS, SIGN_OFF_HEADER, TO_PLACE, toolFields, UNPLACED } from "./entry-fields";
 import { slice, type FormattedText } from "./formatted-text";
 import { writeIndex } from "./index-page";
 import { isDeleted, LABEL_COLORS } from "./labels";
@@ -149,7 +149,7 @@ function entry(one: Entry, round: number, { showFullSentence = true, customField
     const fields = toolFields(from, from.sources, i, showFullSentence).filter(({ key }) => !only || only.includes(key));
     const shorten = (key: string, content: FormattedText) =>
       key === "BTL part" && part && content.text.startsWith(part.words, part.start) ? shortened(content, part) : content;
-    return fields.map(({ key, name, content, style }, at) => field(name, bookmarks.linkedLines(shorten(key, addMarks(content, marks.filter((mark) => mark.field === key))), from), style, at === fields.length - 1 ? marker : undefined)).join("");
+    return fields.map(({ key, name, content, style }, at) => field(name, bookmarks.linkedLines(shorten(key, addMarks(content, marks.filter((mark) => mark.field === key))), isDeleted(from) || (key === "BTL part" && from.sources[i]!.oldPart !== undefined)), style, at === fields.length - 1 ? marker : undefined)).join("");
   };
   /** Rows that people added only have the fields they had before. */
   const peoplesField = (name: string, { fields }: RowContent, isAdded: boolean) => {
@@ -158,7 +158,7 @@ function entry(one: Entry, round: number, { showFullSentence = true, customField
     return isAdded && !fields.has(name) ? "" : field(name, undefined, "ToFillIn");
   };
   const widths = sideWidths(one);
-  const row = (toolPart: string, signOffs: SignOff[], content: RowContent, isAdded: boolean, screenshots = "") => {
+  const row = (toolPart: string, signOffs: SignOff[], content: RowContent, { isAdded = false, isToPlace = false, screenshots = "" }) => {
     const oddLines = content.oddLines.length > 0 ? carried!.rows(content.oddLines) : "";
     const left =
       toolPart +
@@ -167,7 +167,9 @@ function entry(one: Entry, round: number, { showFullSentence = true, customField
       copy(content.belowSignOffs) +
       [...customFields, NOTES].map((name) => peoplesField(name, content, isAdded)).join("");
     const prompt = content.prompt && (isDeleted(one) ? deletedPrompt(content.prompt, content.hasObjectOnLeft) : content.prompt);
-    const right = (prompt ? paragraph(run(prompt, {}), "NoProof") : "") + screenshots + copy(content.rightSide);
+    // Nobody has to paste a screenshot in a row for an old part, but its own row can be missing.
+    const prompts = isToPlace ? [TO_PLACE, prompt === MISSING_PROOF && prompt] : [prompt];
+    const right = prompts.map((words) => (words ? paragraph(run(words, {}), "NoProof") : "")).join("") + screenshots + copy(content.rightSide);
     const cells = [left, right].map((side, i) => cell(widths[i]!, endWithParagraph(side), carried?.background(content.backgrounds[i])));
     return `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cells.join("")}</w:tr>`;
   };
@@ -179,13 +181,13 @@ function entry(one: Entry, round: number, { showFullSentence = true, customField
       }
       return "";
     });
-    return row(toolPart.join(""), signOffs, content, true);
+    return row(toolPart.join(""), signOffs, content, { isAdded: true });
   };
   const rows = one.sources.flatMap((source, i) => {
     const marker = controls.marker({ footnoteId: one.id, sourceId: source.id });
     const screenshots = source.screenshots?.map((screenshot) => paragraph(pictures.show(screenshot))).join("");
     const nothing = { ...NO_CONTENT, prompt: screenshots ? undefined : one.change?.label === "New" ? NEW_PROOF : NO_PROOF };
-    const own = row(toolFieldsOf(one, i, source.content ?? NO_CONTENT, marker), signOffsOf(one, source, round), source.content ?? nothing, false, screenshots);
+    const own = row(toolFieldsOf(one, i, source.content ?? NO_CONTENT, marker), signOffsOf(one, source, round), source.content ?? nothing, { screenshots, isToPlace: source.oldPart !== undefined && !isDeleted(one) });
     return [own, ...(source.added ?? []).map(addedRow)];
   });
   const below = copy(one.below);
@@ -245,8 +247,9 @@ const styles = `<w:styles xmlns:w="${W}">
 <w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:basedOn w:val="TableNormal"/><w:tblPr><w:tblBorders>${["top", "left", "bottom", "right", "insideH", "insideV"].map((side) => `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="A6A6A6"/>`).join("")}</w:tblBorders></w:tblPr></w:style>
 </w:styles>`;
 
-const sourceRecord = ({ cc, qc }: Entry, { id, text, formats, signOffs, content, screenshots = [] }: EntrySource): RecordedSource => ({
+const sourceRecord = ({ cc, qc }: Entry, { id, oldPart, text, formats, signOffs, content, screenshots = [] }: EntrySource): RecordedSource => ({
   id,
+  ...(oldPart && { oldPart }),
   text,
   formats,
   cc: signOffs ? namesIn(signOffs, "CC").filter(Boolean) : cc,

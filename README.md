@@ -51,6 +51,9 @@ sourcing. Tracked changes in the sub doc are accepted.
 - A row that someone added, copied or split off stays below the row it follows.
 - A row that people split stays split if its rows have the whole part of the BTL between them. Otherwise each row shows the
   whole part, with the shorter line below it, because that line can also be someone's correction.
+- When the BTL changed, its sources start with new rows. What people did for the old ones stays in the entry below them, each
+  with its old part of the BTL, marked for someone to place. A sign-off that nobody has started moves to the new rows if the same
+  people have that job for the whole footnote.
 - Words between the entries stay in their entry, and words in the index go to the entry on that line. What fits nowhere goes
   under "Unplaced" at the end, and the lead is told.
 - Something added to the draft's own text, such as "(check the year)", moves below that text with a word on where it was. If
@@ -60,8 +63,8 @@ sourcing. Tracked changes in the sub doc are accepted.
 The formatting of a name or date in a sign-off isn't kept, but a date that someone struck out doesn't count as done.
 
 Status: early version. Round 1 works. **Later rounds aren't ready for real use:** sub doc comments aren't carried over yet, and
-a footnote that was edited isn't recognized, so it is listed as Deleted, with its sourcing, and as New. Article comments are
-still to come.
+when the tool isn't certain that a footnote was edited, it lists the old version as Deleted, with its sourcing, and the new one
+as New. When a BTL changed, someone has to move its earlier sourcing to the right source. Article comments are still to come.
 
 ## Use it
 
@@ -143,8 +146,9 @@ in `private/worked-in/`, which Git ignores. Without any, those tests are skipped
   put an explanation in front of it.
 - `src/screenshots.ts`: a screenshot and its fingerprint.
 - `src/entry-fields.ts`: the words the tool writes in a row, so that the reader can tell them from what people add.
-- `src/next-round.ts`: makes the entries of a later round. `src/comparer.ts` matches and labels the footnotes of two rounds, and
-  knows nothing about Word. `tests/comparer.spec.ts` lists the cases it must get right.
+- `src/next-round.ts`: makes the entries of a later round. `src/comparer.ts` labels the footnotes of two rounds, and knows
+  nothing about Word. `src/matcher.ts` finds the matches, and the pairs that are too uncertain to match, by how alike
+  `src/likeness.ts` says they are. `tests/comparer.spec.ts` lists the cases it must get right.
 - `src/sign-offs.ts`: a source's sign-offs, when one is done, and when it has to be asked for again.
 - `src/placeholders.ts`: the words that stand for what the tool doesn't read, such as an equation.
 - `src/labels.ts`: the labels that say what changed since the previous round, and their colors.

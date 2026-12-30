@@ -154,5 +154,6 @@ const startsWithName = (p: Element) => valOf(findW(elements(p, "r").find((run) =
 /** Which field a line is from, by its name. Someone can have changed the number in it. */
 function keyOf(words: string): ToolField["key"] | undefined {
   if (/^(?:Old )?FN\b.{0,12}\bATL\b/.test(words)) return "ATL";
+  if (words.startsWith("Old BTL part")) return "BTL part";
   return (["BTL part", "BTL", "Full sentence"] as const).find((name) => words.startsWith(name));
 }

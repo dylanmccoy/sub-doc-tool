@@ -64,7 +64,7 @@ export class CarryOver {
       if (isMissing && stored.row.otherText.some((line) => line !== DRAWING)) this.addUnclear(stored.row);
     }
     for (const footnote of record.footnotes) {
-      if (!footnote.sources.every(({ id }) => this.hasEveryJob(id))) this.unclear.add(headingParts(footnote)[0]);
+      if (!footnote.sources.every(({ id, oldPart }) => oldPart || this.hasEveryJob(id))) this.unclear.add(headingParts(footnote)[0]);
     }
   }
 
@@ -229,6 +229,12 @@ export class CarryOver {
     const { round } = this.subDoc.record;
     const original = written ?? [...toSignOff(round, "CC", cc), ...toSignOff(round, "QC", qc)];
     return { signOffs: [...signOffs, ...original.filter(({ job }) => !signOffs.some((one) => one.job === job))], content, added: this.addedBelow.get(id) ?? [] };
+  }
+
+  /** Whether a source has no row of its own, and no other row shows it. */
+  isGone(id: string): boolean {
+    const added = [...[...this.around.values()].flatMap((around) => around.added), ...[...this.addedBelow.values()].flat()];
+    return !this.own.has(id) && !added.some(({ shown }) => shown.some(({ sourceId }) => sourceId === id));
   }
 
   /** Where someone left only some of a part of the BTL, the row shows the whole part and their line, unless other rows have the rest. */

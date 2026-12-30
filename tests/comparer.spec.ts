@@ -17,6 +17,15 @@ function footnotes(...all: string[]): Footnote[] {
   });
 }
 
+/** The pairs that may be the same footnote, as "old number ? new number". */
+function unsure(before: Footnote[], now: Footnote[]): string[] {
+  return compare(before, now, 1).footnotes.flatMap(({ previous, possible, change }, i) => {
+    if (possible === undefined) return [];
+    expect([previous, change.label]).toEqual([undefined, "New"]);
+    return [`${before[possible]!.number} ? ${now[i]!.number}`];
+  });
+}
+
 /** Each footnote as "old number > new number label", with "-" for none. The deleted ones come last. */
 function seen(before: Footnote[], now: Footnote[]): string[] {
   const { footnotes, deleted } = compare(before, now, 1);
@@ -47,7 +56,7 @@ const cases: [name: string, before: string[], now: string[], expected: string[]]
     ["Oils burn. | Roe 6.", "Wax melts. | Moss 7.", "Lamps glow. | Doe 5."],
     ["2 > 1 Renumbered", "3 > 2 Renumbered", "1 > 3 Renumbered"],
   ],
-  ["an edited footnote isn't recognized yet", ["Lamps glow. | Doe 5."], ["Lamps glow. | Doe 6."], ["- > 1 New", "1 > - Deleted"]],
+  ["an edited footnote", ["Lamps glow. | Doe 5."], ["Lamps glow. | Doe 6."], ["1 > 1 Changed"]],
   [
     "repeated footnotes are told apart by their sentences, even when they change places",
     ["Lamps glow. | Doe 5.", "Oils burn. | Doe 5.", "Wax melts. | Doe 5."],
@@ -127,31 +136,31 @@ const cases: [name: string, before: string[], now: string[], expected: string[]]
     `an Id. behind a footnote that cites nothing, when the source before it was ${i === 0 ? "replaced" : "deleted"}`,
     ["Lamps glow. | Doe, Lamps 5 (1801).", "Oils burn. | Oil was scarce in 1801.", "Tar sticks. | Id. at 7."],
     [...first.map((btl) => `Lamps glow. | ${btl}`), "Oils burn. | Oil was scarce in 1801.", "Tar sticks. | Id. at 7."],
-    i === 0 ? ["- > 1 New", "2 > 2 Unchanged", "3 > 3 Changed", "1 > - Deleted"] : ["2 > 1 Renumbered", "3 > 2 Changed", "1 > - Deleted"],
+    i === 0 ? ["1 > 1 Changed", "2 > 2 Unchanged", "3 > 3 Changed"] : ["2 > 1 Renumbered", "3 > 2 Changed", "1 > - Deleted"],
   ]),
   ...["The Act took effect on May 5, 1801.", "Whether lamps v. Oils goes on.", "Lamps glow (emphasis added in 1802).", "Section 5 took effect in 12 towns in 1801."].map((btl): (typeof cases)[number] => [
     `an Id. behind words that only look a bit like a citation: ${btl}`,
     ["Lamps glow. | Doe, Lamps 5 (1801).", `Oils burn. | ${btl}`, "Tar sticks. | Id. at 7."],
     ["Lamps glow. | Moss, Tar 7 (1805).", `Oils burn. | ${btl}`, "Tar sticks. | Id. at 7."],
-    ["- > 1 New", "2 > 2 Unchanged", "3 > 3 Changed", "1 > - Deleted"],
+    ["1 > 1 Changed", "2 > 2 Unchanged", "3 > 3 Changed"],
   ]),
   ...["See infra Part II.", "See supra Part I.A.", "See infra Table 1.", "See infra Appendix A.", "Supra Part II, supra note 9.", "See supra note 9 and accompanying text.", "See (n 9).", "See infra Part II (discussing Lamp v. Oil, 34 Inv. Rep. 5 (1850))."].map((btl): (typeof cases)[number] => [
     `an Id. behind words that only point to a place in the article: ${btl}`,
     ["Lamps glow. | Doe, Lamps 5 (1801).", `Oils burn. | ${btl}`, "Tar sticks. | Id. at 7."],
     ["Lamps glow. | Moss, Tar 7 (1805).", `Oils burn. | ${btl}`, "Tar sticks. | Id. at 7."],
-    ["- > 1 New", "2 > 2 Unchanged", "3 > 3 Changed", "1 > - Deleted"],
+    ["1 > 1 Changed", "2 > 2 Unchanged", "3 > 3 Changed"],
   ]),
   ...["See infra Part II; id. at 7.", "See infra Part II. See also id. at 7."].map((btl): (typeof cases)[number] => [
     `an Id. behind a pointer in the same footnote: ${btl}`,
     ["Lamps glow. | Doe, Lamps 5 (1801).", `Oils burn. | ${btl}`],
     ["Lamps glow. | Moss, Tar 7 (1805).", `Oils burn. | ${btl}`],
-    ["- > 1 New", "2 > 2 Changed", "1 > - Deleted"],
+    ["1 > 1 Changed", "2 > 2 Changed"],
   ]),
   [
     "an Id. behind a source of its own footnote",
     ["Lamps glow. | Doe, Lamps 5 (1801).", "Oils burn. | See infra Part II; Roe, supra note 9, at 4; id. at 7."],
     ["Lamps glow. | Moss, Tar 7 (1805).", "Oils burn. | See infra Part II; Roe, supra note 9, at 4; id. at 7."],
-    ["- > 1 New", "2 > 2 Unchanged", "1 > - Deleted"],
+    ["1 > 1 Changed", "2 > 2 Unchanged"],
   ],
   [
     "an Id. behind a footnote with nothing but content the tool can't compare",
@@ -159,7 +168,7 @@ const cases: [name: string, before: string[], now: string[], expected: string[]]
     ["Lamps glow. | [content not copied]", "Oils burn. | Id. at 7."],
     ["1 > 1 Changed", "2 > 2 Changed"],
   ],
-  ["an Id without its period", ["Lamps glow. | Doe 5.", "Oils burn. | Id at 7."], ["Lamps glow. | Roe 6.", "Oils burn. | Id at 7."], ["- > 1 New", "2 > 2 Changed", "1 > - Deleted"]],
+  ["an Id without its period", ["Lamps glow. | Doe 5.", "Oils burn. | Id at 7."], ["Lamps glow. | Roe 6.", "Oils burn. | Id at 7."], ["1 > 1 Changed", "2 > 2 Changed"]],
   ...["Roe, supra note 9, at 4.", "Roe, Moss & Hale, supra note 9.", "Roe, ‘Wicks’ (n 9) 5.", "See infra Part II; Roe, supra note 9.", "Roe, Wicks 9 (1850).", "See Lamp v. Oil, 34 Inv. Rep. 5 (1850).", "42 U.S.C. § 5.", "Lamps glow. See Roe, Wicks 9 (1850).", "Lamp Act § 5."].map((btl): (typeof cases)[number] => [
     `an Id. behind a footnote that cites something of its own: ${btl}`,
     ["Lamps glow. | Doe, Lamps 5 (1801).", `Oils burn. | ${btl}`, "Tar sticks. | Id. at 7."],
@@ -207,7 +216,7 @@ const cases: [name: string, before: string[], now: string[], expected: string[]]
     `a mention of the footnote before it, which was replaced: ${btl}`,
     ["Lamps glow. | Doe 5.", `Oils burn. | ${btl}`, "Wax melts. | Moss 7."],
     ["Lamps glow. | Roe 6.", `Oils burn. | ${btl}`, "Wax melts. | Moss 7."],
-    ["- > 1 New", "2 > 2 Changed", "3 > 3 Unchanged", "1 > - Deleted"],
+    ["1 > 1 Changed", "2 > 2 Changed", "3 > 3 Unchanged"],
   ]),
   [
     "a mention of the footnote after it, when one was added there",
@@ -244,6 +253,155 @@ const cases: [name: string, before: string[], now: string[], expected: string[]]
 ];
 for (const [name, before, now, expected] of cases) test(name, () => expect(seen(footnotes(...before), footnotes(...now))).toEqual(expected));
 
+/** Edits, moves and look-alikes. The last list has the pairs that are too uncertain to match. */
+const edits: [name: string, before: string[], now: string[], expected: string[], unsure?: string[]][] = [
+  ["a completely rewritten BTL on the same sentence", ["Lamps glow. | Doe, Lamps 5 (1801).", "Oils burn. | Roe 6."], ["Lamps glow. | Moss, Wicks 77.", "Oils burn. | Roe 6."], ["1 > 1 Changed", "2 > 2 Unchanged"]],
+  [
+    "a completely rewritten BTL on the same sentence, which moved",
+    ["Lamps in every town glow. | Doe, Lamps 5 (1801).", "Oils burn. | Roe 6.", "Wax melts. | Moss 7."],
+    ["Oils burn. | Roe 6.", "Wax melts. | Moss 7.", "Lamps in every town glow. | Hale, Wicks 77."],
+    ["2 > 1 Renumbered", "3 > 2 Renumbered", "1 > 3 Changed"],
+  ],
+  [
+    "a completely rewritten BTL on a short sentence in another place",
+    ["This is so. | Doe, Lamps 5 (1801).", "Oils burn. | Roe 6."],
+    ["Oils burn. | Roe 6.", "This is so. | Hale, Wicks 77."],
+    ["2 > 1 Renumbered", "- > 2 New", "1 > - Deleted"],
+    ["1 ? 2"],
+  ],
+  [
+    "both the sentence and the BTL replaced, in the same place",
+    ["Lamps glow. | Doe, Lamps 5 (1801).", "Oils burn. | Roe 6.", "Wax melts. | Moss 7."],
+    ["Lamps glow. | Doe, Lamps 5 (1801).", "Tar sticks. | Hale, Ice 88.", "Wax melts. | Moss 7."],
+    ["1 > 1 Unchanged", "- > 2 New", "3 > 3 Unchanged", "2 > - Deleted"],
+  ],
+  ["a few words of both changed", ["Most lamps in town glow at night. | Doe, Lamps 5 (1801)."], ["Many lamps in town glow at night. | Doe, Lamps 9 (1801)."], ["1 > 1 Changed"]],
+  [
+    "the same source with another page, on another sentence",
+    ["Lamps glow. | Doe, Lamps 5 (1801).", "Oils burn. | Roe 6."],
+    ["Oils burn. | Roe 6.", "Wax melts slowly. | Doe, Lamps 9 (1801)."],
+    ["2 > 1 Renumbered", "- > 2 New", "1 > - Deleted"],
+    ["1 ? 2"],
+  ],
+  [
+    "a similar sentence and BTL in another place",
+    ["Section 5 of the act bars oil lamps. | Lamp Act § 5.", "Oils burn. | Roe 6.", "Wax melts. | Moss 7."],
+    ["Oils burn. | Roe 6.", "Wax melts. | Moss 7.", "Section 8 of the act bars oil lamps. | Lamp Act § 8."],
+    ["2 > 1 Renumbered", "3 > 2 Renumbered", "- > 3 New", "1 > - Deleted"],
+    ["1 ? 3"],
+  ],
+  [
+    "a lightly edited sentence with a completely different BTL",
+    ["Most lamps in town glow at night. | Doe, Lamps 5 (1801)."],
+    ["Many lamps in town glow at night. | Hale, Ice 88."],
+    ["- > 1 New", "1 > - Deleted"],
+    ["1 ? 1"],
+  ],
+  [
+    "two edited footnotes in one sentence are told apart by their ATLs",
+    ["Lamps glow, | Lamps glow, but oils burn. | Doe, Lamps 5.", "but oils burn. | Lamps glow, but oils burn. | Roe, Oils 6."],
+    ["Lamps glow, | Lamps glow, but oils burn. | Hale, Ice 88.", "but oils burn. | Lamps glow, but oils burn. | Moss, Tar 99."],
+    ["1 > 1 Changed", "2 > 2 Changed"],
+  ],
+  [
+    "two edited footnotes in one sentence that seem to have changed places",
+    ["Lamps glow, | Lamps glow, but oils burn. | Doe, Lamps 5.", "but oils burn. | Lamps glow, but oils burn. | Roe, Oils 6."],
+    ["Lamps glow, | Lamps glow, but oils burn. | Roe, Oils 7.", "but oils burn. | Lamps glow, but oils burn. | Doe, Lamps 8."],
+    ["- > 1 New", "- > 2 New", "1 > - Deleted", "2 > - Deleted"],
+    ["2 ? 1", "1 ? 2"],
+  ],
+  [
+    "one of two footnotes on the same words is left, with a new BTL",
+    ["Lamps glow. | Doe, Lamps 5.", "Lamps glow. | Roe, Oils 6."],
+    ["Lamps glow. | Hale, Ice 88."],
+    ["- > 1 New", "1 > - Deleted", "2 > - Deleted"],
+    ["1 ? 1"],
+  ],
+  [
+    "the first mark of a sentence is gone, and the BTL at its end is different",
+    ["Lamps glow, | Lamps glow, but oils burn. | Doe, Lamps 5.", "but oils burn. | Lamps glow, but oils burn. | Roe, Oils 6."],
+    ["Lamps glow, but oils burn. | Hale, Ice 88."],
+    ["- > 1 New", "1 > - Deleted", "2 > - Deleted"],
+    ["2 ? 1"],
+  ],
+  [
+    "a BTL that moved to a sentence whose own footnote is gone",
+    ["Lamps in every town glow. | Doe, Lamps 5 (1801).", "Oils in every shop burn. | Roe, Oils 6 (1802)."],
+    ["Lamps in every town glow. | Roe, Oils 6 (1802)."],
+    ["- > 1 New", "1 > - Deleted", "2 > - Deleted"],
+    ["2 ? 1"],
+  ],
+  [
+    "a BTL that moved with a small edit, and a new one on its old sentence",
+    ["Lamps in every town glow. | Doe, Lamps of the Harbor 5 (1801)."],
+    ["Lamps in every town glow. | Hale, Ice 88.", "Oils burn in every shop. | Doe, Lamps of the Harbor 9 (1801)."],
+    ["- > 1 New", "- > 2 New", "1 > - Deleted"],
+    ["1 ? 2"],
+  ],
+  [
+    "a cross-reference that was renumbered on an edited sentence",
+    ["Lamps glow. | Doe, Lamps 5 (1801).", "Oils in every town burn. | Doe, supra note 1, at 9."],
+    ["Wax melts. | Moss 7.", "Lamps glow. | Doe, Lamps 5 (1801).", "Oils in most towns burn. | Doe, supra note 2, at 9."],
+    ["- > 1 New", "1 > 2 Renumbered", "2 > 3 Changed"],
+  ],
+  [
+    "cross-references alone don't show which footnote it is",
+    ["Lamps in every town glow at night. | See supra note 9.", "Oils burn. | Roe 6."],
+    ["Oils burn. | Roe 6.", "Lamps in every town glow by day. | See supra note 12."],
+    ["2 > 1 Renumbered", "- > 2 New", "1 > - Deleted"],
+    ["1 ? 2"],
+  ],
+  [
+    "a split: each part has one of the sources",
+    ["Lamps glow and oils burn. | Doe, Lamps 5 (1801); Roe, Oils 6 (1802)."],
+    ["Lamps glow | Lamps glow and oils burn. | Doe, Lamps 5 (1801).", "and oils burn. | Lamps glow and oils burn. | Roe, Oils 6 (1802)."],
+    ["- > 1 New", "- > 2 New", "1 > - Deleted"],
+    ["1 ? 2"],
+  ],
+  [
+    "footnotes around an edited one were also edited",
+    ["Lamps glow. | Doe, Lamps 5.", "Oils burn. | Roe, Oils 6.", "Wax melts. | Moss, Wax 7."],
+    ["Lamps glow. | Doe, Lamps 55.", "Oils burn. | Roe, Oils 66.", "Wax melts. | Moss, Wax 77."],
+    ["1 > 1 Changed", "2 > 2 Changed", "3 > 3 Changed"],
+  ],
+  [
+    "a footnote that still has its number, but was rewritten, is behind a cross-reference",
+    ["Lamps glow. | Doe, Lamps 5.", "Oils burn. | Doe, supra note 1, at 4.", "Tar sticks. | See supra note 4.", "Wax melts. | Moss, Wax 7 (1801)."],
+    ["Lamps glow. | Hale, Ice 88.", "Oils burn. | Doe, supra note 1, at 4.", "Tar sticks. | See supra note 4.", "Wax melts. | Moss, Wax 9 (1801)."],
+    ["1 > 1 Changed", "2 > 2 Changed", "3 > 3 Unchanged", "4 > 4 Changed"],
+  ],
+  [
+    "notes in the source itself, on a sentence that moved and changed a little",
+    ["Lamps in every town glow at night. | Jane Doe, Lamps, 5 Inv. L. Rev. 4, 34 n.3 & n.4.", "Oils burn. | Roe 6."],
+    ["Oils burn. | Roe 6.", "Lamps in every city glow at night. | Jane Doe, Lamps, 5 Inv. L. Rev. 4, 34 n.3 & n.4."],
+    ["2 > 1 Renumbered", "1 > 2 Changed"],
+  ],
+  ["empty footnotes without a sentence", [" | ", "Lamps glow. | Doe 5."], [" | Roe 6.", "Lamps glow. | Doe 5."], ["- > 1 New", "2 > 2 Unchanged", "1 > - Deleted"]],
+  [
+    "a small wording change, from several to most",
+    ["Several lamps glow. | Doe, Lamps 5 (1801)."],
+    ["Most lamps glow. | Doe, Lamps 5 (1801)."],
+    ["1 > 1 Changed"],
+  ],
+];
+for (const [name, before, now, expected, pairs = []] of edits) {
+  test(`edited: ${name}`, () => {
+    expect(seen(footnotes(...before), footnotes(...now))).toEqual(expected);
+    expect(unsure(footnotes(...before), footnotes(...now))).toEqual(pairs);
+  });
+}
+
+test("the reason says which parts were edited, and an Id. after an edited BTL may mean another source", () => {
+  const before = footnotes("Lamps in town glow. | Doe, Lamps 5 (1801).", "Oils burn. | Id.", "Wax melts. | See supra note 1.");
+  const now = footnotes("Lamps in towns glow. | Doe, Lamps 9 (1801).", "Oils burn. | Id.", "Wax melts. | See supra note 2.");
+  expect(compare(before, now, 1).footnotes.map(({ change }) => `${change.label}: ${change.reason}`)).toEqual([
+    "Changed: The BTL changed. The sentence changed",
+    "Changed: “Id.” may refer to a different source now",
+    // Note 2 is new in its text, so nothing is said about it.
+    "Changed: The BTL changed",
+  ]);
+});
+
 test("only formatting changed", () => {
   const [before, now] = [footnotes("Lamps glow. | Doe 5."), footnotes("Lamps glow. | Doe 5.")];
   now[0]!.formats.btl = [{ start: 0, end: 3, format: { italic: true } }];
@@ -260,7 +418,7 @@ test("each reason says only what is certain", () => {
     "Renumbered: Only the number changed",
     "Renumbered: Only the number changed",
     "New: Added in round 2. Each footnote in round 1 with the same text matches another one",
-    "Changed: Note 1 may be a different footnote now",
+    "Changed: Note 1 may be a different footnote now, or cite something else",
     "Changed: The sentence changed",
   ]);
   expect(deleted.map(({ change }) => `${change.label}: ${change.reason}`)).toEqual(["Deleted: Deleted or edited in round 2, where no footnote has the same text"]);
@@ -272,13 +430,13 @@ test("the reasons for a match that isn't certain, and for what else changed", ()
     return [...compared, ...deleted].map(({ change }) => `${change.label}: ${change.reason}`);
   };
   expect(reasons(["Lamps glow. | Doe 5.", "Oils burn. | Id."], ["Lamps glow. | Doe 5.", "Wax melts. | Roe 6.", "Glass breaks. | Id."]).slice(2)).toEqual([
-    "New: Added or moved in round 2. A footnote in round 1 has the same text, but it isn't clear that it's this one",
-    "Deleted: Deleted or moved in round 2. A footnote there has the same text, but it isn't clear that it's this one",
+    "New: Added, moved or edited in round 2. It may be old footnote 2, under “Deleted footnotes”",
+    "Deleted: Deleted, moved or edited in round 2. It may be footnote 3 of that round",
   ]);
   expect(reasons(["Lamps glow and dim. | Doe 5."], ["and dim. | Lamps glow and dim. | Doe 5."])).toEqual(["Changed: The ATL covers a different part of the sentence"]);
   expect(reasons(["Lamps glow. | Doe 5.", "Oils burn. | Id."], ["Lamps glow. | Roe 6.", "Oils burn. | Id."])[1]).toBe("Changed: “Id.” may refer to a different source now");
   expect(reasons(["Lamps glow. | Doe 5.", "Oils burn. | See the preceding note."], ["Lamps glow. | Roe 6.", "Oils burn. | See the preceding note."])[1]).toBe(
-    "Changed: It mentions the footnotes before or after it, which may be different ones now",
+    "Changed: It mentions the footnotes before or after it, which may be different ones now, or cite something else",
   );
 });
 
@@ -298,7 +456,9 @@ function checkAgainst({ before, now, key }: typeof invented) {
     if (previous !== undefined) expect(answer.previous, at).toContain(before[previous]!.number);
     // Changed is the more cautious label. The others say that nothing has to be checked again.
     if (["Unchanged", "Renumbered", "Minor"].includes(change.label)) expect(change.label, at).toBe(answer.label);
-    if (["Unchanged", "Renumbered"].includes(answer.label) && previous === undefined) missed.push(answer.number);
+    // One that was split or combined belongs to a later ticket.
+    const isOneToOne = answer.previous.length === 1 && !key.round2.footnotes.some(({ splitFrom }) => splitFrom === answer.previous[0]);
+    if (isOneToOne && !answer.orUnsure && previous === undefined) missed.push(answer.number);
   });
   const found = deleted.map(({ previous }) => before[previous]!.number);
   expect(found).toEqual(expect.arrayContaining(key.deleted.map(({ number }) => number)));
@@ -307,15 +467,16 @@ function checkAgainst({ before, now, key }: typeof invented) {
   return missed;
 }
 
-test("no match or label is wrong in the invented pair, and every footnote that stayed the same is found", () => {
+test("no match or label is wrong in the invented pair, and every footnote that wasn't split or combined is found", () => {
   expect(checkAgainst(invented)).toEqual([]);
 });
 
 test.describe("the full-length pair, made from the local article", () => {
   const article = findLocalArticle();
   test.skip(!article, "The article isn't on this computer.");
-  test("no match or label is wrong, and every footnote that stayed the same is found", () => {
+  test("no match or label is wrong, and every footnote that wasn't split or combined is found", () => {
     const { round1, round2, key } = makeFullLengthPair(article!);
+    expect(key.round1.footnotes).toHaveLength(210);
     expect(checkAgainst({ before: readDraft(round1).footnotes, now: readDraft(round2).footnotes, key })).toEqual([]);
   });
 });

@@ -11,9 +11,9 @@ const about = (round: number) =>
   `This index is a snapshot. It shows round ${round} as it was when the round was created. It doesn't update as people work, so ` +
   "a sign-off listed here may already be done.";
 const NOT_READY =
-  "Don't use this sub doc for real work yet, and keep the earlier sub docs. This version of the tool can't recognize a footnote that " +
-  "was edited: its old version is labeled Deleted and has the sourcing, and its new version is labeled New. It also doesn't carry over " +
-  "sub doc comments.";
+  "Don't use this sub doc for real work yet, and keep the earlier sub docs. When this version of the tool isn't certain that a " +
+  "footnote was edited, its old version is labeled Deleted and has the sourcing, and its new version is labeled New. When a BTL changed, " +
+  "someone has to move the sourcing to the right source. The tool also doesn't carry over sub doc comments.";
 /** Shown where there is nothing to say, so that a cell never looks forgotten. */
 export const NONE = "–";
 

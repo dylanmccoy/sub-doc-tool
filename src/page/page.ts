@@ -153,7 +153,7 @@ async function create(files: { draft: File; subDoc?: File }) {
     show(
       `${summarize(result)} Your browser is saving it as “${name}”. If you already have a file with that name, the new one ` +
         "usually gets a number.",
-      ...(files.subDoc ? ["It isn't ready for real use. Keep the current sub doc, because its sub doc comments aren't in the new one, and the sourcing of an edited footnote is under “Deleted footnotes”."] : []),
+      ...(files.subDoc ? ["It isn't ready for real use. Keep the current sub doc, because its sub doc comments aren't in the new one, and the sourcing of an edited footnote can be under “Deleted footnotes”."] : []),
       ...result.warnings,
     );
   } catch (error) {

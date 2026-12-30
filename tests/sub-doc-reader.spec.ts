@@ -459,7 +459,7 @@ test.describe("a file that isn't a usable sub doc gets a clear message", () => {
     ],
     [
       "a newer version's sub doc",
-      () => editPart(good, record, (xml) => xml.replace('"format":1', '"format":2').replace(`"toolVersion":"${version}"`, '"toolVersion":"9.1.0"')),
+      () => editPart(good, record, (xml) => xml.replace('"format":1', '"format":3').replace(`"toolVersion":"${version}"`, '"toolVersion":"9.1.0"')),
       "This sub doc was made with a newer version of the tool (9.1.0). Use that version or a later one.",
     ],
     ["a record cut short", () => editPart(good, record, (xml) => xml.replace(/"footnotes".*(?=<)/, "")), DAMAGED],

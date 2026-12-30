@@ -2,23 +2,32 @@ import { mentionedFootnotes, mentionedNeighbors } from "./cross-references";
 import type { Footnote } from "./draft-reader";
 import { sameFormats } from "./formatted-text";
 import type { Change } from "./labels";
+import { btlLikeness } from "./likeness";
+import { matchFootnotes } from "./matcher";
 import { hasPlaceholder } from "./placeholders";
 import { citesItself, PREVIOUS_SOURCE } from "./sources";
 
 export interface Comparison {
   /** One for each footnote of the new draft, in order. */
-  footnotes: { change: Change; /** Its place in the previous round, if it was there. */ previous?: number }[];
+  footnotes: {
+    change: Change;
+    /** Its place in the previous round, if it was there. */
+    previous?: number;
+    /** For a new footnote: the place in the previous round of a deleted one that it may be an edited version of. */
+    possible?: number;
+  }[];
   /** The footnotes of the previous round that the new draft doesn't have, in order. */
   deleted: { change: Change; previous: number }[];
 }
 
 /**
- * Compares the footnotes of two rounds. Only footnotes with the same BTL are matched, so one that was edited counts as
- * deleted and new, and the reasons say that it may have been edited. A wrong match is worse than a missed one.
+ * Compares the footnotes of two rounds. A wrong match is worse than a missed one. So where it isn't certain that a footnote
+ * was edited, it counts as deleted and new, and both reasons name the other one.
  */
 export function compare(before: Footnote[], now: Footnote[], previousRound: number): Comparison {
-  const matches = new Matcher(before, now).run();
-  const previousOf = new Map([...matches].map(([b, n]) => [n, b]));
+  const { matches, possible } = matchFootnotes(before, now);
+  const swap = (pairs: Map<number, number>) => new Map([...pairs].map(([b, n]) => [n, b]));
+  const [previousOf, possiblePreviousOf] = [swap(matches), swap(possible)];
   const changes = new Differences(before, now, matches, previousOf);
   const [then, current] = [`round ${previousRound}`, `round ${previousRound + 1}`];
 
@@ -31,6 +40,11 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
     footnotes: now.map(({ btl }, n) => {
       const previous = previousOf.get(n);
       if (previous !== undefined) return { previous, change: changes.describe(previous, n) };
+      const maybe = possiblePreviousOf.get(n);
+      if (maybe !== undefined) {
+        const reason = `Added, moved or edited in ${current}. It may be old footnote ${before[maybe]!.number}, under “Deleted footnotes”`;
+        return { possible: maybe, change: { label: "New", reason } };
+      }
       const reason = {
         none: `Added or edited in ${current}. No footnote in ${then} has the same text`,
         matched: `Added in ${current}. Each footnote in ${then} with the same text matches another one`,
@@ -40,6 +54,11 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
     }),
     deleted: before.flatMap(({ number, btl }, previous) => {
       if (matches.has(previous)) return [];
+      const maybe = possible.get(previous);
+      if (maybe !== undefined) {
+        const reason = `Deleted, moved or edited in ${current}. It may be footnote ${now[maybe]!.number} of that round`;
+        return [{ previous, change: { label: "Deleted", previousNumber: number, reason } }];
+      }
       const reason = {
         none: `Deleted or edited in ${current}, where no footnote has the same text`,
         matched: `Deleted in ${current}. Each footnote there with the same text matches another one`,
@@ -50,106 +69,12 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
   };
 }
 
-type Key = (footnote: Footnote) => string;
-const BTL: Key = ({ btl }) => btl;
-const BTL_AND_SENTENCE: Key = ({ btl, fullSentence }) => JSON.stringify([btl, fullSentence]);
-const EVERYTHING: Key = ({ btl, fullSentence, atl }) => JSON.stringify([btl, fullSentence, atl]);
+/** Under this likeness of its BTLs, a footnote was rewritten, so what refers to it may mean a source that it no longer cites. */
+const REWRITTEN = 0.5;
 
-const hasWords = (text: string) => /\p{L}/u.test(text);
-/** "Id." and "See Doe, supra note 5" can be the text of any footnote. A full citation nearly always has a number. */
-const standsAlone = ({ btl }: Footnote) => /\d/.test(btl) && !PREVIOUS_SOURCE.test(btl) && !/\b(?:supra|infra)\b/i.test(btl) && mentionedFootnotes(btl).length === 0;
-
-/** Finds the footnotes that are the same in both rounds, by their places in each. */
-class Matcher {
-  /** The place in the new round of each place in the previous one. */
-  private readonly found = new Map<number, number>();
-  private readonly taken = new Set<number>();
-
-  constructor(private readonly before: Footnote[], private readonly now: Footnote[]) {}
-
-  run(): Map<number, number> {
-    // The surest comes first. Each match can make others sure, so it starts over after any that finds something.
-    const rules = [
-      () => this.matchUnique(EVERYTHING, (footnote) => hasWords(footnote.fullSentence) || standsAlone(footnote)),
-      () => this.matchByPosition(),
-      () => this.matchUnique(BTL_AND_SENTENCE, ({ fullSentence }) => hasWords(fullSentence)),
-      () => this.matchUnique(BTL, (footnote) => standsAlone(footnote) && !this.isRepeated(footnote)),
-    ];
-    while (rules.some((rule) => rule()));
-    return this.found;
-  }
-
-  private match(before: number, now: number): void {
-    this.found.set(before, now);
-    this.taken.add(now);
-  }
-
-  private freeBefore = () => this.before.flatMap((_, b) => (this.found.has(b) ? [] : [b]));
-  private freeNow = () => this.now.flatMap((_, n) => (this.taken.has(n) ? [] : [n]));
-
-  /** Whether either round has several footnotes with this text, matched or not. */
-  private isRepeated = ({ btl }: Footnote) => [this.before, this.now].some((round) => round.filter((one) => one.btl === btl).length > 1);
-
-  /** Matches footnotes that only one footnote in each round could be. */
-  private matchUnique(key: Key, isEnough: (footnote: Footnote) => boolean): boolean {
-    const groups = this.group(key, this.freeBefore(), this.freeNow());
-    const sure = groups.filter(({ before, now }) => before.length === 1 && now.length === 1 && isEnough(this.before[before[0]!]!));
-    for (const { before, now } of sure) this.match(before[0]!, now[0]!);
-    return sure.length > 0;
-  }
-
-  /** Matches footnotes that are between the same two footnotes in both rounds. */
-  private matchByPosition(): boolean {
-    const sizeBefore = this.found.size;
-    for (const { before, now } of this.gaps()) {
-      // Identical in every way, so their order is all that tells them apart.
-      for (const same of this.group(EVERYTHING, before, now)) {
-        if (same.before.length === same.now.length) same.before.forEach((b, i) => this.match(b, same.now[i]!));
-      }
-      // Nothing was added or deleted here, so a footnote whose text is there once is the same one, even on a changed sentence.
-      const texts = (places: number[], footnotes: Footnote[]) => JSON.stringify(places.map((i) => footnotes[i]!.btl));
-      if (texts(before, this.before) !== texts(now, this.now)) continue;
-      for (const same of this.group(BTL, before, now)) {
-        if (same.before.length === 1 && !this.found.has(same.before[0]!)) this.match(same.before[0]!, same.now[0]!);
-      }
-    }
-    return this.found.size > sizeBefore;
-  }
-
-  /** The footnotes without a match that come right after one another, where the same footnotes are around them in both rounds. */
-  private gaps(): { before: number[]; now: number[] }[] {
-    const gaps: { before: number[]; now: number[] }[] = [];
-    for (let start = 0; start < this.before.length; start++) {
-      if (this.found.has(start)) continue;
-      let end = start;
-      while (end < this.before.length && !this.found.has(end)) end++;
-      const from = start === 0 ? 0 : this.found.get(start - 1)! + 1;
-      const to = end === this.before.length ? this.now.length : this.found.get(end)!;
-      const now = range(from, to);
-      if (now.length > 0 && !now.some((n) => this.taken.has(n))) gaps.push({ before: range(start, end), now });
-      start = end;
-    }
-    return gaps;
-  }
-
-  private group(key: Key, before: number[], now: number[]): { before: number[]; now: number[] }[] {
-    const groups = new Map<string, { before: number[]; now: number[] }>();
-    const groupOf = (footnote: Footnote) => {
-      const name = key(footnote);
-      if (!groups.has(name)) groups.set(name, { before: [], now: [] });
-      return groups.get(name)!;
-    };
-    for (const b of before) groupOf(this.before[b]!).before.push(b);
-    for (const n of now) groupOf(this.now[n]!).now.push(n);
-    return [...groups.values()];
-  }
-}
-
-const range = (from: number, to: number) => Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i);
-
-/** Works out what else changed about footnotes that have the same BTL. */
+/** Works out what changed about footnotes that are in both rounds. */
 class Differences {
-  /** For each footnote, what may be a different source now, although its text is the same. */
+  /** For each footnote, what may be a different source now, although the words for it are the same. */
   private readonly mayCiteAnother: { notes: number[]; neighbor: boolean; previousSource: boolean }[] = [];
 
   constructor(
@@ -162,8 +87,12 @@ class Differences {
     let mayDiffer = false;
     now.forEach((footnote, n) => {
       const b = previousOf.get(n);
-      const text = `${footnote.btl}\n${footnote.fullSentence}`;
-      const notes = mentionedFootnotes(text).filter((number) => !this.isSameNote(number));
+      const textOf = ({ btl, fullSentence }: Footnote) => `${btl}\n${fullSentence}`;
+      const text = textOf(footnote);
+      const isEdited = b !== undefined && before[b]!.btl !== footnote.btl;
+      // A number that is new in the text is part of what was edited.
+      const notesBefore = b === undefined ? undefined : new Set(mentionedFootnotes(textOf(before[b]!)));
+      const notes = mentionedFootnotes(text).filter((number) => (notesBefore?.has(number) ?? true) && !this.isSameNote(number));
       const neighbor = mentionedNeighbors(text).some((steps) => b === undefined || !this.isSameNeighbor(b, n, steps));
       const followsAnother = mayDiffer || b === undefined || !this.isSameNeighbor(b, n, -1);
       // Up to the first source that is certainly named, "Id." can refer to a source in an earlier footnote.
@@ -171,33 +100,37 @@ class Differences {
       const refersBack = footnote.sources.slice(0, named < 0 ? undefined : named + 1).some(({ text }) => PREVIOUS_SOURCE.test(text));
       this.mayCiteAnother.push({ notes, neighbor, previousSource: refersBack && followsAnother });
       // An "Id." after a footnote that names no source refers to one before that footnote.
-      mayDiffer = b === undefined || notes.length > 0 || neighbor || (followsAnother && (refersBack || named < 0)) || (named < 0 && hasPlaceholder(footnote.btl));
+      mayDiffer = b === undefined || isEdited || notes.length > 0 || neighbor || (followsAnother && (refersBack || named < 0)) || (named < 0 && hasPlaceholder(footnote.btl));
     });
   }
+
+  /** Whether two footnotes are the same one, and it wasn't rewritten. */
+  private isSame = (b: number, n: number) => this.matches.get(b) === n && (this.before[b]!.btl === this.now[n]!.btl || btlLikeness(this.before[b]!.btl, this.now[n]!.btl) >= REWRITTEN);
 
   /** Whether a number belongs to the same footnote in both rounds, or to none. */
   private isSameNote(number: number): boolean {
     const [b, ...moreBefore] = this.before.flatMap((one, i) => (one.number === number ? [i] : []));
     const [n, ...moreNow] = this.now.flatMap((one, i) => (one.number === number ? [i] : []));
     if (moreBefore.length + moreNow.length > 0) return false;
-    return b === undefined ? n === undefined : n !== undefined && this.matches.get(b) === n;
+    return b === undefined ? n === undefined : n !== undefined && this.isSame(b, n);
   }
 
   /** Whether the footnote so many steps from a matched one is the same in both rounds, or there is none in either. */
   private isSameNeighbor(b: number, n: number, steps: number): boolean {
     const isInBoth = this.before[b + steps] !== undefined && this.now[n + steps] !== undefined;
-    return isInBoth ? this.matches.get(b + steps) === n + steps : this.before[b + steps] === this.now[n + steps];
+    return isInBoth ? this.isSame(b + steps, n + steps) : this.before[b + steps] === this.now[n + steps];
   }
 
   describe(b: number, n: number): Change {
     const [before, now] = [this.before[b]!, this.now[n]!];
     const { notes, neighbor, previousSource } = this.mayCiteAnother[n]!;
     const reasons = [
+      now.btl !== before.btl && "The BTL changed",
       now.fullSentence !== before.fullSentence && "The sentence changed",
       now.fullSentence === before.fullSentence && now.atl !== before.atl && "The ATL covers a different part of the sentence",
-      notes.length === 1 && `Note ${notes[0]} may be a different footnote now`,
-      notes.length > 1 && `Notes ${notes.join(", ")} may be different footnotes now`,
-      neighbor && "It mentions the footnotes before or after it, which may be different ones now",
+      notes.length === 1 && `Note ${notes[0]} may be a different footnote now, or cite something else`,
+      notes.length > 1 && `Notes ${notes.join(", ")} may be different footnotes now, or cite something else`,
+      neighbor && "It mentions the footnotes before or after it, which may be different ones now, or cite something else",
       previousSource && "“Id.” may refer to a different source now",
       hasPlaceholder(`${now.btl}\n${now.fullSentence}`) && "It has a symbol, equation, picture or other content that the tool can't compare",
     ].filter((reason) => reason !== false);

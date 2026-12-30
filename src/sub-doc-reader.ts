@@ -4,7 +4,7 @@ import type { Job } from "./assignments";
 import { Bookmarks, INDEX } from "./bookmarks";
 import { isBlank } from "./edit-paragraph";
 import { NO_CONTENT, type Entry } from "./entry";
-import { atlName, BACK_TO_INDEX, EARLIER_WORDS, HEADING_GAP, headingParts, NAME_STYLE, NOTES, plainLines, PROMPTS, PROOF_PROMPTS, SECTIONS, SIGN_OFF_HEADER, toolFields, type ToolField } from "./entry-fields";
+import { atlName, BACK_TO_INDEX, EARLIER_WORDS, HEADING_GAP, headingParts, NAME_STYLE, NOTES, plainLines, PROMPTS, PROOF_PROMPTS, SECTIONS, SIGN_OFF_HEADER, TO_PLACE, toolFields, type ToolField } from "./entry-fields";
 import type { FormattedText } from "./formatted-text";
 import { writeIndex } from "./index-page";
 import { LeadError } from "./lead-error";
@@ -475,7 +475,7 @@ function readLines(row: Element, paragraphs: Paragraph[], signOffs: Set<Element>
     }
     const isBelowSignOffs = cell !== undefined && cell === cellWithSignOffs;
     const startsWithName = valOf(findW(visible(p!).find((el) => isW(el, "r") && el.textContent), "rPr"), "rStyle") === NAME_STYLE;
-    return PROOF_PROMPTS.reduce((left, words) => left.replace(words, ""), text)
+    return [TO_PLACE, ...PROOF_PROMPTS].reduce((left, words) => left.replace(words, ""), text)
       .split("\n")
       .map((line, i) => ({ text: line, cell, isBelowSignOffs, startsWithName: startsWithName && i === 0, paragraph: p! }));
   });

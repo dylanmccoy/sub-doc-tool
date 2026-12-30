@@ -7,12 +7,13 @@ import type { SignOff } from "./sign-offs";
 
 /** The namespace that tells the record apart from other data in a Word file. It must never change. */
 export const RECORD_NAMESPACE = "urn:sub-doc-tool:record";
-/** Raise this when an older version of the tool would misread the record. */
-const FORMAT = 1;
+/** Add one when an older version of the tool would misread the record. Version 0.10.0 and earlier don't know old parts of a BTL. */
+const FORMATS = { first: 1, withOldParts: 2 } as const;
 
 /** What a sub doc remembers for later rounds. People don't see it, and nothing they do in Word changes it. */
 export interface SubDocRecord {
-  format: typeof FORMAT;
+  /** The first one that has everything in it, so that older versions can still read what they know. */
+  format: (typeof FORMATS)[keyof typeof FORMATS];
   /** The version of the tool that made the sub doc. */
   toolVersion: string;
   round: number;
@@ -37,6 +38,11 @@ export interface RecordedSource extends FormattedText {
   /** Stays the same in every round, and no other source in the sub doc has it, even in another footnote. */
   id: string;
   /**
+   * The name of its field in the sub doc, such as "Old BTL part 1 of 2, round 1". The BTL changed after that round, so this
+   * is no longer a part of it, but the entry still has its sourcing. These come after the sources that the BTL has now.
+   */
+  oldPart?: string;
+  /**
    * The people assigned in round 1. In a later round, everyone named in the sign-offs it started with. The visible sign-offs
    * say who really did the work.
    */
@@ -49,7 +55,7 @@ export interface RecordedSource extends FormattedText {
 }
 
 export const newRecord = (content: Omit<SubDocRecord, "format" | "toolVersion">): SubDocRecord => ({
-  format: FORMAT,
+  format: content.footnotes.some(({ sources }) => sources.some(({ oldPart }) => oldPart)) ? FORMATS.withOldParts : FORMATS.first,
   toolVersion: version,
   ...content,
 });
@@ -63,7 +69,7 @@ export function readRecord(json: string): SubDocRecord {
     // Handled below, like a record that has the wrong contents.
   }
   if (typeof record?.format !== "number") throw damagedRecord();
-  if (record.format > FORMAT) {
+  if (record.format > FORMATS.withOldParts) {
     throw new LeadError(
       `This sub doc was made with a newer version of the tool (${record.toolVersion}). Use that version or a later one.`,
     );
