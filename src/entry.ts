@@ -72,7 +72,7 @@ export interface PartOfBtl {
 
 export const NO_CONTENT: RowContent = { aboveSignOffs: [], oddLines: [], belowSignOffs: [], fields: new Map(), rightSide: [], backgrounds: [], screenshots: [], marks: [], parts: [] };
 
-/** A row that people added, copied or split off. It has no source of its own. */
+/** What a row had in the previous sub doc. Unless it is a source's own, people added, copied or split it off. */
 export interface AddedRow {
   content: RowContent;
   /** Empty if it has none. */

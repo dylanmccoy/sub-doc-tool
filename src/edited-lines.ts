@@ -29,7 +29,7 @@ export class EditedLines {
     this.missing = missingLines;
     for (const [line, block] of foundLines) {
       this.addPiece(line, block);
-      if (wordsOf(block) === line.text) this.addMarks(block, line, line.nameLength);
+      if (wordsOf(block) === line.text) this.collectMarks(block, line, line.nameLength);
     }
   }
 
@@ -44,7 +44,7 @@ export class EditedLines {
       const { line, at } = found;
       this.addField(line);
       this.addPiece(line, block);
-      this.addMarks(block, line, wordsOf(block).indexOf(line.text) + line.nameLength);
+      this.collectMarks(block, line, wordsOf(block).indexOf(line.text) + line.nameLength);
       cutWords(copy, at, at + line.text.length);
       field ??= line.field;
     }
@@ -126,7 +126,7 @@ export class EditedLines {
   }
 
   private addField = ({ ids, field }: ToolLine) => this.fields.push({ sourceId: ids.sourceId, field });
-  private addMarks = (block: Element, line: ToolLine, at: number) => this.marks.push(...readMarks(block, line, at, line.start));
+  private collectMarks = (block: Element, line: ToolLine, at: number) => this.marks.push(...readMarks(block, line, at, line.start));
 }
 
 /**
