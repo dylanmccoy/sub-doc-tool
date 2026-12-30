@@ -14,8 +14,8 @@ import { findDamage, readWords } from "./support/sourcing";
 const draftOf = (footnotes: RandomPair["now"]) =>
   buildDraft({ body: footnotes.map(({ atl }, i) => p(t(atl), fn(i + 1))).join(""), footnotes: Object.fromEntries(footnotes.map(({ btl }, i) => [i + 1, btl])) });
 /** Fills in the names and dates that are still blank. */
-const signBlanks = (name: string) => (row: string) =>
-  row.replace(/<w:sdt><w:sdtPr><w:id w:val="\d+"\/><w:showingPlcHdr\/>(<w:text\/>|<w:date>).*?<\/w:sdt>/gs, (_, kind: string) => t(kind === "<w:text/>" ? name : "Oct 6, 2026"));
+const signBlanks = (name: string, date: string) => (row: string) =>
+  row.replace(/<w:sdt><w:sdtPr><w:id w:val="\d+"\/><w:showingPlcHdr\/>(<w:text\/>|<w:date>).*?<\/w:sdt>/gs, (_, kind: string) => t(kind === "<w:text/>" ? name : date));
 
 /** What is in one list and not, or not as often, in the other. */
 const missing = (before: string[], after: string[]) => {
@@ -38,7 +38,7 @@ interface Run {
   outcome: string[][];
 }
 
-/** Three rounds after the first one, with people's work and damage in each. Everyone signs one row a round, or one person signs them all. */
+/** Three rounds after the first one, with people's work and damage in each. Everyone signs one row a round, or one person signs them all, on one day in each round. */
 function run(seed: number, damageCount: number, { isOnePerson = false, kinds = undefined as string[] | undefined } = {}): Run {
   const pair = makeRandomPair(seed, 10, true);
   const wrong: string[] = [];
@@ -58,13 +58,11 @@ function run(seed: number, damageCount: number, { isOnePerson = false, kinds = u
     const round = i + 2;
     // About a third of the rows is left open.
     let nth = 0;
-    const worked = editEntries(subDoc, (xml) => xml.replace(ROW, (row) => (nth++, (nth * 7 + seed + round) % 3 === 0 ? row : both(signBlanks(isOnePerson ? "Ana Lark" : `Round${round} N${nth}`), prove(p(t(`note ${round * 1000 + nth}`))))(row))));
+    const worked = editEntries(subDoc, (xml) => xml.replace(ROW, (row) => (nth++, (nth * 7 + seed + round) % 3 === 0 ? row : both(signBlanks(isOnePerson ? "Ana Lark" : `Round${round} N${nth}`, `Oct ${round}, 2026`), prove(p(t(`note ${round * 1000 + nth}`))))(row))));
     const { damaged, done, deleted } = damageCount === 0 ? { damaged: worked, done: `${seed}`, deleted: [] } : pasteAtRandom(worked, seed * 10 + round, damageCount, kinds);
     const say = (some: unknown[], words: string) => some.length > 0 && wrong.push(`${done}, round ${round}: ${words} ${some.join()}`);
     const draft = draftOf(footnotes);
-    // When one person fills in a line that someone else had finished in another row that day, it looks pasted.
-    const isAskedAnyway = (warning: string) => kinds !== undefined && warning.startsWith("These finished sign-offs were added");
-    const previousWarnings = checkSettings({ draft, previousSubDoc: damaged }).previousWarnings.filter((one) => !isAskedAnyway(one));
+    const { previousWarnings } = checkSettings({ draft, previousSubDoc: damaged });
     if (/^\d+(?:: place an old part's sign-offs(, then place an old part's sign-offs)*)?$/.test(done)) say(previousWarnings, "called damage:");
     const later = createSubDoc({ draft, previousSubDoc: damaged }).subDoc;
     say(findDamage(later), "not a good file");
@@ -114,7 +112,7 @@ test("whatever people paste, move or delete in rounds where sources change too, 
   expect(Array.from({ length: 9 }, (_, i) => run(i + 1, 1 + (i % 3)).wrong).flat()).toEqual([]);
 });
 
-test("one person who signs everything on one day gets the same as many people when old rows are placed and deleted", () => {
+test("one person who signs everything gets the same as many people when old rows are placed and deleted", () => {
   test.setTimeout(240_000);
   for (let seed = 1; seed <= 8; seed++) {
     const [many, one] = [false, true].map((isOnePerson) => run(seed, 3, { isOnePerson, kinds: PLACING })) as [Run, Run];

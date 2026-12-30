@@ -13,6 +13,7 @@ const wordsIn = (el: Element) => all(el, "t").map((one) => one.textContent).join
 /** Without a table inside the cell. */
 const wordsOfCell = (cell: Element) => all(cell, "t").filter((one) => closestCell(one) === cell).map((one) => one.textContent).join("");
 const isLine = (line: Element) => /^(?:CC|QC)$/.test(children(line, "tc").length === 4 ? wordsOfCell(children(line, "tc")[1]!) : "");
+const isFinished = (line: Element) => /2026$/.test(wordsOfCell(children(line, "tc")[3]!));
 /** One can be without the names of its columns. */
 const isSignOffTable = (table: Element) => children(table, "tr").some(isLine) || children(children(table, "tr")[0] ?? table, "tc").map(wordsOfCell).join("").startsWith("RoundJob");
 const signOffTable = (row: Element) => all(row, "tbl").find(isSignOffTable);
@@ -35,6 +36,7 @@ interface Tools {
   isOldPart: (row: Element) => boolean;
   /** The rows of old parts that someone deleted, by tag. */
   deleted: string[];
+  nextPerson: () => string;
 }
 const twoRows = ({ rows, pick }: Tools) => {
   const from = pick(rows);
@@ -118,11 +120,47 @@ export const PASTES: Record<string, (tools: Tools) => void> = {
   },
 };
 
+/** What people do to rows that someone added, and to single sign-offs. The tests that use only the ones above keep their seeds. */
+const LINE_EDITS: Record<string, (tools: Tools) => void> = {
+  "delete an added row or its sign-offs": ({ rows, pick }) => {
+    const row = pick(rows.filter((one) => originalOf(one) === undefined && tagOf(one) === undefined));
+    if (!row) return;
+    const table = signOffTable(row)!;
+    const gone = pick([row, table, ...children(table, "tr").filter(isLine)]);
+    gone.parentNode!.removeChild(gone);
+  },
+  "paste finished lines in another table": (tools) => {
+    const { from, to } = twoRows(tools);
+    const { pick } = tools;
+    const lines = children(signOffTable(from)!, "tr").filter((line) => isLine(line) && isFinished(line));
+    const [table, places] = [signOffTable(to)!, children(signOffTable(to)!, "tr").filter(isLine)];
+    if (lines.length === 0 || places.length === 0) return;
+    const before = pick([places[0]!, ...places, null]);
+    for (const line of pick([lines, lines.slice(0, 1)])) table.insertBefore(line.cloneNode(true), before);
+  },
+  "fill in a row": ({ rows, pick, make, nextPerson }) => {
+    const row = pick(rows.filter((one) => all(signOffTable(one)!, "showingPlcHdr").length > 0));
+    if (!row) return;
+    const person = nextPerson();
+    for (const line of all(row, "tr").filter(isLine)) {
+      for (const [at, words] of [[2, person], [3, "Oct 9, 2026"]] as const) {
+        const cell = children(line, "tc")[at]!;
+        if (all(cell, "showingPlcHdr").length === 0) continue;
+        blocks(cell).forEach((one) => cell.removeChild(one));
+        const text = make("t");
+        text.textContent = words;
+        cell.appendChild(make("p", make("r", text)));
+      }
+    }
+  },
+};
+export const LINE_KINDS = Object.keys(LINE_EDITS);
+
 /** What people do to old rows when they place what is in them. */
 export const PLACING = ["place an old part's sign-offs", "delete an old part's row"];
 
 /** Gives the damaged sub doc, and what was done to it. */
-export function pasteAtRandom(subDoc: Uint8Array, seed: number, count: number, kinds = Object.keys(PASTES)): { damaged: Uint8Array; done: string; deleted: string[] } {
+export function pasteAtRandom(subDoc: Uint8Array, seed: number, count: number, kinds = Object.keys(PASTES), nameOf = (nth: number) => `Filler ${"ABCDEFGH"[nth]}${nth}`): { damaged: Uint8Array; done: string; deleted: string[] } {
   let state = seed;
   const pick: Pick = (some) => {
     state = (state * 1103515245 + 12345) % 2147483648;
@@ -146,6 +184,7 @@ export function pasteAtRandom(subDoc: Uint8Array, seed: number, count: number, k
     }
     return one;
   };
+  let fillers = 0;
   const done: string[] = [];
   const deleted: string[] = [];
   const linesOf = new Map(rowsIn(document).map((row) => [originalOf(row), all(row, "tr").filter(isLine)]));
@@ -154,7 +193,7 @@ export function pasteAtRandom(subDoc: Uint8Array, seed: number, count: number, k
   const isOldPart = (row: Element) => originalOf(row) !== undefined && old.has(originalOf(row));
   for (let i = 0; i < count; i++) {
     const name = pick(kinds);
-    PASTES[name]!({ rows: rowsIn(document), pick, make, copy, deleted, isOldPart, ownLines });
+    ({ ...PASTES, ...LINE_EDITS })[name]!({ rows: rowsIn(document), pick, make, copy, deleted, isOldPart, ownLines, nextPerson: () => nameOf(fillers++) });
     done.push(name);
   }
   return { damaged: zipSync({ ...unzipSync(subDoc), [PAGES]: strToU8(new XMLSerializer().serializeToString(document)) }), done: `${seed}: ${done.join(", then ")}`, deleted };
@@ -162,20 +201,20 @@ export function pasteAtRandom(subDoc: Uint8Array, seed: number, count: number, k
 const PEOPLE = /^(?:Ana Lark|Ben Moss|Cy Fenn|Di Reed|Eli Voss|Flo Hart|Gus Pine|Hal Rowe|Ida Swan)$/;
 
 /** What each source's own row has: its notes, and who finished the sign-offs that count there. */
-export function readOwnRows(subDoc: Uint8Array): Map<string, { notes: string[]; people: string[] }> {
+export function readOwnRows(subDoc: Uint8Array): Map<string, { notes: string[]; people: string[]; hasRowInside: boolean }> {
   /** A table inside one that doesn't count doesn't either. */
   const isExtra = (el: Element): boolean => {
     const above = el.previousSibling as Element | null;
     return (el.localName === "tbl" && above !== null && wordsIn(above).startsWith("These sign-offs don't count")) || (el.localName !== "body" && isExtra(el.parentNode as Element));
   };
   return new Map(
-    rowsIn(open(subDoc)).flatMap((row) => {
+    rowsIn(open(subDoc)).flatMap((row, _, rows) => {
       // Something pasted above the row's own left side has the marker of another row, but not its bookmark.
       const tag = originalOf(row)?.replace(/^_sd_(\w+)_(\w+)$/, "sd:$1.$2") ?? tagOf(row);
       if (!tag) return [];
       const lines = all(row, "tbl").filter((table) => isSignOffTable(table) && !isExtra(table)).flatMap((table) => children(table, "tr").filter(isLine));
       const people = lines.map((line) => children(line, "tc").map(wordsOfCell)).flatMap(([, , name, date]) => (/2026$/.test(date ?? "") ? [name!] : []));
-      return [[tag, { notes: wordsIn(row).match(/note \d+/g) ?? [], people }] as const];
+      return [[tag, { notes: wordsIn(row).match(/note \d+/g) ?? [], people, hasRowInside: all(row, "tr").some((one) => rows.includes(one)) }] as const];
     }),
   );
 }

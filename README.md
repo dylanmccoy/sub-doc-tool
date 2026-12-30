@@ -107,7 +107,10 @@ or cancel. The same list is on the page afterwards. Damage never makes the tool 
 - Only a row's own table of sign-offs counts. One that came with something pasted there, or that was pasted over the row's own, stays
   in the row, and a line above it says that it doesn't count. That is also so for finished lines without the names of the columns. A
   table is the row's own if it still has something that was asked for or finished there, unless all of it can be from one other source.
-  What was finished for an old part of the same BTL can be in it too.
+  What was finished for an old part of the same BTL, or in a row below one, can be in it too. When someone deletes a table that doesn't
+  count and leaves the line above it, the line goes too, if the tool can still tell which table is the row's own.
+- When someone copies finished lines from another source into a row's own table, they count, and the lead is told whose they are. That
+  is also so when they are above the row's own.
 - When a table was pasted over one with the same rounds and jobs, and nothing in that one was finished at the start of the round, the
   tool can't tell them apart, and the pasted sign-offs count. The lead is told that they are in another row too, but not if both
   tables were finished in that round, because nothing shows that the other names were there.

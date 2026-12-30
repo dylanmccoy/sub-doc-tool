@@ -50,6 +50,8 @@ export const STRUCK_OUT = "(struck out)";
 
 /** Starts the line above a table of sign-offs that someone pasted in a row. The next round knows the table by it. */
 export const NOT_COUNTED = "These sign-offs don't count";
+/** What the tool writes above such a table, with a round or a pattern for one. */
+export const notCountedIn = (round: number | string) => `${NOT_COUNTED}, because in round ${round} they were in a table that isn't this row's own:`;
 
 /** Why a sign-off with a date isn't finished, in words for the lead. */
 export function whyNotDone(signOff: SignOff): string | undefined {

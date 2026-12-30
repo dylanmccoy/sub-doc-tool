@@ -263,6 +263,7 @@ const sourceRecord = ({ cc, qc }: Entry, { id, oldPart, isRemoved, meant, text, 
   qc: signOffs ? namesIn(signOffs, "QC").filter(Boolean) : qc,
   ...(signOffs && { signOffs }),
   ...(oldPart && { notes: content ? notesOf(content) : [] }),
+  ...(content?.notCounted?.length && { notCounted: content.notCounted }),
   screenshots: [...screenshots.map(({ bytes }) => fingerprint(bytes)), ...(content?.screenshots ?? [])],
 });
 
@@ -270,7 +271,9 @@ const footnoteRecord = (entry: Entry): RecordedFootnote => {
   const { id, number, atl, fullSentence, btl, formats, change, sources, screenshotsAround = [] } = entry;
   const rows = addedRowsOf(entry);
   const currentRows = addedRowsOf({ added: entry.added, sources: currentSources(sources) });
-  const added = { signOffs: currentRows.flatMap(({ signOffs }) => signOffs), screenshots: [...rows.flatMap(({ content }) => content.screenshots), ...screenshotsAround] };
+  const belowOldParts = addedRowsOf({ sources: sources.filter(({ oldPart }) => oldPart) }).flatMap(({ signOffs }) => signOffs.filter(isDone));
+  const notCounted = rows.flatMap(({ signOffs, content }) => (content.notCounted?.length ? [{ signOffs, tables: content.notCounted }] : []));
+  const added = { signOffs: currentRows.flatMap(({ signOffs }) => signOffs), ...(belowOldParts.length > 0 && { belowOldParts }), ...(notCounted.length > 0 && { notCounted }), screenshots: [...rows.flatMap(({ content }) => content.screenshots), ...screenshotsAround] };
   return {
     id,
     number,
@@ -280,7 +283,7 @@ const footnoteRecord = (entry: Entry): RecordedFootnote => {
     formats,
     ...(change && { change }),
     sources: sources.map((source) => sourceRecord(entry, source)),
-    ...(added.signOffs.length + added.screenshots.length > 0 && { added }),
+    ...(added.signOffs.length + belowOldParts.length + notCounted.length + added.screenshots.length > 0 && { added }),
   };
 };
 

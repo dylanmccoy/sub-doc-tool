@@ -6,11 +6,14 @@ import { CHECK_PROOF, NO_PROOF, OLD_PROMPTS, PROOF_PROMPTS } from "./entry-field
 import type { RowContent } from "./entry";
 import { fieldStart, type StoredRow } from "./sub-doc-reader";
 import { cellsIn, closest, isEmpty } from "./nested-rows";
-import { NOT_COUNTED } from "./sign-offs";
+import { notCountedIn } from "./sign-offs";
 import { attr, childElements, elements, findW, isW, RELATIONSHIPS, W } from "./word-file";
 
 /** Things that people put in a paragraph besides words. */
 const hasObject = (block: Element) => /^(?:drawing|pict|object|AlternateContent|altChunk)$/.test(block.localName!) || elements(block, "*").some((el) => /^(?:drawing|pict|object)$/.test(el.localName!)) || isW(block, "tbl");
+
+/** What the tool wrote above a table that doesn't count. */
+const NOT_COUNTED_LINE = new RegExp(`^${notCountedIn("\\d+")}`);
 
 /**
  * Takes what people put in a row, and leaves out what the tool wrote there. It works on copies, so the sub doc stays as it is.
@@ -35,6 +38,7 @@ export function takeContent(element: Element, stored: StoredRow, round: number, 
     widths: cells.length === 2 ? widthsOf(cells) : undefined,
     marks: edited.marks,
     parts: [],
+    notCounted: extraTables.map(({ signOffs }) => signOffs),
   };
   let prompt: string | undefined;
   const notAsked = [...OLD_PROMPTS, CHECK_PROOF];
@@ -42,6 +46,10 @@ export function takeContent(element: Element, stored: StoredRow, round: number, 
   const cleaned = (block: Element): Element => {
     const copy = block.cloneNode(true) as Element;
     if (!isW(copy, "p")) return copy;
+    // Someone can delete a table that doesn't count, and leave the line above it.
+    const below = nextElement(block);
+    const [line] = NOT_COUNTED_LINE.exec(wordsOf(copy)) ?? [];
+    if (line && !(below && isW(below, "tbl") && below !== signOffTable)) cutWords(copy, 0, line.length);
     for (const words of [...notAsked, ...PROOF_PROMPTS]) {
       const at = wordsOf(copy).indexOf(words);
       if (at < 0) continue;
@@ -53,7 +61,7 @@ export function takeContent(element: Element, stored: StoredRow, round: number, 
   };
 
   /** Says above a table of sign-offs that someone pasted in the row that they don't count. */
-  const notCounted = (): Element => explain(element.ownerDocument!.createElementNS(W, "w:p"), `${NOT_COUNTED}, because in round ${round} they were in a table that isn't this row's own:`);
+  const notCounted = (): Element => explain(element.ownerDocument!.createElementNS(W, "w:p"), notCountedIn(round));
   const labeled = (block: Element, copy: Element): Element[] => {
     const isExtra = extraTables.some(({ table, isNew }) => isNew && (table === block || elements(block, "tbl").includes(table)));
     return isExtra ? [notCounted(), copy] : [copy];
@@ -127,6 +135,11 @@ export function trimBlanks(blocks: Element[]): Element[] {
   const first = blocks.findIndex((block) => !isBlank(block));
   return first < 0 ? [] : blocks.slice(first, blocks.map(isBlank).lastIndexOf(false) + 1);
 }
+
+const nextElement = (el: Element): Element | undefined => {
+  const siblings = childElements(el.parentNode as Element);
+  return siblings[siblings.indexOf(el) + 1];
+};
 
 /** Pictures, tables and other things that people put in a sign-off. */
 function pasteInSignOffs(table: Element, oddLines: Element[]): Element[] {

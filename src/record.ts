@@ -46,8 +46,15 @@ export interface RecordedFootnote extends Omit<Footnote, "sources" | "comments">
   /** What this round's heading says about it. Round 1 has none. */
   change?: Change;
   sources: RecordedSource[];
-  /** The sign-offs and the fingerprints of the screenshots that the tool put in its entry outside the rows of its sources. The sign-offs below an old part aren't here. */
-  added?: { signOffs: SignOff[]; screenshots: string[] };
+  /** The sign-offs and the fingerprints of the screenshots that the tool put in its entry outside the rows of its sources. `signOffs` doesn't have those below old parts. */
+  added?: {
+    signOffs: SignOff[];
+    screenshots: string[];
+    /** The finished sign-offs in rows below an old part. People can place these, as they do with the old part's own. Versions before 0.17.1 don't store them. */
+    belowOldParts?: SignOff[];
+    /** The rows with a table that doesn't count: the row's own sign-offs, and those of each such table. Versions before 0.17.1 don't store them. */
+    notCounted?: { signOffs: SignOff[]; tables: SignOff[][] }[];
+  };
 }
 
 export interface RecordedSource extends FormattedText {
@@ -72,6 +79,8 @@ export interface RecordedSource extends FormattedText {
   signOffs?: SignOff[];
   /** The lines that people wrote in the row of an old part, so that the lead is told when someone deletes it. Versions before 0.16.0 don't store them. */
   notes?: string[];
+  /** The sign-offs of each table in its row that doesn't count, so that a later round can tell them from the row's own. Versions before 0.17.1 don't store them. */
+  notCounted?: SignOff[][];
   /** The fingerprint of each screenshot the tool put in the source's row, in order. */
   screenshots: string[];
 }
@@ -81,6 +90,9 @@ export const newRecord = (content: Omit<SubDocRecord, "format" | "toolVersion">,
   toolVersion: version,
   ...content,
 });
+
+/** The sign-offs that the tool put in rows that people added to an entry. Of those below old parts, only the finished ones are known. */
+export const addedSignOffs = ({ added }: Pick<RecordedFootnote, "added">): SignOff[] => [...(added?.signOffs ?? []), ...(added?.belowOldParts ?? [])];
 
 /** The sources that the BTL has now, without its old parts. */
 export const currentSources = <T extends Pick<RecordedSource, "oldPart">>(sources: T[]): T[] => sources.filter(({ oldPart }) => !oldPart);

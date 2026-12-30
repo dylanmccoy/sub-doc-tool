@@ -203,6 +203,12 @@ test.describe("one person signed several rows on one day, and only some of the o
   const linesIn = (row: string) => row.match(LINE)!.join("").replace(/<w:bookmark(?:Start|End)[^>]*>/g, "");
   const without = (row: string, proof: string) => row.replace(LINE, "").replace(p(t(proof)), p());
   const signed = (subDoc: Uint8Array) => editRows(subDoc, (row, i) => sign("Ana", "Oct 6, 2026")(prove(`P${i + 1}`)(row)));
+  const sign2 = (proof: string) => (row: string) => sign("Ana", "Oct 6, 2026")(prove(proof)(row));
+  const entryXmlOf = (subDoc: Uint8Array) => {
+    let entries = "";
+    editEntries(subDoc, (xml) => `${(entries = xml)} `);
+    return entries;
+  };
   /** Each row with sign-offs of Ana's or proof, such as "Old: Carl Moss, Wax 7 (1805). Ana 2 P1". */
   const kept = (subDoc: Uint8Array, headings: string[]) =>
     headings.flatMap((heading) =>
@@ -260,6 +266,46 @@ test.describe("one person signed several rows on one day, and only some of the o
     const subDoc = editRow(cut, 1, (row) => prove("P2")(row).replace(/(?=<\/w:tbl>)/, () => lines));
     expect(lostOnes(drafts[1]!, subDoc)).toEqual([expect.stringContaining(`FN 1: ${LOST}`)]);
     expect(kept(next(subDoc, ...drafts[1]!).subDoc, ["FN 1", "FN 2"])).toEqual(["Now: Nina Hale, Ice 9 (1807). Ana 2 P1", "Now: Carl Moss, Wax 9 (1805). Ana 2 P2"]);
+  });
+
+  /** FN 1's old row was deleted, and only FN 2's sign-offs were placed, so its proof is still in its old row. */
+  const LEFT = "Old: Nina Hale, Ice 9 (1807). Ana 0 P2";
+  for (const [name, note, proofs, typedThere] of [
+    ["the new row has the same note", "Checked", ["P1", "P2"], "Checked"],
+    ["the new row has a word with the note in it", "ok", ["P1", "P2"], "Looks right"],
+    ["the new row has the same proof", "", ["P1", "P2"], "P1"],
+  ] as const) {
+    test(`a deleted row doesn't take the lines that were placed in another footnote: ${name}`, () => {
+      const drafts = [[WAX(7), ICES(9)], [WAX(9), ICES(12)]];
+      const first = editRows(round1(...drafts[0]!), (row, i) => sign("Ana", "Oct 6, 2026")(prove(proofs[i]!)(i === 0 ? row.replace(/(>Notes<.*?)<\/w:p>/s, `$1${t(note)}</w:p>`) : row)));
+      const second = next(first, ...drafts[1]!).subDoc;
+      const lines = linesIn([...entryXmlOf(second).matchAll(ROW)][3]![0]);
+      const placed = editRows(second, (row, i) => (i === 1 ? "" : i === 2 ? prove(typedThere)(row).replace(/(?=<\/w:tbl>)/, () => lines) : i === 3 ? row.replace(LINE, "") : row));
+      expect(lostOnes(drafts[1]!, placed)).toEqual([expect.stringMatching(/FN 1 \(Old BTL part 1 of 1, round 1\): (?:notes, )?CC of round 1 by Ana and QC of round 1 by Ana\. The new/)]);
+      const { subDoc } = next(placed, ...drafts[1]!);
+      expect(kept(subDoc, ["FN 1", "FN 2"])).toEqual([`Now: Nina Hale, Ice 12 (1807). Ana 2${typedThere === "P1" ? " P1" : ""}`, LEFT]);
+      expect(lostOnes(drafts[1]!, subDoc)).toEqual([]);
+    });
+  }
+
+  for (const typed of ["P1", "P1.", "New edition. P1"]) test(`the lines of a deleted row can be placed with their proof, typed as "${typed}", in another footnote, and the lead is told about that footnote's own`, () => {
+    const drafts = [[WAX(7), ICES(9)], [WAX(9), ICES(12)]];
+    const second = next(editRows(round1(...drafts[0]!), (row, i) => sign("Ana", "Oct 6, 2026")(prove(`P${i + 1}`)(row))), ...drafts[1]!).subDoc;
+    const lines = linesIn([...entryXmlOf(second).matchAll(ROW)][1]![0]);
+    const placed = editRows(second, (row, i) => (i === 1 || i === 3 ? "" : i === 2 ? prove(typed)(row).replace(/(?=<\/w:tbl>)/, () => lines) : row));
+    const [told, ...more] = lostOnes(drafts[1]!, placed);
+    expect(told).toContain(`FN 2 (Old BTL part 1 of 1, round 1): `);
+    expect(told).toContain("CC of round 1 by Ana and QC of round 1 by Ana");
+    expect(told).not.toMatch(/FN 1 \([^)]*\): (?:notes, )?CC/);
+    expect(more).toEqual([]);
+  });
+
+  test("the right row is named when two footnotes have the same proof, and one was placed whole", () => {
+    const drafts = [[WAX(7), ICES(9)], [WAX(9), ICES(12)]];
+    const second = next(editRows(round1(...drafts[0]!), sign2("PP")), ...drafts[1]!).subDoc;
+    const lines = linesIn([...entryXmlOf(second).matchAll(ROW)][3]![0]);
+    const placed = editRows(second, (row, i) => (i === 1 || i === 3 ? "" : i === 2 ? prove("PP")(row).replace(/(?=<\/w:tbl>)/, () => lines) : row));
+    expect(lostOnes(drafts[1]!, placed)).toEqual([expect.stringContaining(`FN 1 (Old BTL part 1 of 1, round 1): ${LOST}. The new`)]);
   });
 
   for (const [placed, deleted] of [[0, 1], [1, 0]] as const) {

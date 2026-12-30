@@ -12,7 +12,7 @@ import { LeadError } from "./lead-error";
 import { readHeadingBookmark, readMarkerName, type SourceIds } from "./markers";
 import { closest, takeOutNestedRows } from "./nested-rows";
 import { isGone, readParagraphs, type Paragraph } from "./paragraphs";
-import { newRecord, readRecord, RECORD_NAMESPACE, type SubDocRecord } from "./record";
+import { addedSignOffs, newRecord, readRecord, RECORD_NAMESPACE, type SubDocRecord } from "./record";
 import { fingerprint } from "./screenshots";
 import { DONE, isDone, NOT_COUNTED, NOT_DONE, STRUCK_OUT, UPDATED, writtenSignOffs, type SignOff } from "./sign-offs";
 import { Styles } from "./styles";
@@ -534,10 +534,24 @@ class BodyReader {
     };
     /** Whether a row that isn't a copy of this one has the same finished sign-off. */
     const isInAnother = (one: SignOff) => [...(this.finished.get(keyOf(one)) ?? [])].some((other) => other !== row && !isCopy(other));
+    /** Someone can delete a table that doesn't count, and leave the line that says so. It is then above the row's own. */
+    const isUnderLeftLine = ({ signOffs }: (typeof tables)[number]) => {
+      if (another || !tables.every((one) => isMarked(one.table, row))) return false;
+      const namedOnes = (some: SignOff[]) => some.filter(({ name }) => name).map(keyOf);
+      const keys = signOffs.map(keyOf);
+      // Nothing shows which of the rows that someone added this is.
+      const rows = own ? [{ signOffs: this.writtenIn(own.sourceId), tables: this.sourceOf(own.sourceId)?.notCounted }] : this.record.footnotes.flatMap(({ added }) => added?.notCounted ?? []);
+      if (rows.some((one) => namedOnes(one.signOffs).length > 0 && namedOnes(one.signOffs).every((key) => keys.includes(key)))) return true;
+      const isAsked = rows.some((one) => one.signOffs.some(({ round, job }) => signOffs.some((line) => line.round === round && line.job === job)));
+      // A table that nobody had filled in can have any names now, so nothing tells it from the row's own.
+      return isAsked && rows.every(({ tables: others }) => others?.map(namedOnes).every((some) => some.length > 0 && !some.some((key) => keys.includes(key))));
+    };
     const isInSignOff = (table: Element) => tables.some((other) => other.table !== table && elements(other.table, "tbl").includes(table));
+    /** What was finished in the rows that people added. If it is in no other row now, it is this one's. */
+    const inAddedRows = new Set(markers.length === 0 ? this.record.footnotes.flatMap(addedSignOffs).filter(isDone).map(keyOf) : []);
     const movable = own ? this.finishedForOldParts(own.sourceId) : new Set<string>();
     const ranked = tables
-      .filter(({ table }) => !isMarked(table, row) && !isInSignOff(table))
+      .filter((one) => (!isMarked(one.table, row) || isUnderLeftLine(one)) && !isInSignOff(one.table))
       .map(({ table, signOffs }) => {
         const keys = signOffs.map(keyOf);
         const countOf = (sourceId: string | undefined) => this.namedIn(sourceId).filter((key) => keys.includes(key)).length;
@@ -558,7 +572,7 @@ class BodyReader {
           table,
           // A copied line can bring another marker, so the sign-offs decide.
           isPossible: !isUncertain && !(own && this.isAnothersTable(own.sourceId, signOffs, isInAnother)) && (!isAnothers || ownCount > otherCount || (ownCount === otherCount && copies === 0 && tables.length === 1)),
-          rank: [ownCount, askedCount * 2 - signOffs.filter((one) => !movable.has(keyOf(one))).length, +!isAnothers, +(own !== undefined && above.get(table) === own.sourceId), +(table === first), -copies],
+          rank: [ownCount + signOffs.filter((one) => inAddedRows.has(keyOf(one)) && !isInAnother(one)).length, askedCount * 2 - signOffs.filter((one) => !movable.has(keyOf(one))).length, +!isAnothers, +(own !== undefined && above.get(table) === own.sourceId), +(table === first), -copies],
         };
       })
       .filter(({ isPossible }) => isPossible);
@@ -575,7 +589,7 @@ class BodyReader {
     const named = new Set(this.namedIn(sourceId));
     if (written.length === 0 || !signOffs.some(isDone) || signOffs.some((one) => named.has(keyOf(one)))) return false;
     const movable = this.finishedForOldParts(sourceId);
-    const others = this.record.footnotes.flatMap(({ sources, added }) => [...sources.filter(({ id }) => id !== sourceId).map(({ id }) => this.writtenIn(id)), added?.signOffs ?? []]);
+    const others = this.record.footnotes.flatMap(({ sources, added }) => [...sources.filter(({ id }) => id !== sourceId).map(({ id }) => this.writtenIn(id)), added?.signOffs ?? [], added?.belowOldParts ?? []]);
     const wasElsewhere = new Set(others.flat().filter(isDone).map(keyOf));
     const isSameJob = (a: SignOff) => (b: SignOff) => a.round === b.round && a.job === b.job;
     /** Someone filled in a line, took it over or corrected it. A finished one doesn't turn into one that is somewhere else. */
@@ -595,10 +609,10 @@ class BodyReader {
     });
   }
 
-  /** What was finished for the old parts of the BTL that a source is in now. */
+  /** What was finished for the old parts of the BTL that a source is in now, also in rows that people added below those. */
   private finishedForOldParts(sourceId: string): Set<string> {
-    const sources = this.record.footnotes.find((one) => one.sources.some(({ id }) => id === sourceId))?.sources ?? [];
-    return new Set(sources.filter(({ id, oldPart }) => oldPart && id !== sourceId).flatMap(({ id }) => this.writtenIn(id)).filter(isDone).map(keyOf));
+    const { sources = [], added } = this.record.footnotes.find((one) => one.sources.some(({ id }) => id === sourceId)) ?? {};
+    return new Set([...sources.filter(({ id, oldPart }) => oldPart && id !== sourceId).flatMap(({ id }) => this.writtenIn(id)), ...(added?.belowOldParts ?? [])].filter(isDone).map(keyOf));
   }
 
   /**
@@ -606,7 +620,7 @@ class BodyReader {
    * it has no finished work for a round, no line that the tool wrote for someone, and not all of the row's own requests.
    */
   private areSignOffs(signOffs: SignOff[], own: Marker | undefined): boolean {
-    const known = new Set(this.record.footnotes.flatMap(({ sources, added }) => [...sources.flatMap(({ id }) => this.namedIn(id)), ...(added?.signOffs ?? []).filter(({ name }) => name).map(keyOf)]));
+    const known = new Set(this.record.footnotes.flatMap((footnote) => [...footnote.sources.flatMap(({ id }) => this.namedIn(id)), ...addedSignOffs(footnote).filter(({ name }) => name).map(keyOf)]));
     const asked = this.writtenIn(own?.sourceId);
     return (
       signOffs.some((one) => known.has(keyOf(one)) || (isDone(one) && /^\d+$/.test(one.round))) ||
@@ -614,9 +628,10 @@ class BodyReader {
     );
   }
 
+  private sourceOf = (sourceId: string | undefined) => this.record.footnotes.flatMap(({ sources }) => sources).find(({ id }) => id === sourceId);
   /** The sign-offs that the tool wrote in a source's row. */
   private writtenIn(sourceId: string | undefined): SignOff[] {
-    const source = this.record.footnotes.flatMap(({ sources }) => sources).find(({ id }) => id === sourceId);
+    const source = this.sourceOf(sourceId);
     return source ? writtenSignOffs(source, this.record.round) : [];
   }
   private namedIn = (sourceId: string | undefined) => this.writtenIn(sourceId).filter(({ name }) => name).map(keyOf);
