@@ -31,7 +31,7 @@ export interface RecordedFootnote extends Omit<Footnote, "sources"> {
   change?: Change;
   sources: RecordedSource[];
   /** The sign-offs and the fingerprints of the screenshots that the tool put in its entry outside the rows of its sources. */
-  added?: { signOffs: SignOff[]; screenshots: string[] };
+  added?: { signOffs: SignOff[]; /** The ones below an old part of the BTL. */ oldSignOffs?: SignOff[]; screenshots: string[] };
 }
 
 export interface RecordedSource extends FormattedText {

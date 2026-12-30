@@ -376,6 +376,28 @@ const edits: [name: string, before: string[], now: string[], expected: string[],
     ["Oils burn. | Roe 6.", "Lamps in every city glow at night. | Jane Doe, Lamps, 5 Inv. L. Rev. 4, 34 n.3 & n.4."],
     ["2 > 1 Renumbered", "1 > 2 Changed"],
   ],
+  ...[
+    ["The court of appeals held that the search of the car was lawful. | See Smith v. Jones, 12 F.3d 45 (2d Cir. 1999).", "The court of appeals held that the sale of the farm was void. | See Brown v. Green, 88 F.3d 21 (2d Cir. 1999)."],
+    ["The act defines a covered lamp broadly. | 17 U.S.C. § 101.", "The act defines a fair use narrowly. | 17 U.S.C. § 107."],
+  ].map(([before, now]): (typeof edits)[number] => [
+    `other sources that only have the form of a citation in common: ${now}`,
+    ["Lamps glow. | Doe 5.", before!, "Wax melts. | Moss 7."],
+    ["Lamps glow. | Doe 5.", now!, "Wax melts. | Moss 7."],
+    ["1 > 1 Unchanged", "- > 2 New", "3 > 3 Unchanged", "2 > - Deleted"],
+    ["2 ? 2"],
+  ]),
+  [
+    "one of the sources behind a cross-reference is gone",
+    ["Lamps glow. | See Jane Doe, Lamps and Their Uses, 12 Inv. L. Rev. 34 (1804); Richard Roe, Harbor Oils and Wicks, 55 Inv. L. Rev. 7 (1803).", "Ice cracks. | Doe, supra note 1, at 36."],
+    ["Lamps glow. | See Richard Roe, Harbor Oils and Wicks, 55 Inv. L. Rev. 7 (1803).", "Ice cracks. | Doe, supra note 1, at 36."],
+    ["1 > 1 Changed", "2 > 2 Changed"],
+  ],
+  [
+    "only a page changed behind a cross-reference",
+    ["Lamps glow. | Jane Doe, Lamps 34 (1804).", "Ice cracks. | Doe, supra note 1, at 36."],
+    ["Lamps glow. | Jane Doe, Lamps 35 (1804).", "Ice cracks. | Doe, supra note 1, at 36."],
+    ["1 > 1 Changed", "2 > 2 Unchanged"],
+  ],
   ["empty footnotes without a sentence", [" | ", "Lamps glow. | Doe 5."], [" | Roe 6.", "Lamps glow. | Doe 5."], ["- > 1 New", "2 > 2 Unchanged", "1 > - Deleted"]],
   [
     "a small wording change, from several to most",

@@ -14,10 +14,14 @@ export const NO_PROOF = "No proof yet. Paste the screenshot over this line.";
 /** In place of NO_PROOF after round 1, because the tool isn't always certain that a footnote was edited. Its old version is then a deleted footnote. */
 export const NEW_PROOF = "No proof yet. If this footnote was edited, look for its proof under “Deleted footnotes” at the end. If there is none, paste the screenshot over this line.";
 /** In the new rows of a footnote whose BTL changed, when its entry has sourcing that someone has to place. */
-export const EDITED_PROOF = "No proof yet. The BTL changed, so look first in the rows below that someone has to place. If the proof isn't there, paste the screenshot over this line.";
+export const EDITED_PROOF = "No proof yet. The BTL changed, so look first in the rows below that someone has to place, then in the earlier sub docs. If there is none, paste the screenshot over this line.";
 /** In a row with the sourcing for an old part of the BTL. */
 export const TO_PLACE =
   "Someone has to place this. It was added for an earlier BTL of this footnote. Move what still fits to the row of the right source, and leave the rest here.";
+/** In such a row when it only shows who had the old part, or what a copy of the row is about. */
+export const NOTHING_TO_PLACE = "This row is for an earlier BTL of this footnote. It has nothing that someone has to place.";
+/** What an old part's row says first. */
+export const OLD_PROMPTS = [TO_PLACE, NOTHING_TO_PLACE];
 export const DELETED_PROOF = "This row had no screenshot when the footnote was deleted.";
 /** For a source whose row was deleted, or merged with another. */
 export const MISSING_PROOF =

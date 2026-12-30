@@ -45,15 +45,17 @@ function indexTable(columns: { name: string; width: number }[], rows: { content:
 
 const linkedNumber = (entry: Entry, bookmarks: Bookmarks) => bookmarks.linkToEntry(entry, styledRun(String(entry.number), "Hyperlink"));
 
-const allSignOffs = (entry: Entry, round: number) => [
-  ...entry.sources.flatMap((source) => signOffsOf(entry, source, round)),
-  ...addedRowsOf(entry).flatMap(({ signOffs }) => signOffs),
+const allSignOffs = (entry: Entry, round: number, sources = entry.sources) => [
+  ...sources.flatMap((source) => signOffsOf(entry, source, round)),
+  ...addedRowsOf({ added: entry.added, sources }).flatMap(({ signOffs }) => signOffs),
 ];
+/** The new rows ask for the work again, so nobody has to do it for an old part of the BTL. */
+const currentSignOffs = (entry: Entry, round: number) => allSignOffs(entry, round, entry.sources.filter(({ oldPart }) => !oldPart));
 
 function needsAttention(entries: Entry[], bookmarks: Bookmarks, round: number): string {
   const groups = new Map<string, { person: string; job: Job; entries: Set<Entry> }>();
   for (const entry of entries.filter((one) => !isDeleted(one))) {
-    for (const { name: person, job } of allSignOffs(entry, round).filter((one) => !isDone(one))) {
+    for (const { name: person, job } of currentSignOffs(entry, round).filter((one) => !isDone(one))) {
       const key = `${job} ${person}`;
       const group = groups.get(key) ?? { person, job, entries: new Set() };
       group.entries.add(entry);

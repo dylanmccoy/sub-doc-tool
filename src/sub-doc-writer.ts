@@ -4,8 +4,8 @@ import { version } from "../package.json";
 import { Bookmarks } from "./bookmarks";
 import { CarriedFile } from "./carried-file";
 import type { Previous } from "./carry-over";
-import { addedRowsOf, NO_CONTENT, signOffsOf, type AddedRow, type Entry, type EntrySource, type PartOfBtl, type RowContent } from "./entry";
-import { BACK_TO_INDEX, DELETED, deletedPrompt, GAP, HEADING_GAP, headingParts, MISSING_PROOF, NAME_STYLE, NEW_PROOF, NO_PROOF, NOTES, PROMPTS, SIGN_OFF_HEADER, TO_PLACE, toolFields, UNPLACED } from "./entry-fields";
+import { addedRowsOf, hasSourcing, NO_CONTENT, signOffsOf, type AddedRow, type Entry, type EntrySource, type PartOfBtl, type RowContent } from "./entry";
+import { BACK_TO_INDEX, DELETED, deletedPrompt, GAP, HEADING_GAP, headingParts, MISSING_PROOF, NAME_STYLE, NEW_PROOF, NO_PROOF, NOTES, NOTHING_TO_PLACE, PROMPTS, SIGN_OFF_HEADER, TO_PLACE, toolFields, UNPLACED } from "./entry-fields";
 import { slice, type FormattedText } from "./formatted-text";
 import { writeIndex } from "./index-page";
 import { isDeleted, LABEL_COLORS } from "./labels";
@@ -158,7 +158,7 @@ function entry(one: Entry, round: number, { showFullSentence = true, customField
     return isAdded && !fields.has(name) ? "" : field(name, undefined, "ToFillIn");
   };
   const widths = sideWidths(one);
-  const row = (toolPart: string, signOffs: SignOff[], content: RowContent, { isAdded = false, isToPlace = false, screenshots = "" }) => {
+  const row = (toolPart: string, signOffs: SignOff[], content: RowContent, { isAdded = false, oldPrompt = "", screenshots = "" }) => {
     const oddLines = content.oddLines.length > 0 ? carried!.rows(content.oddLines) : "";
     const left =
       toolPart +
@@ -168,7 +168,7 @@ function entry(one: Entry, round: number, { showFullSentence = true, customField
       [...customFields, NOTES].map((name) => peoplesField(name, content, isAdded)).join("");
     const prompt = content.prompt && (isDeleted(one) ? deletedPrompt(content.prompt, content.hasObjectOnLeft) : content.prompt);
     // Nobody has to paste a screenshot in a row for an old part, but its own row can be missing.
-    const prompts = isToPlace ? [TO_PLACE, prompt === MISSING_PROOF && prompt] : [prompt];
+    const prompts = oldPrompt ? [oldPrompt, prompt === MISSING_PROOF && prompt] : [prompt];
     const right = prompts.map((words) => (words ? paragraph(run(words, {}), "NoProof") : "")).join("") + screenshots + copy(content.rightSide);
     const cells = [left, right].map((side, i) => cell(widths[i]!, endWithParagraph(side), carried?.background(content.backgrounds[i])));
     return `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cells.join("")}</w:tr>`;
@@ -187,7 +187,8 @@ function entry(one: Entry, round: number, { showFullSentence = true, customField
     const marker = controls.marker({ footnoteId: one.id, sourceId: source.id });
     const screenshots = source.screenshots?.map((screenshot) => paragraph(pictures.show(screenshot))).join("");
     const nothing = { ...NO_CONTENT, prompt: screenshots ? undefined : one.change?.label === "New" ? NEW_PROOF : NO_PROOF };
-    const own = row(toolFieldsOf(one, i, source.content ?? NO_CONTENT, marker), signOffsOf(one, source, round), source.content ?? nothing, { screenshots, isToPlace: source.oldPart !== undefined && !isDeleted(one) });
+    const oldPrompt = source.oldPart === undefined || isDeleted(one) ? "" : hasSourcing(source) ? TO_PLACE : NOTHING_TO_PLACE;
+    const own = row(toolFieldsOf(one, i, source.content ?? NO_CONTENT, marker), signOffsOf(one, source, round), source.content ?? nothing, { screenshots, oldPrompt });
     return [own, ...(source.added ?? []).map(addedRow)];
   });
   const below = copy(one.below);
@@ -261,7 +262,9 @@ const sourceRecord = ({ cc, qc }: Entry, { id, oldPart, text, formats, signOffs,
 const footnoteRecord = (entry: Entry): RecordedFootnote => {
   const { id, number, atl, fullSentence, btl, formats, change, sources, screenshotsAround = [] } = entry;
   const rows = addedRowsOf(entry);
-  const added = { signOffs: rows.flatMap(({ signOffs }) => signOffs), screenshots: [...rows.flatMap(({ content }) => content.screenshots), ...screenshotsAround] };
+  const below = addedRowsOf({ sources: sources.filter(({ oldPart }) => oldPart) });
+  const signOffsIn = (some: AddedRow[]) => some.flatMap(({ signOffs }) => signOffs);
+  const added = { signOffs: signOffsIn(rows.filter((row) => !below.includes(row))), ...(below.length > 0 && { oldSignOffs: signOffsIn(below) }), screenshots: [...rows.flatMap(({ content }) => content.screenshots), ...screenshotsAround] };
   return {
     id,
     number,
@@ -271,7 +274,7 @@ const footnoteRecord = (entry: Entry): RecordedFootnote => {
     formats,
     ...(change && { change }),
     sources: sources.map((source) => sourceRecord(entry, source)),
-    ...(added.signOffs.length + added.screenshots.length > 0 && { added }),
+    ...(rows.length + screenshotsAround.length > 0 && { added }),
   };
 };
 

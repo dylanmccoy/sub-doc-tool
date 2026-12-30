@@ -2,7 +2,7 @@ import { mentionedFootnotes, mentionedNeighbors } from "./cross-references";
 import type { Footnote } from "./draft-reader";
 import { sameFormats } from "./formatted-text";
 import type { Change } from "./labels";
-import { btlLikeness } from "./likeness";
+import { stillCites } from "./likeness";
 import { matchFootnotes } from "./matcher";
 import { hasPlaceholder } from "./placeholders";
 import { citesItself, PREVIOUS_SOURCE } from "./sources";
@@ -69,9 +69,6 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
   };
 }
 
-/** Under this likeness of its BTLs, a footnote was rewritten, so what refers to it may mean a source that it no longer cites. */
-const REWRITTEN = 0.5;
-
 /** Works out what changed about footnotes that are in both rounds. */
 class Differences {
   /** For each footnote, what may be a different source now, although the words for it are the same. */
@@ -104,8 +101,8 @@ class Differences {
     });
   }
 
-  /** Whether two footnotes are the same one, and it wasn't rewritten. */
-  private isSame = (b: number, n: number) => this.matches.get(b) === n && (this.before[b]!.btl === this.now[n]!.btl || btlLikeness(this.before[b]!.btl, this.now[n]!.btl) >= REWRITTEN);
+  /** Whether two footnotes are the same one, and it still has the source that a reference to it can mean. */
+  private isSame = (b: number, n: number) => this.matches.get(b) === n && (this.before[b]!.btl === this.now[n]!.btl || stillCites(this.before[b]!.btl, this.now[n]!.btl));
 
   /** Whether a number belongs to the same footnote in both rounds, or to none. */
   private isSameNote(number: number): boolean {

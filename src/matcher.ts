@@ -1,6 +1,6 @@
 import { mentionedFootnotes } from "./cross-references";
 import type { Footnote } from "./draft-reader";
-import { btlLikeness, sentenceLikeness, wordCount } from "./likeness";
+import { btlLikeness, sentenceLikeness, sourceLikeness, wordCount } from "./likeness";
 import { citesItself, PREVIOUS_SOURCE } from "./sources";
 
 type Key = (footnote: Footnote) => string;
@@ -130,11 +130,11 @@ class Matcher {
   /** Whether two footnotes would certainly be the same one if no other footnote were like either of them. */
   private isSureEdit(b: number, n: number): boolean {
     const { btl, text, both } = this.likeness(b, n);
-    const { fullSentence } = this.before[b]!;
-    if (this.isInSamePlace(b, n)) return text === 1 || (btl === 1 && text >= 0.5) || (Math.min(btl, text) >= 0.5 && both >= 1.3);
+    const { fullSentence, btl: oldBtl } = this.before[b]!;
+    if (this.isInSamePlace(b, n)) return text === 1 || (btl === 1 && text >= 0.5) || (Math.min(btl, text) >= 0.5 && both >= 1.4 && sourceLikeness(oldBtl, this.now[n]!.btl) >= 0.6);
     if (text === 1) return btl >= 0.5 || (wordCount(fullSentence) >= LONG_SENTENCE && this.isOnlyOneThere(b, n));
     // "Id." or "See supra note 5" can be the text of any footnote.
-    return btl === 1 && text >= 0.8 && citesItself(this.before[b]!.btl);
+    return btl === 1 && text >= 0.8 && citesItself(oldBtl);
   }
 
   /** Whether the nearest footnotes with a match before these two match each other, and the nearest ones after them too. */

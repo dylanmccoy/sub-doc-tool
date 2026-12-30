@@ -122,7 +122,7 @@ export class CarryOver {
     const own = new Set(withSources.length > 0 || !footnoteId ? withSources : tables.slice(0, 1));
 
     let current = footnoteId;
-    let sourceAbove = isCopy ? this.subDoc.record.footnotes.find(({ id }) => id === footnoteId)?.sources.at(-1)?.id : undefined;
+    let sourceAbove = isCopy ? this.subDoc.record.footnotes.find(({ id }) => id === footnoteId)?.sources.filter(({ oldPart }) => !oldPart).at(-1)?.id : undefined;
     let isBelow = isCopy ?? false;
     if (start && added.has(start)) this.place([this.headingWords(start)], current, isBelow, [start]);
     for (const block of blocks) {
@@ -231,10 +231,13 @@ export class CarryOver {
     return { signOffs: [...signOffs, ...original.filter(({ job }) => !signOffs.some((one) => one.job === job))], content, added: this.addedBelow.get(id) ?? [] };
   }
 
-  /** Whether a source has no row of its own, and no other row shows it. */
-  isGone(id: string): boolean {
+  /** Whether a source has a row of its own. */
+  hasRow = (id: string) => this.own.has(id);
+
+  /** Whether another row shows a source, or follows its row. */
+  isUsed(id: string): boolean {
     const added = [...[...this.around.values()].flatMap((around) => around.added), ...[...this.addedBelow.values()].flat()];
-    return !this.own.has(id) && !added.some(({ shown }) => shown.some(({ sourceId }) => sourceId === id));
+    return this.addedBelow.has(id) || added.some(({ shown }) => shown.some(({ sourceId }) => sourceId === id));
   }
 
   /** Where someone left only some of a part of the BTL, the row shows the whole part and their line, unless other rows have the rest. */

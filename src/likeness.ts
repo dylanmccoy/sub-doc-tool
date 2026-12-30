@@ -29,6 +29,24 @@ export function btlLikeness(a: string, b: string): number {
   return share(shared, some.length + others.length);
 }
 
+/** The words of a BTL that can tell sources apart, without numbers, abbreviations and the words that many citations have. */
+const tellingWords = (btl: string) => (btl.toLowerCase().match(/(?<![\p{L}\p{N}.])\p{L}{3,}(?![\p{L}\p{N}]|\.(?=\s*[^\s]))/gu) ?? []).filter((word) => !COMMON.has(word));
+const COMMON = new Set(["see", "also", "but", "accord", "and", "the", "for", "supra", "infra", "note", "notes", "ibid", "idem", "text", "accompanying"]);
+
+/** The same for only the words that can tell sources apart. It is 0 when there are none. */
+export const sourceLikeness = (a: string, b: string) => btlLikeness(tellingWords(a).join(" "), tellingWords(b).join(" "));
+
+/** Whether a BTL has nearly everything that it cited before. One word can be a signal, and a number a page. */
+export function stillCites(before: string, now: string): boolean {
+  const left = wordsOf(now);
+  const lost = wordsOf(numberless(before)).filter((word) => {
+    const at = left.indexOf(word);
+    if (at >= 0) left.splice(at, 1);
+    return at < 0 && /\p{L}/u.test(word);
+  });
+  return lost.length < 2 && btlLikeness(before, now) >= 0.5;
+}
+
 /** How much of two sentences is the same, from 0 to 1. Only words in the same order count. */
 export function sentenceLikeness(a: string, b: string): number {
   const [some, others] = [a, b].map((text) => wordsOf(numberless(text))) as [string[], string[]];

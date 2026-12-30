@@ -70,7 +70,7 @@ test("when the BTL changed, its sources have new rows, and the earlier sourcing 
     ["BTL part 2 of 2: Roe, Wicks 66 (1804).", "2 CC -, 2 QC -", "", "No proof yet"],
     ["Old BTL part 1 of 2, round 1: See Doe, Oils 5 (1803);", DONE, "Ask Ana", "Someone has to place this / Page 5 says so"],
     // Nobody did anything for this one, but it still shows who has it.
-    ["Old BTL part 2 of 2, round 1: Roe, Wicks 6 (1804).", "1 CC Ana Lark, 1 QC Ben Moss", "", "Someone has to place this"],
+    ["Old BTL part 2 of 2, round 1: Roe, Wicks 6 (1804).", "1 CC Ana Lark, 1 QC Ben Moss", "", "This row is for an earlier BTL of this footnote"],
   ]);
   expect(sources[0]!.proof[0]).toContain("look first in the rows below that someone has to place");
   expect(sources.map(({ footnote }) => footnote)).toEqual(["FN 2", "FN 2", "FN 2", "FN 2"]);
@@ -118,10 +118,9 @@ test.describe("in later rounds", () => {
     expect(sourcesOf(subDoc, "FN 1").map(seen)).toEqual([
       ["BTL part 1 of 2: See Doe, Oils 55 (1803);", "3 CC -, 3 QC -", "", "No proof yet"],
       ["BTL part 2 of 2: Roe, Wicks 66 (1804).", "3 CC -, 3 QC -", "", "No proof yet"],
-      ["Old BTL part 1 of 2, round 2: See Doe, Oils 5 (1803);", "2 CC -, 2 QC -", "", "Someone has to place this"],
       ["Old BTL part 2 of 2, round 2: Roe, Wicks 66 (1804).", "2 CC Di Reed: Oct 7, 2026, 2 QC Di Reed: Oct 7, 2026", "", "Someone has to place this / Page 66 says so"],
       old,
-      ["Old BTL part 2 of 2, round 1: Roe, Wicks 6 (1804).", "1 CC Ana Lark, 1 QC Ben Moss", "", "Someone has to place this"],
+      ["Old BTL part 2 of 2, round 1: Roe, Wicks 6 (1804).", "1 CC Ana Lark, 1 QC Ben Moss", "", "This row is for an earlier BTL of this footnote"],
     ]);
     expect(findDamage(subDoc)).toEqual([]);
     const ids = readSubDoc(subDoc).record.footnotes.flatMap(({ sources }) => sources.map(({ id }) => id));
@@ -202,6 +201,65 @@ test("an uncertain match keeps the old sourcing under the deleted footnotes, and
   expect(entries[0]!.sources[0]!.proof[0]).toContain("look for its proof under “Deleted footnotes”");
   expect(entries[2]!.fields.Notes).toEqual(["Ask Ana"]);
   expect(readSubDoc(subDoc).outsideRows).toEqual([]);
+});
+
+test("nobody is asked to check a part of the BTL that is gone", () => {
+  let subDoc = editRow(round1(), 0, sign("Di Reed", "Oct 6, 2026"));
+  for (let round = 2; round < 4; round++) {
+    subDoc = next(subDoc, EDITED).subDoc;
+    expect(readIndexTable(subDoc, "Needs attention this round").map((cells) => cells.slice(0, 2).join())).toEqual(["Unassigned,CC", "Unassigned,QC"]);
+    expect(sourcesOf(subDoc, "FN 1").map(seen)[3]!.slice(1, 2)).toEqual(["1 CC Ana Lark, 1 QC Ben Moss"]);
+    expect(readSubDoc(subDoc).outsideRows).toEqual([]);
+  }
+});
+
+test("a copied entry keeps its rows when an old part above it was placed and deleted", () => {
+  const second = next(editRow(round1(), 0, type("Notes", "Ask Ana")), EDITED, OILS).subDoc;
+  const copied = editEntries(editRow(second, 2, () => ""), (xml) => {
+    const end = xml.indexOf('<w:p><w:pPr><w:pStyle w:val="Heading2"/>', 10);
+    const copy = xml.slice(0, end).replace(/<w:bookmark(?:Start|End)[^>]*>/g, "");
+    return xml.slice(0, end) + type("Notes", "Ask Bo")(copy) + xml.slice(end);
+  });
+  const { subDoc } = next(copied, EDITED, OILS, ICE);
+  expect(readWords(subDoc).join("\n")).toContain("Ask Bo");
+  expect(findDamage(subDoc)).toEqual([]);
+});
+
+test("a copy in another entry says what it is about, even if nothing was in the row it was copied from", () => {
+  const withoutBookmarks = (row: string) => row.replace(/<w:bookmark(?:Start|End)[^>]*>/g, "");
+  let subDoc = editEntries(round1(), (xml) => {
+    const [first, , oils] = [...xml.matchAll(ROW)].map(([row]) => row) as [string, string, string];
+    return xml.replace(oils, () => oils + prove("Page 5 says so")(withoutBookmarks(first)));
+  });
+  for (const drafts of [[EDITED, OILS], [EDITED, OILS, ICE]]) {
+    subDoc = next(subDoc, ...drafts).subDoc;
+    expect(sourcesOf(subDoc, "FN 2").at(-1)).toMatchObject({ footnote: "FN 1", fields: { "Old BTL part 1 of 2, round 1": ["See Doe, Oils 5 (1803);"] }, proof: ["Page 5 says so"] });
+    expect(sourcesOf(subDoc, "FN 1").at(-1)!.proof).toEqual(["This row is for an earlier BTL of this footnote. It has nothing that someone has to place."]);
+  }
+});
+
+test("a highlight on the whole BTL stays on words that it still has, or goes with the old part", () => {
+  const marked = (words: string) => (row: string) => row.replace(/(>BTL<.*?)<w:r><w:t xml:space="preserve">(See Doe[^<]*)<\/w:t><\/w:r>/s, (_, start: string, all: string) => {
+    const [before, after] = all.split(words) as [string, string];
+    return `${start}${t(before)}<w:r><w:rPr><w:highlight w:val="yellow"/></w:rPr><w:t xml:space="preserve">${words}</w:t></w:r>${t(after)}`;
+  });
+  const partsWith = (words: string) =>
+    sourcesOf(next(editRow(round1(), 0, marked(words)), EDITED, OILS).subDoc, "FN 1", { showFormatting: true }).flatMap(({ fields }) => Object.entries(fields).filter(([, lines]) => lines.join().includes("{highlight")).map(([name, lines]) => `${name}: ${lines}`));
+  expect(partsWith("Doe, Oils")).toEqual(["BTL: See {highlight=yellow:Doe, Oils} 5 (1803); Roe, Wicks 66 (1804)."]);
+  expect(partsWith("(1803); Roe, Wicks 6 (1804)")).toEqual([
+    "Old BTL part 1 of 2, round 1: See Doe, Oils 5 {highlight=yellow:(1803);}",
+    "Old BTL part 2 of 2, round 1: {highlight=yellow:Roe, Wicks 6 (1804)}.",
+  ]);
+});
+
+test("the new rows of a footnote that was new point to the rows below that someone has to place", () => {
+  const second = next(round1(OILS), LAMPS, OILS).subDoc;
+  const third = next(editRow(second, 0, prove("Page 5 says so")), EDITED, OILS).subDoc;
+  expect(sourcesOf(third, "FN 1").map(({ proof }) => proof[0]!.slice(0, 40))).toEqual([
+    "No proof yet. The BTL changed, so look f",
+    "No proof yet. The BTL changed, so look f",
+    "Someone has to place this. It was added ",
+  ]);
 });
 
 test("a sub doc without old parts can still be read by the version that doesn't know them", () => {

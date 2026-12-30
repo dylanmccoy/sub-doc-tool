@@ -4,7 +4,7 @@ import type { Job } from "./assignments";
 import { Bookmarks, INDEX } from "./bookmarks";
 import { isBlank } from "./edit-paragraph";
 import { NO_CONTENT, type Entry } from "./entry";
-import { atlName, BACK_TO_INDEX, EARLIER_WORDS, HEADING_GAP, headingParts, NAME_STYLE, NOTES, plainLines, PROMPTS, PROOF_PROMPTS, SECTIONS, SIGN_OFF_HEADER, TO_PLACE, toolFields, type ToolField } from "./entry-fields";
+import { atlName, BACK_TO_INDEX, EARLIER_WORDS, HEADING_GAP, headingParts, NAME_STYLE, NOTES, OLD_PROMPTS, plainLines, PROMPTS, PROOF_PROMPTS, SECTIONS, SIGN_OFF_HEADER, toolFields, type ToolField } from "./entry-fields";
 import type { FormattedText } from "./formatted-text";
 import { writeIndex } from "./index-page";
 import { LeadError } from "./lead-error";
@@ -239,7 +239,10 @@ class BodyReader {
   private indexLines(): string[] {
     const entries = this.record.footnotes.map((footnote): Entry => {
       const [{ cc, qc } = { cc: [], qc: [] }] = footnote.sources;
-      return { ...footnote, cc, qc, sources: footnote.sources.map((source) => ({ ...source, screenshots: undefined })), added: footnote.added && [{ signOffs: footnote.added.signOffs, shown: [], content: NO_CONTENT }] };
+      const emptyRow = (signOffs: SignOff[] = []) => [{ signOffs, shown: [], content: NO_CONTENT }];
+      const oldAt = footnote.sources.findIndex(({ oldPart }) => oldPart);
+      const sources = footnote.sources.map((source, i) => ({ ...source, screenshots: undefined, ...(i === oldAt && { added: emptyRow(footnote.added?.oldSignOffs) }) }));
+      return { ...footnote, cc, qc, sources, added: footnote.added && emptyRow(footnote.added.signOffs) };
     });
     const xml = `<w:body xmlns:w="${W}">${writeIndex(entries, new Bookmarks(entries), this.record.round)}</w:body>`;
     return this.paragraphs(new DOMParser().parseFromString(xml, "text/xml").documentElement!).map(({ text }) => oneLine(text));
@@ -475,7 +478,7 @@ function readLines(row: Element, paragraphs: Paragraph[], signOffs: Set<Element>
     }
     const isBelowSignOffs = cell !== undefined && cell === cellWithSignOffs;
     const startsWithName = valOf(findW(visible(p!).find((el) => isW(el, "r") && el.textContent), "rPr"), "rStyle") === NAME_STYLE;
-    return [TO_PLACE, ...PROOF_PROMPTS].reduce((left, words) => left.replace(words, ""), text)
+    return [...OLD_PROMPTS, ...PROOF_PROMPTS].reduce((left, words) => left.replace(words, ""), text)
       .split("\n")
       .map((line, i) => ({ text: line, cell, isBelowSignOffs, startsWithName: startsWithName && i === 0, paragraph: p! }));
   });
