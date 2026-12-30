@@ -5,7 +5,7 @@ import { DELETED_TITLE, type Change } from "./labels";
 import { stillCites } from "./likeness";
 import { matchFootnotes } from "./matcher";
 import { hasPlaceholder } from "./placeholders";
-import { citesItself, PREVIOUS_SOURCE } from "./sources";
+import { citesItself, refersToEarlier } from "./sources";
 
 export interface Comparison {
   /** One for each footnote of the new draft, in order. */
@@ -92,12 +92,11 @@ class Differences {
       const notes = mentionedFootnotes(text).filter((number) => (notesBefore?.has(number) ?? true) && !this.isSameNote(number));
       const neighbor = mentionedNeighbors(text).some((steps) => b === undefined || !this.isSameNeighbor(b, n, steps));
       const followsAnother = mayDiffer || b === undefined || !this.isSameNeighbor(b, n, -1);
-      // Up to the first source that is certainly named, "Id." can refer to a source in an earlier footnote.
-      const named = footnote.sources.findIndex(({ text }) => citesItself(text));
-      const refersBack = footnote.sources.slice(0, named < 0 ? undefined : named + 1).some(({ text }) => PREVIOUS_SOURCE.test(text));
+      const namesNone = !footnote.sources.some(({ text }) => citesItself(text));
+      const refersBack = refersToEarlier(footnote.sources);
       this.mayCiteAnother.push({ notes, neighbor, previousSource: refersBack && followsAnother });
       // An "Id." after a footnote that names no source refers to one before that footnote.
-      mayDiffer = b === undefined || isEdited || notes.length > 0 || neighbor || (followsAnother && (refersBack || named < 0)) || (named < 0 && hasPlaceholder(footnote.btl));
+      mayDiffer = b === undefined || isEdited || notes.length > 0 || neighbor || (followsAnother && (refersBack || namesNone)) || (namesNone && hasPlaceholder(footnote.btl));
     });
   }
 

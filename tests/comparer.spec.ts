@@ -4,8 +4,9 @@ import { compare } from "../src/comparer";
 import { readDraft, type Footnote } from "../src/draft-reader";
 import type { AnswerKey } from "./known-answer/answer-key";
 import { findLocalArticle, makeFullLengthPair } from "./known-answer/full-length";
-import { splitSources } from "../src/sources";
+import { citesItself, splitSources } from "../src/sources";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
+import { makeRandomPair } from "./support/random-drafts";
 
 /** A footnote as "sentence | BTL", or "ATL | full sentence | BTL". */
 function footnotes(...all: string[]): Footnote[] {
@@ -253,6 +254,7 @@ const cases: [name: string, before: string[], now: string[], expected: string[]]
 ];
 for (const [name, before, now, expected] of cases) test(name, () => expect(seen(footnotes(...before), footnotes(...now))).toEqual(expected));
 
+const GLASS = "Ruth Roe, Glass and Its Many Uses in the Harbor, 5 Inv. L. Rev. 4, 9 (1801).";
 /** Edits, moves and look-alikes. The last list has the pairs that are too uncertain to match. */
 const edits: [name: string, before: string[], now: string[], expected: string[], unsure?: string[]][] = [
   ["a completely rewritten BTL on the same sentence", ["Lamps glow. | Doe, Lamps 5 (1801).", "Oils burn. | Roe 6."], ["Lamps glow. | Moss, Wicks 77.", "Oils burn. | Roe 6."], ["1 > 1 Changed", "2 > 2 Unchanged"]],
@@ -593,6 +595,89 @@ const edits: [name: string, before: string[], now: string[], expected: string[],
     ["- > 1 New", "1 > 2 Renumbered", "3 > 3 Unchanged", "4 > 4 Unchanged", "- > 5 New", "2 > - Deleted"],
     ["2 ? 5"],
   ],
+  // Between the same two footnotes, words that name no source themselves show nothing about an unrelated sentence.
+  ...[
+    ["Id. at 7.", "Ruth Roe, Glass 88 (1850)."],
+    ["See supra note 1.", "Ruth Roe, Glass 88 (1850)."],
+    ["See the preceding note.", "Ruth Roe, Glass 88 (1850)."],
+    ["Doe, supra note 1.", "Jane Doe, Tar 9 (1803)."],
+    ["Id.", undefined],
+    ["Emphasis added.", undefined],
+    ["See infra Part II.", undefined],
+  ].flatMap(([btl, other]): (typeof edits)[number][] => {
+    const first = "Lamps glow. | Jane Doe, Lamps 5 (1801).";
+    const label = other ? "Changed" : "Unchanged";
+    const now = [other ? `Lamps glow. | ${other}` : first, "Wax melts. | Moss, Wax 7 (1805)."];
+    return [
+      [
+        `${btl} on an unrelated sentence in the same place, ${other ? "behind another source" : "with nothing else changed"}`,
+        [first, `Oils burn in shops. | ${btl}`, now[1]!],
+        [now[0]!, `The senate rejected a treaty. | ${btl}`, now[1]!],
+        [`1 > 1 ${label}`, "- > 2 New", "3 > 3 Unchanged", "2 > - Deleted"],
+        ["2 ? 2"],
+      ],
+      [
+        `${btl} on a sentence with one more word in the same place, ${other ? "behind another source" : "with nothing else changed"}`,
+        [first, `Oils burn in shops. | ${btl}`, now[1]!],
+        [now[0]!, `Most oils burn in shops. | ${btl}`, now[1]!],
+        [`1 > 1 ${label}`, "2 > 2 Changed", "3 > 3 Unchanged"],
+      ],
+    ];
+  }),
+  [
+    "an Id. on a partly rewritten sentence, behind the same source",
+    ["Lamps glow. | Doe, Lamps 5 (1801).", "Oils burn in many shops. | Id. at 7.", "Wax melts. | Moss 7."],
+    ["Lamps glow. | Doe, Lamps 5 (1801).", "Oils often burn in the shops. | Id. at 7.", "Wax melts. | Moss 7."],
+    ["1 > 1 Unchanged", "2 > 2 Changed", "3 > 3 Unchanged"],
+  ],
+  [
+    "an Id. on a partly rewritten sentence, behind another source",
+    ["Lamps glow. | Doe, Lamps 5 (1801).", "Oils burn in many shops. | Id. at 7.", "Wax melts. | Moss 7."],
+    ["Lamps glow. | Roe, Glass 88 (1850).", "Oils often burn in the shops. | Id. at 7.", "Wax melts. | Moss 7."],
+    ["1 > 1 Changed", "- > 2 New", "3 > 3 Unchanged", "2 > - Deleted"],
+    ["2 ? 2"],
+  ],
+  [
+    "a full citation that moved to a new footnote, while its old footnote refers back to it",
+    ["Lamps glow. | Jane Doe, Lamps 5 (1801).", "Wax melts. | Moss, Wax 7 (1805).", "Ice cracks. | Hale, Ice 9 (1807).", `Most courts reject this rule because it burdens small shops. | ${GLASS}`],
+    ["Lamps glow. | Jane Doe, Lamps 5 (1801).", `Oils burn in shops. | ${GLASS}`, "Wax melts. | Moss, Wax 7 (1805).", "Ice cracks. | Hale, Ice 9 (1807).", "Many courts now reject the rule since it burdens every shop. | Roe, supra note 2, at 12."],
+    ["1 > 1 Unchanged", "- > 2 New", "2 > 3 Renumbered", "3 > 4 Renumbered", "- > 5 New", "4 > - Deleted"],
+    ["4 ? 5"],
+  ],
+  [
+    "a full citation that moved to a later footnote, because the first one that had it is gone",
+    ["Lamps glow. | Jane Doe, Lamps 5 (1801).", `Oils burn in shops. | ${GLASS}`, "Wax melts. | Moss, Wax 7 (1805).", "Ice cracks. | Hale, Ice 9 (1807).", "Most courts reject this rule because it burdens small shops. | Roe, supra note 2, at 12."],
+    ["Lamps glow. | Jane Doe, Lamps 5 (1801).", "Wax melts. | Moss, Wax 7 (1805).", "Ice cracks. | Hale, Ice 9 (1807).", `Many courts now reject the rule since it burdens every shop. | ${GLASS}`],
+    ["1 > 1 Unchanged", "3 > 2 Renumbered", "4 > 3 Renumbered", "- > 4 New", "2 > - Deleted", "5 > - Deleted"],
+    ["5 ? 4"],
+  ],
+  [
+    "a full citation in the place of its old footnote, which now comes later and refers back to it",
+    ["Lamps glow. | Jane Doe, Lamps 5 (1801).", `Most courts reject this rule because it burdens small shops. | ${GLASS}`, "Wax melts. | Moss, Wax 7 (1805)."],
+    ["Lamps glow. | Jane Doe, Lamps 5 (1801).", `Oils burn in shops. | ${GLASS}`, "Many courts now reject the rule since it burdens every shop. | Roe, supra note 2, at 12.", "Wax melts. | Moss, Wax 7 (1805)."],
+    ["1 > 1 Unchanged", "- > 2 New", "- > 3 New", "3 > 4 Renumbered", "2 > - Deleted"],
+    ["2 ? 3"],
+  ],
+  [
+    "a full citation on an unrelated sentence in another place, with nothing left of its old footnote",
+    [`Oils burn in shops. | ${GLASS}`, "Wax melts. | Moss, Wax 7 (1805).", "Ice cracks. | Hale, Ice 9 (1807)."],
+    ["Wax melts. | Moss, Wax 7 (1805).", "Ice cracks. | Hale, Ice 9 (1807).", `The senate rejected a treaty. | ${GLASS}`],
+    ["2 > 1 Renumbered", "3 > 2 Renumbered", "- > 3 New", "1 > - Deleted"],
+    ["1 ? 3"],
+  ],
+  [
+    "a full citation on a rewritten sentence in the same place",
+    ["Lamps glow. | Jane Doe, Lamps 5 (1801).", `Oils burn in shops. | ${GLASS}`, "Wax melts. | Moss, Wax 7 (1805)."],
+    ["Lamps glow. | Jane Doe, Lamps 5 (1801).", `The senate rejected a treaty. | ${GLASS}`, "Wax melts. | Moss, Wax 7 (1805)."],
+    ["1 > 1 Unchanged", "2 > 2 Changed", "3 > 3 Unchanged"],
+  ],
+  [
+    "a full citation on an unrelated sentence, beside an added footnote",
+    ["Lamps glow. | Jane Doe, Lamps 5 (1801).", `Oils burn in shops. | ${GLASS}`, "Wax melts. | Moss, Wax 7 (1805)."],
+    ["Lamps glow. | Jane Doe, Lamps 5 (1801).", `The senate rejected a treaty. | ${GLASS}`, "Ice cracks. | Hale, Ice 9 (1807).", "Wax melts. | Moss, Wax 7 (1805)."],
+    ["1 > 1 Unchanged", "- > 2 New", "- > 3 New", "3 > 4 Renumbered", "2 > - Deleted"],
+    ["2 ? 2"],
+  ],
   ["empty footnotes without a sentence", [" | ", "Lamps glow. | Doe 5."], [" | Roe 6.", "Lamps glow. | Doe 5."], ["- > 1 New", "2 > 2 Unchanged", "1 > - Deleted"]],
   [
     "a small wording change, from several to most",
@@ -701,4 +786,36 @@ test.describe("the full-length pair, made from the local article", () => {
 test("a draft compared with itself has nothing but unchanged footnotes", () => {
   const draft = readDraft(buildDraft({ body: p(t("Lamps glow"), fn(1), t(" and dim."), fn(2), fn(3)), footnotes: { 1: "Id.", 2: "Id.", 3: "Id." } })).footnotes;
   expect(seen(draft, structuredClone(draft))).toEqual(["1 > 1 Unchanged", "2 > 2 Unchanged", "3 > 3 Unchanged"]);
+});
+
+test("a later round doesn't call a footnote Renumbered whose Id. was put on an unrelated sentence behind another source", () => {
+  const second = footnotes("Lamps glow. | Ruth Roe, Glass 88 (1850).", "The senate rejected a treaty. | Id. at 7.", "Wax melts. | Moss, Wax 7 (1805).");
+  const first = footnotes("Lamps glow. | Jane Doe, Lamps 5 (1801).", "Oils burn in shops. | Id. at 7.", "Wax melts. | Moss, Wax 7 (1805).");
+  const third = footnotes("Ice cracks. | Hale, Ice 9 (1807).", "Lamps glow. | Ruth Roe, Glass 88 (1850).", "The senate rejected a treaty. | Id. at 7.", "Wax melts. | Moss, Wax 7 (1805).");
+  // The signed entry of the first round stays with the deleted ones, so nothing in the third round leads back to it.
+  expect(seen(first, second)).toEqual(["1 > 1 Changed", "- > 2 New", "3 > 3 Unchanged", "2 > - Deleted"]);
+  expect(seen(second, third)).toEqual(["- > 1 New", "1 > 2 Renumbered", "2 > 3 Renumbered", "3 > 4 Renumbered"]);
+});
+
+test("random edits give no wrong match, and most small edits are recognized", () => {
+  const wrong: string[] = [];
+  const counts: Record<string, { all: number; matched: number }> = {};
+  for (let seed = 1; seed <= 200; seed++) {
+    const { before, now, truth } = makeRandomPair(seed);
+    const matches = compare(before, now, 1).footnotes.map(({ previous }) => previous);
+    matches.forEach((b, n) => {
+      const { previous, edit } = truth[n]!;
+      const count = (counts[edit] ??= { all: 0, matched: 0 });
+      count.all++;
+      if (b === previous && b !== undefined) count.matched++;
+      // The answer key calls a footnote with the same source in the same place the same one, even on a different sentence.
+      const isMovedMark = b !== undefined && before[b]!.btl === now[n]!.btl && citesItself(before[b]!.btl) && (matches[n - 1] ?? -1) === b - 1 && (matches[n + 1] ?? before.length) === b + 1;
+      if (b !== undefined && b !== previous && !isMovedMark) wrong.push(`${seed}: ${b + 1} > ${n + 1} (${edit})`);
+    });
+  }
+  expect(wrong).toEqual([]);
+  const share = (edit: string) => counts[edit]!.matched / counts[edit]!.all;
+  expect(share("none")).toBeGreaterThan(0.9);
+  expect(share("page")).toBeGreaterThan(0.85);
+  expect(share("word")).toBeGreaterThan(0.65);
 });

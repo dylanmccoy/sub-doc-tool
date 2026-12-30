@@ -32,6 +32,12 @@ const NAMED_SHORT_FORM = /^(?!<note>)(?:(?!(?:[Ss]upra|[Ii]nfra)(?!\p{L})).)+(?:
 /** Words for the source cited just before. */
 export const PREVIOUS_SOURCE = /(?<!\p{L})(?:id\.|id(?=,?\s+at\s)|ibid|ibidem|idem)(?!\p{L})/iu;
 
+/** Whether a footnote's "Id." can refer to a source in an earlier one, because nothing before it in its own certainly names one. */
+export function refersToEarlier(sources: { text: string }[]): boolean {
+  const named = sources.findIndex(({ text }) => citesItself(text));
+  return sources.slice(0, named < 0 ? undefined : named + 1).some(({ text }) => PREVIOUS_SOURCE.test(text));
+}
+
 /** A stretch of a footnote, up to a semicolon or the end of a sentence. */
 interface Stretch {
   start: number;

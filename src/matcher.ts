@@ -1,7 +1,7 @@
 import { mentionedFootnotes, mentionedNeighbors } from "./cross-references";
 import type { Footnote } from "./draft-reader";
 import { btlLikeness, citesSame, sentenceLikeness, stillCites, withoutPages, wordCount } from "./likeness";
-import { citesItself, FIRST_SIGNAL, PREVIOUS_SOURCE } from "./sources";
+import { citesItself, FIRST_SIGNAL, PREVIOUS_SOURCE, refersToEarlier } from "./sources";
 
 type Key = (footnote: Footnote) => string;
 const BTL: Key = ({ btl }) => btl;
@@ -47,7 +47,17 @@ interface Likeness {
 const MARGIN = 0.3;
 /** Enough words for a sentence that is there once to be the same one, wherever it is now. */
 const LONG_SENTENCE = 5;
+/** From here on, two sentences may be versions of one. */
+const RELATED = 0.4;
+/** From here on, two sentences agree enough to support a match. */
+const SIMILAR = 0.5;
+/** From here on, two sentences are the same one with a small edit. */
+const NEARLY_SAME = 0.8;
 
+/**
+ * A certain match takes two signs that agree, out of what a footnote cites, its sentence and its place. A sign that says nothing,
+ * such as the text "Id.", doesn't count, and a better sentence somewhere else tells against a match.
+ */
 class Matcher {
   /** The place in the new round of each place in the previous one. */
   private readonly found = new Map<number, number>();
@@ -60,11 +70,10 @@ class Matcher {
   run(): Matches {
     // The surest comes first. Each match can make others sure, so it starts over after any that finds something.
     const rules = [
-      () => this.matchUnique(EVERYTHING, (footnote) => hasWords(footnote.fullSentence) || standsAlone(footnote.btl)),
+      () => this.matchUnique(EVERYTHING, (b) => hasWords(this.before[b]!.fullSentence) || standsAlone(this.before[b]!.btl)),
       () => this.matchByPosition(),
-      () => this.matchUnique(BTL_AND_SENTENCE, ({ fullSentence }) => hasWords(fullSentence)),
-      // A mark that moved, unless its old or new sentence shows that another footnote was rewritten.
-      () => this.matchUnique(BTL, (footnote) => standsAlone(footnote.btl) && !this.isRepeated(footnote), true),
+      () => this.matchUnique(BTL_AND_SENTENCE, (b) => hasWords(this.before[b]!.fullSentence)),
+      () => this.matchUnique(BTL, (b, n) => standsAlone(this.before[b]!.btl) && !this.isRepeated(this.before[b]!) && this.hasSupport(b, n) && !this.hasRival(b, n)),
       () => this.matchEdited(),
     ];
     while (rules.some((rule) => rule()));
@@ -83,9 +92,9 @@ class Matcher {
   private isRepeated = ({ btl }: Footnote) => [this.before, this.now].some((round) => round.filter((one) => one.btl === btl).length > 1);
 
   /** Matches footnotes that only one footnote in each round could be. */
-  private matchUnique(key: Key, isEnough: (footnote: Footnote) => boolean, checkRivals = false): boolean {
+  private matchUnique(key: Key, isEnough: (b: number, n: number) => boolean): boolean {
     const groups = this.group(key, this.freeBefore(), this.freeNow());
-    const sure = groups.filter(({ before, now }) => before.length === 1 && now.length === 1 && isEnough(this.before[before[0]!]!) && !(checkRivals && this.hasRival(before[0]!, now[0]!)));
+    const sure = groups.filter(({ before, now }) => before.length === 1 && now.length === 1 && isEnough(before[0]!, now[0]!));
     for (const { before, now } of sure) this.match(before[0]!, now[0]!);
     return sure.length > 0;
   }
@@ -98,14 +107,36 @@ class Matcher {
       for (const same of this.group(EVERYTHING, before, now)) {
         if (same.before.length === same.now.length) same.before.forEach((b, i) => this.match(b, same.now[i]!));
       }
-      // Nothing was added or deleted here, so a footnote whose text is there once is the same one, even on a changed sentence.
+      // Nothing was added or deleted here, so a footnote that is there once is probably the same one, even on a changed sentence.
       const texts = (places: number[], footnotes: Footnote[]) => JSON.stringify(places.map((i) => footnotes[i]!.btl));
       if (texts(before, this.before) !== texts(now, this.now)) continue;
       for (const same of this.group(BTL, before, now)) {
-        if (same.before.length === 1 && !this.found.has(same.before[0]!) && !this.hasRival(same.before[0]!, same.now[0]!)) this.match(same.before[0]!, same.now[0]!);
+        const [b, n] = [same.before[0]!, same.now[0]!];
+        if (same.before.length === 1 && !this.found.has(b) && this.isSameThere(b, n) && !this.hasRival(b, n)) this.match(b, n);
       }
     }
     return this.found.size > sizeBefore;
+  }
+
+  /** Whether two footnotes with the same text in the same place are one. Only a text that names its source is a sign of its own. */
+  private isSameThere(b: number, n: number): boolean {
+    if (this.haveNoSentence(b, n) || (standsAlone(this.before[b]!.btl) && this.isBetweenSame(b, n))) return true;
+    const { text } = this.likeness(b, n);
+    // With nearly the same sentence, the place and the sentence agree. The label then says that an "Id." may mean another source.
+    return text >= NEARLY_SAME || (text >= SIMILAR && this.pointsToSame(b, n));
+  }
+
+  /** Whether the sentence or the place agrees with the same full citation. A citation can move to another footnote on its own. */
+  private hasSupport = (b: number, n: number) => this.likeness(b, n).text >= SIMILAR || this.haveNoSentence(b, n) || this.isBetweenSame(b, n);
+
+  /** Whether neither footnote has a sentence, so that it says nothing. */
+  private haveNoSentence = (b: number, n: number) => !hasWords(this.before[b]!.fullSentence) && !hasWords(this.now[n]!.fullSentence);
+
+  /** Whether two footnotes are right between the same two, or at the start or end of the article. */
+  private isBetweenSame(b: number, n: number): boolean {
+    const isBefore = b === 0 ? n === 0 : this.found.get(b - 1) === n - 1;
+    const isAfter = b === this.before.length - 1 ? n === this.now.length - 1 : this.found.get(b + 1) === n + 1;
+    return isBefore && isAfter;
   }
 
   /** The footnotes without a match that come right after one another, where the same footnotes are around them in both rounds. */
@@ -140,8 +171,8 @@ class Matcher {
   /** Whether another footnote without a match is nearly as much like one of these two as they are like each other. */
   private hasRival(b: number, n: number): boolean {
     const pair = this.likeness(b, n);
-    // A footnote on exactly the same words can always be a rewritten one.
-    const isRival = (other: Likeness) => other.sum > pair.sum - MARGIN || (other.text === 1 && pair.text < 1);
+    // A footnote on exactly the same words can always be a rewritten one, and so can one on a better sentence than an unrelated one.
+    const isRival = (other: Likeness) => other.sum > pair.sum - MARGIN || (other.text === 1 && pair.text < 1) || (pair.text < SIMILAR && other.text >= RELATED && other.text > pair.text);
     return this.freeNow().some((other) => other !== n && isRival(this.likeness(b, other))) || this.freeBefore().some((other) => other !== b && isRival(this.likeness(other, n)));
   }
 
@@ -151,9 +182,9 @@ class Matcher {
     const { fullSentence, btl: oldBtl } = this.before[b]!;
     // "Id." and "See supra note 5" can be the text of any footnote, and "The court agreed." the sentence of any.
     const namesSource = citesItself(oldBtl);
-    const isSameBtl = btl === 1 && citesSame(oldBtl, this.now[n]!.btl) && this.haveSameNotes(b, n);
-    if (isInPlace) return text === 1 || (isSameBtl && text >= (namesSource ? 0.5 : 0.8)) || (Math.min(btl, text) >= 0.5 && sum >= 1.4 && (this.keepsSources(b, n) || this.shareCitation(b, n)));
-    if (namesSource && isSameBtl && text >= 0.8) return true;
+    const isSameBtl = btl === 1 && citesSame(oldBtl, this.now[n]!.btl) && this.pointsToSame(b, n);
+    if (isInPlace) return text === 1 || (oldBtl === this.now[n]!.btl && text >= NEARLY_SAME) || (isSameBtl && text >= (namesSource ? SIMILAR : NEARLY_SAME)) || (Math.min(btl, text) >= SIMILAR && sum >= 1.4 && (this.keepsSources(b, n) || this.shareCitation(b, n)));
+    if (namesSource && isSameBtl && text >= NEARLY_SAME) return true;
     return text === 1 && ((btl >= 0.5 && this.shareCitation(b, n)) || (wordCount(fullSentence) >= LONG_SENTENCE && this.isOnlyOneThere(b, n)));
   }
 
@@ -172,20 +203,36 @@ class Matcher {
     const [before, now] = [this.before[b]!, this.now[n]!];
     // Words that name no source, such as "Id. at 5", are still the same ones only on the same sentence.
     if (!citesItself(before.btl) && before.fullSentence !== now.fullSentence) return false;
-    return stillCites(withoutPages(before.btl), withoutPages(now.btl)) && this.haveSameNotes(b, n);
+    return stillCites(withoutPages(before.btl), withoutPages(now.btl)) && this.pointsToSame(b, n);
   }
 
-  /** Whether the footnotes that the old BTL refers to are still behind the new one. "Doe, supra note 1" and "Doe, supra note 2" can be two works. */
-  private haveSameNotes(b: number, n: number): boolean {
-    const [before, now] = [this.before[b]!.btl, this.now[n]!.btl];
-    const [notes, notesNow] = [mentionedFootnotes(before), mentionedFootnotes(now)];
-    // Drafts can have numbers that nobody updated. In another place it's more likely that another note is meant.
-    if ((before === now && this.isInSamePlace(b, n)) || notes.length === 0) return true;
-    // One without a match yet can still get one, and then this is asked again.
-    return notes.every((number) => {
+  /**
+   * Whether everything that the old BTL refers to is still behind the new one: the notes it numbers, the ones beside it and the
+   * source before an "Id.". One without a match yet can still get one, and then this is asked again.
+   */
+  private pointsToSame(b: number, n: number): boolean {
+    const [before, now] = [this.before[b]!, this.now[n]!];
+    const notesNow = mentionedFootnotes(now.btl);
+    const isSameNote = (number: number) => {
       const place = this.before.findIndex((one) => one.number === number);
-      return notesNow.includes(place < 0 ? number : this.now[this.found.get(place) ?? -1]?.number ?? -1);
-    });
+      if (place < 0) return notesNow.includes(number);
+      const placeNow = this.found.get(place);
+      return placeNow !== undefined && notesNow.includes(this.now[placeNow]!.number) && this.stillNames(place, placeNow);
+    };
+    const isSameNeighbor = (steps: number) => (this.before[b + steps] ? this.stillNames(b + steps, n + steps) : !this.now[n + steps]);
+    return mentionedFootnotes(before.btl).every(isSameNote) && mentionedNeighbors(before.btl).every(isSameNeighbor) && (!refersToEarlier(before.sources) || this.followsSame(b, n));
+  }
+
+  /** Whether two footnotes match, and the new one still has every source of the old one. */
+  private stillNames = (b: number, n: number) => this.found.get(b) === n && stillCites(withoutPages(this.before[b]!.btl), withoutPages(this.now[n]!.btl));
+
+  /** Whether an "Id." in two footnotes can only refer to the same source, in the nearest footnote before them that names one. */
+  private followsSame(b: number, n: number): boolean {
+    for (let steps = 1; steps <= b && steps <= n; steps++) {
+      if (!this.stillNames(b - steps, n - steps)) return false;
+      if (citesItself(this.before[b - steps]!.btl)) return true;
+    }
+    return b === n;
   }
 
   /** Whether the nearest footnotes with a match before these two match each other, and the nearest ones after them too. */
@@ -223,9 +270,11 @@ class Matcher {
     const pairs = this.freeBefore().flatMap((b) => now.map((n) => ({ b, n, ...this.likeness(b, n) })));
     const possible = new Map<number, number>();
     const used = new Set<number>();
-    for (const { b, n, btl, text } of pairs.sort((one, other) => other.sum - one.sum)) {
+    // A citation alone can have moved to another footnote, so a sentence comes first.
+    const score = ({ text, sum }: Likeness) => (text >= RELATED ? sum + 1 : sum);
+    for (const { b, n, btl, text } of pairs.sort((one, other) => score(other) - score(one))) {
       if (possible.has(b) || used.has(n)) continue;
-      if (text < 0.5 && !(btl >= 0.6 && (citesItself(this.before[b]!.btl) || this.isInSamePlace(b, n)))) continue;
+      if (text < RELATED && !(btl >= 0.6 && (citesItself(this.before[b]!.btl) || this.isInSamePlace(b, n)))) continue;
       possible.set(b, n);
       used.add(n);
     }

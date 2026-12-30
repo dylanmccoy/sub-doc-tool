@@ -292,3 +292,27 @@ test("every image and note of the sub doc that was edited in Word is still there
     before = subDoc;
   }
 });
+
+test("the sourcing of an Id. never gets to an unrelated sentence behind another source, in that round or a later one", () => {
+  const [doe, roe, wax] = ["Lamps glow. | Jane Doe, Lamps 5 (1801).", "Lamps glow. | Ruth Roe, Glass 88 (1850).", "Wax melts. | Moss, Wax 7 (1805)."];
+  const treaty = "The senate rejected a treaty. | Id. at 7.";
+  const worked = both(sign("Di Reed", "Oct 6, 2026"), type("Notes", "Ask Ana"), prove("Page 7 says so"));
+  const second = next(editRow(round1(doe, "Oils burn in shops. | Id. at 7.", wax), 1, worked), roe, treaty, wax).subDoc;
+  const third = next(second, ICE, roe, treaty, wax).subDoc;
+  for (const [subDoc, live] of [[second, "FN 2"], [third, "FN 3"]] as const) {
+    expect(sourcesOf(subDoc, live).map(seen).join()).not.toMatch(/Di Reed|Ask Ana|Page 7/);
+    expect(sourcesOf(subDoc, "Old FN 2").map(seen).join()).toMatch(/Di Reed.*Ask Ana.*Page 7 says so/);
+  }
+});
+
+test("the sourcing of a full citation doesn't follow it to a new footnote", () => {
+  const glass = "Ruth Roe, Glass and Its Many Uses in the Harbor, 5 Inv. L. Rev. 4, 9 (1801).";
+  const worked = both(sign("Di Reed", "Oct 6, 2026"), type("Notes", "Ask Ana"), prove("Page 9 says so"));
+  const { subDoc } = next(
+    editRow(round1(ICE, OILS, `Most courts reject this rule because it burdens small shops. | ${glass}`), 2, worked),
+    ICE, `The senate rejected a treaty. | ${glass}`, OILS, "Many courts now reject the rule since it burdens every shop. | Roe, supra note 2, at 12.",
+  );
+  expect(sourcesOf(subDoc, "FN 2").map(seen).join()).not.toMatch(/Di Reed|Ask Ana|Page 9/);
+  expect(sourcesOf(subDoc, "Old FN 3").map(seen).join()).toMatch(/Di Reed.*Ask Ana.*Page 9 says so/);
+  expect(readWords(subDoc).join("\n")).toContain("It may be old footnote 3");
+});
