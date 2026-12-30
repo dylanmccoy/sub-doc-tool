@@ -113,8 +113,8 @@ function readWork(citation: string): Work["published"] {
   return { at: `${published.volume} ${published.page}`, title: before.slice(nameOf(before).length).replace(/^[,\s]+|[,\s]+$/g, "").toLowerCase() };
 }
 
-/** In a code, the numbers are sections. A comma behind it is in a title, such as "The Lamp Code, 5 Inv. L. Rev. 4". */
-const CODE = /(?<!\p{L})(?:U\.?\s?S\.?\s?C|C\.?\s?F\.?\s?R|Code|Stat\.\s+Ann|Gen\.\s+(?:Stat|Laws)|Rev\.\s+Stat)(?!\p{L}|,)/u;
+/** In a code, the numbers are sections. In "The Lamp Code in Oil, 5 Inv. L. Rev. 4", a comma shows that the number isn't one of the code. */
+const CODE = /(?<!\p{L})(?:U\.?\s?S\.?\s?C|C\.?\s?F\.?\s?R|Code|Stat\.\s+Ann|Gen\.\s+(?:Stat|Laws)|Rev\.\s+Stat)(?!\p{L})[^,;]*?[\d§¶]/u;
 /** "Doe, Lamps, p. 88" says that it is a page. */
 const NAMED_PAGE = /(?<=(?<!\p{L})pp?\.\s)\d+(?:[–-]\d+)?/gu;
 

@@ -57,6 +57,12 @@ const PAGES = [
   ["Smith v. Jones, 5 Mass. 45, 47 (1999)", "47 (", "49 ("],
   ["In re Lanterns, 5 I. & N. Dec. 45, 47 (1999)", "47 (", "49 ("],
   ["Jane Doe, The Lamp Code, 5 Inv. L. Rev. 4, 9 (1801)", "9 (", "12 ("],
+  ["Jane Doe, The Lamp Code and Its Critics, 5 Inv. L. Rev. 4, 9 (1801)", "9 (", "12 ("],
+  ["Jane Doe, The Lamp Code’s Safe Harbor, 5 Inv. L. Rev. 4, 9 (1801)", "9 (", "12 ("],
+  ["Jane Doe, The Code of Lamps, 5 Inv. L. Rev. 4, 9 (1801)", "9 (", "12 ("],
+  ["Jane Doe, The Lamp Code: A History, 5 Inv. L. Rev. 4, 9 (1801)", "9 (", "12 ("],
+  ["Jane Doe, Cracking the Code?, 5 Inv. L. Rev. 4, 9 (1801)", "9 (", "12 ("],
+  ["Smith v. Code Lamps, 12 F.3d 45, 47 (2d Cir. 1999)", "47 (", "49 ("],
   ["Jane Doe, Lamps, 12 Law & Contemp. Probs. 45, 47 (2010)", "47 (", "49 ("],
 ] as const;
 SAME.push(
@@ -118,6 +124,7 @@ const NOT_SAME: Case[] = [
       // Another section of one law.
       ["Clean Lamp Act, Pub. L. No. 94-5, § 3, 90 Stat. 45, 46 (1976).", "Clean Lamp Act, Pub. L. No. 94-5, § 7, 90 Stat. 45, 48 (1976)."],
       ...["15 U.S.C.", "15 U.S.C.A.", "Lamp Act, 15 U.S.C.A.", "50 U.S.C. App.", "12 C.F.R. App.", "12 Lamp Code App.", "12 Lamp Code Ann."].map((code) => [`${code} 78, 79 (1976).`, `${code} 78, 91 (1976).`]),
+      ...["Lamp Code,", "Lamp Code Ann.", "Lamp Code App.", "735 ILCS", "5 V.I. Code Ann.", "15 USCA", "15 U.S.C.S.", "Lamp Act, 12 Lamp Code Ann. tit."].map((code) => [`${code} 78, 79 (1976).`, `${code} 78, 91 (1976).`]),
       ["Smith v. Jones, 12 Civ. 345, 346 (1999).", "Smith v. Jones, 12 Civ. 345, 399 (1999)."],
       // A number that can be one of a series.
       ...["Interview with Participant", "General Comment", "Policy Brief", "Lamp Office, Primer", "Oil Bank, Lamp Outlook", "Statement", "Ruling", "Harbor Fire", "Unlit, Lamps", "Cato Lamp Inst., Policy Analysis", "Lamp Comm'n, Primer", "Lamp Dep’t, Primer", "Solar Watch, Primer", "Jane Doe, Notebook", "Glow & Sachs, Lamp Outlook"].map((what) => [`${what} 12 (1975).`, `${what} 13 (1975).`]),
