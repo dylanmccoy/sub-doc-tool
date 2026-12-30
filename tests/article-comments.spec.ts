@@ -25,6 +25,7 @@ const on = (id: number, ...content: string[]) => commentStart(id) + content.join
 const NOTE = "<w:r><w:footnoteRef/></w:r>";
 /** The end of the tool's note in an entry that doesn't show all of what a comment was on. */
 const REST = "This entry doesn't show all of the part of the article that the comment was on.";
+const NO_WORDS = "In the article, this comment wasn't on any words that the sub doc shows.";
 
 /** Makes a draft where every comment that has a range says "Comment 1" and so on. */
 function draftWith(body: string, footnotes: Record<number, string> = { 1: "One.", 2: "Two.", 3: "Three.", 9: "Doe is a lamplighter." }, comments?: CommentToWrite[], more: Partial<DraftParts> = {}) {
@@ -295,7 +296,7 @@ test("a comment without words between two sentences isn't guessed to be on eithe
       expect(warnings.join()).toContain(TOLD);
     }
     // Before the mark of its own sentence it is certain.
-    expect(brief(make(draftWith(p(t("Lamps glow"), on(1, unshown), t("."), fn(1), t(" Oil."), fn(2)))).shown)).toEqual([["FN 1 ATL: Lamps glow.", "Comment 1"]]);
+    expect(brief(make(draftWith(p(t("Lamps glow"), on(1, unshown), t("."), fn(1), t(" Oil."), fn(2)))).shown)).toEqual([["FN 1 ATL: Lamps glow.", "Comment 1"], ["FN 1 ATL: Lamps glow.", NO_WORDS]]);
   }
   for (const nothing of [on(1, t(" ")), point(1) + t(" ")]) {
     const { shown, warnings } = make(draftWith(p(t("Nobody cites this."), nothing, t("Oil burns."), fn(1)), undefined, [comment(1, "Comment 1")]));
@@ -332,13 +333,115 @@ test("comments on two different things without words are both kept", () => {
   }
 });
 
-test("a comment on two moved paragraphs is in both entries, or in the section at the end if they were deleted there", () => {
+test("a comment on two moved paragraphs is in both entries, also if their words were deleted there", () => {
   const away = p(move("moveFrom", "a", commentStart(1), t("Wax melts."), fn(1))) + p(move("moveFrom", "a", t("Oil burns."), commentEnd(1), fn(2)));
   const parts = (one: string, two: string) => p(t("Lamps glow."), fn(3)) + p(move("moveTo", "a", one, fn(4))) + p(move("moveTo", "a", two, fn(5)));
   const notes = { 1: "One.", 2: "Two.", 3: "Three.", 4: "One.", 5: "Two." };
   const deleted = parts(tracked("del", gone("Wax melts.")), tracked("del", gone("Oil burns.")));
   expect(brief(make(draftWith(away + parts(t("Wax melts."), t("Oil burns.")), notes)).shown).filter(([, text]) => text === "Comment 1")).toEqual([["FN 2 ATL: Wax melts.", "Comment 1"], ["FN 3 ATL: Oil burns.", "Comment 1"]]);
-  expect(make(draftWith(away + deleted, notes)).others).toEqual(["Moved or deleted in the article: “Wax melts. Oil burns.”"]);
+  // The footnotes are still there, so they have entries, with nothing in their ATLs.
+  const { shown, others } = make(draftWith(away + deleted, notes));
+  expect(shown.filter(({ text }) => text[0] === "Comment 1").map(({ entry, field }) => `${entry} ${field}`)).toEqual(["FN 2 ATL", "FN 3 ATL"]);
+  expect(others).toEqual([]);
+});
+
+/** The places of the first comment, and what is in the section at the end. */
+const placesOf = (body: string, comments?: CommentToWrite[], notes = { 1: "One.", 2: "Two.", 3: "Three.", 4: "Four." }) => {
+  const { shown, others } = make(draftWith(body, notes, comments));
+  return [...brief(shown).filter(([place, text]) => !place!.startsWith("Other") && text === (comments?.[0]?.text ?? "Comment 1")).map(([place]) => place!), ...others];
+};
+const add = (...content: string[]) => tracked("ins", ...content);
+const addedThenCut = (text: string) => add(tracked("del", gone(text)));
+
+test("a comment on a deleted word of text that was added is in the entry that has that text", () => {
+  const wax = t("Wax melts.") + fn(1);
+  const oil = t(" Oil burns.") + fn(3);
+  const very = on(1, addedThenCut("very "));
+  const cases: [name: string, body: string, places: string[]][] = [
+    ["an added sentence at the end", p(wax, add(t(" Lamps ")), very, add(t("glow."), fn(2))), ["FN 2 ATL: glow"]],
+    ["an added sentence in the middle", p(wax, add(t(" Lamps ")), very, add(t("glow."), fn(2)), oil), ["FN 2 ATL: glow"]],
+    ["with a word that is left", p(wax, add(t(" Lamps ")), on(1, addedThenCut("very "), add(t("glow"))), add(t("."), fn(2))), ["FN 2 ATL: glow"]],
+    ["from the sentence before", p(t("Wax "), on(1, t("melts."), fn(1), add(t(" Lamps ")), addedThenCut("very ")), add(t("glow."), fn(2)), oil), ["FN 1 ATL: melts.", "FN 2 ATL: Lamps"]],
+    ["an added paragraph", p(wax) + p(add(t("Lamps ")), very, add(t("glow."), fn(2))), ["FN 2 ATL: glow"]],
+    ["the first word", p(wax, add(t(" ")), very, add(t("Lamps glow."), fn(2)), oil), ["FN 2 ATL: Lamps"]],
+    ["the last word", p(wax, add(t(" Lamps glow")), on(1, addedThenCut(" often")), add(t("."), fn(2)), oil), ["FN 2 ATL: glow"]],
+    ["footnotes that share the sentence", p(wax, add(t(" Lamps ")), very, add(t("glow"), fn(2), t(" at night"), fn(3), t("."))), ["FN 2 ATL: glow", "FN 3 Full sentence: glow"]],
+    ["the last word before a second footnote of the sentence", p(add(t("Lamps glow"), fn(1), t(" at night")), on(1, addedThenCut(" often")), add(fn(2), t("."))), ["FN 1 Full sentence: night", "FN 2 ATL: night"]],
+    ["an added part of an old sentence", p(t("Wax melts "), add(t("and lamps ")), very, add(t("glow ")), t("now."), fn(1)), ["FN 1 ATL: glow"]],
+    ["an added sentence without a footnote", p(wax, add(t(" Lamps ")), very, add(t("glow.")), oil), ["Deleted in the article: “very”"]],
+    ["the whole added sentence with its footnote", p(wax, on(1, add(tracked("del", gone(" Lamps glow."), fn(2)))), oil), ["Deleted in the article: “Lamps glow.”"]],
+    ["the whole added sentence before its footnote", p(wax, on(1, addedThenCut(" Lamps glow.")), add(fn(2)), oil), ["FN 2 ATL: Wax melts."]],
+    ["the whole old sentence before its footnote", p(wax, on(1, tracked("del", gone(" Lamps glow."))), fn(2), oil), ["FN 2 ATL: Wax melts."]],
+    ["the whole old sentence before two footnotes", p(wax, on(1, tracked("del", gone(" Lamps glow."))), fn(2), fn(4), oil), ["FN 2 ATL: Wax melts.", "FN 3 ATL: Wax melts."]],
+    ["an old sentence replaced before its footnote", p(wax, on(1, tracked("del", gone(" Lamps glow."))), add(t(" Wicks last.")), fn(2), oil), ["FN 2 ATL: Wicks"]],
+    ["beside an old word that is deleted too", p(wax, on(1, tracked("del", gone(" Dim")), addedThenCut(" Bright")), add(t(" Lamps glow.")), fn(2), oil), ["FN 2 ATL: Lamps"]],
+  ];
+  for (const [name, body, places] of cases) expect([name, ...placesOf(body)]).toEqual([name, ...places]);
+});
+
+test("a comment on a word that was deleted after its text was moved is in the entry that has that text", () => {
+  const oil = (first: string) => p(move("moveTo", "a", first, t("Oil burns hot."), fn(3)));
+  const away = p(move("moveFrom", "a", on(1, t("Old ")), t("Oil burns hot."), fn(1))) + p(t("Lamps glow."), fn(2));
+  const wax = t("Wax melts.") + fn(4);
+  const cut = tracked("del", gone("Old "));
+  expect(placesOf(away + oil(cut))).toEqual(["FN 2 ATL: Oil"]);
+  expect(placesOf(away + oil(on(2, cut)), cite(1, 2))).toEqual(["FN 2 ATL: Oil"]);
+  // Between other sentences.
+  const between = away + p(wax, t(" "), move("moveTo", "a", on(2, cut), t("Oil burns hot."), fn(3)));
+  expect(placesOf(between, cite(1, 2))).toEqual(["FN 3 ATL: Oil"]);
+  // Added, and then moved.
+  const added = p(add(move("moveFrom", "a", on(1, t("Old ")), t("Oil burns hot."), fn(1)))) + p(t("Lamps glow."), fn(2)) + p(wax, t(" "), move("moveTo", "a", cut, t("Oil burns hot."), fn(3)));
+  expect(placesOf(added)).toEqual(["FN 3 ATL: Oil"]);
+  // Two moves, of which one or both are deleted in their new places.
+  const two = (one: string, other: string) =>
+    p(commentStart(1), move("moveFrom", "a", t("Oil burns."), fn(1))) + p(move("moveFrom", "bb", t("Wax melts."), fn(2)), commentEnd(1)) + p(move("moveTo", "a", one, fn(3))) + p(t("Dim."), fn(5)) + p(move("moveTo", "bb", other, fn(4)));
+  const notes = { 1: "One.", 2: "Two.", 3: "One.", 4: "Two.", 5: "Five." };
+  const entries = (body: string) => placesOf(body, undefined, notes).map((place) => place.split(" ATL")[0]);
+  expect(entries(two(t("Oil burns."), tracked("del", gone("Wax melts."))))).toEqual(["FN 1", "FN 3"]);
+  expect(entries(two(tracked("del", gone("Oil burns.")), tracked("del", gone("Wax melts."))))).toEqual(["FN 1", "FN 3"]);
+});
+
+test("in random drafts with added and moved sentences, a comment is in exactly the entries whose sentences it touches", () => {
+  let seed = 12;
+  const random = (below: number) => (seed = (seed * 48271) % 2147483647) % below;
+  const people = ["Editor A", "Editor B", "Editor C"];
+  const by = (xml: string) => xml.replace(/w:author="[^"]*"/, () => `w:author="${people[random(3)]}"`);
+  for (let round = 0; round < 200; round++) {
+    const made = Array.from({ length: 2 + random(4) }, (_, i) => ({
+      kind: ["old", "added", "moved"][random(3)]!,
+      hasNote: i === 0 || random(4) > 0,
+      startsParagraph: random(3) === 0,
+      // An old sentence can have words that someone added.
+      words: Array.from({ length: 2 + random(4) }, (_, j) => ({ isAdded: random(4) === 0, text: `Word${"abcdef"[i]}${"abcdef"[j]}`, isCut: random(3) === 0 })),
+    }));
+    // A sentence that is all gone is in other tests.
+    for (const { words } of made) if (words.every(({ isCut }) => isCut)) words[random(words.length)]!.isCut = false;
+    const all = made.flatMap(({ words }, i) => words.map((_, j) => ({ i, j })));
+    const from = random(all.length);
+    const to = Math.min(all.length - 1, from + (random(2) ? 0 : random(5)));
+    const isAt = (one: { i: number; j: number }, i: number, j: number) => one.i === i && one.j === j;
+    let [body, paragraph, away] = ["", "", ""];
+    made.forEach(({ kind, hasNote, startsParagraph, words }, i) => {
+      if (startsParagraph && paragraph) [body, paragraph] = [body + p(paragraph), ""];
+      const wrap = (xml: string) => (kind === "old" ? xml : by(tracked(kind === "added" ? "ins" : "moveTo", xml)));
+      const text = words.map(({ text, isCut, isAdded }, j) => {
+        const isLast = j === words.length - 1;
+        const run = isCut ? by(tracked("del", gone((j ? " " : "") + text))) : t((j ? " " : "") + text);
+        const word = kind === "old" && isAdded ? by(add(run)) : wrap(run);
+        return (isAt(all[from]!, i, j) ? commentStart(1) : "") + word + (isAt(all[to]!, i, j) ? commentEnd(1) : "") + (isLast ? wrap(t(".")) : "");
+      });
+      paragraph += (paragraph ? wrap(t(" ")) : "") + text.join("") + (hasNote ? wrap(fn(i + 1)) : "");
+      if (kind === "moved") away += p(tracked("moveFrom", t(`${words.map((one) => one.text).join(" ")}.`), ...(hasNote ? [fn(i + 11)] : [])));
+    });
+    body += p(paragraph) + away;
+    const notes = Object.fromEntries(made.flatMap((_, i) => [[i + 1, `Note ${i}.`], [i + 11, `Note ${i}.`]]));
+    const touched = new Set(all.slice(from, to + 1).map(({ i }) => i));
+    const numbers = made.flatMap(({ hasNote }, i) => (hasNote ? [i] : []));
+    const expected = numbers.flatMap((i, n) => (touched.has(i) ? [`FN ${n + 1}`] : []));
+    const { shown, others } = make(draftWith(body, notes));
+    const entries = shown.filter(({ entry, text }) => entry.startsWith("FN") && text[0] === "Comment 1").map(({ entry }) => entry);
+    expect({ round, body, entries, others: others.length }).toEqual({ round, body, entries: expected, others: expected.length ? 0 : 1 });
+  }
 });
 
 test("words moved into other moved words don't make a second comment", () => {
@@ -433,7 +536,7 @@ test("a comment on something the sub doc doesn't show is on the whole ATL or BTL
     const line = `${unshown === hidden ? "On hidden text." : "Not on any words."} The nearest sentence is “Uncited.”`;
     expect(others).toEqual([[hidden, endnote, floating].includes(unshown) ? line : "Footnote with its own mark: “Doe is a lamplighter.”"]);
   }
-  expect(brief(make(draftWith(p(t("Oil."), fn(1)), { 1: p(NOTE, t(" See "), on(1, hidden), t("Lamp 9.")) })).shown)).toEqual([["FN 1 BTL: See Lamp 9.", "Comment 1"]]);
+  expect(brief(make(draftWith(p(t("Oil."), fn(1)), { 1: p(NOTE, t(" See "), on(1, hidden), t("Lamp 9.")) })).shown)).toEqual([["FN 1 BTL: See Lamp 9.", "Comment 1"], ["FN 1 BTL: See Lamp 9.", NO_WORDS]]);
 });
 
 test("symbols in a comment are kept", () => {
@@ -626,7 +729,7 @@ test("the note goes by where the commented words are, because an article repeats
 test("a comment on something without words in another part of the sentence is on the full sentence", () => {
   for (const unshown of [HIDDEN, ENDNOTE, FLOATING, customFn(9)]) {
     const draft = draftWith(p(t("Lamps glow"), fn(1), t(" in "), on(1, unshown), t("town.")));
-    expect(brief(make(draft).shown)).toEqual([["FN 1 Full sentence: Lamps glow in town.", "Comment 1"]]);
+    expect(brief(make(draft).shown)).toEqual([["FN 1 Full sentence: Lamps glow in town.", "Comment 1"], ["FN 1 Full sentence: Lamps glow in town.", NO_WORDS]]);
     expect(brief(readShownComments(createSubDoc({ draft, showFullSentence: false }).subDoc))).toEqual([
       ["FN 1 ATL: Lamps glow", "Comment 1"],
       ["FN 1 ATL: Lamps glow", "In the article, this comment wasn't on any words that the sub doc shows.", REST],
@@ -714,6 +817,36 @@ test("a comment on the sentence of a deleted footnote is in the entry that has i
     [p(t("Lamps "), on(1, tracked("del", gone("never "))), t("glow."), cut, t(" Oil burns."), fn(2)), ["Other: never", "Other: never"]],
   ];
   for (const [body, places] of cases) expect(brief(make(draftWith(body, { 1: "One.", 2: "Two.", 8: "Gone." })).shown).map(([place]) => place)).toEqual(places);
+});
+
+test("a comment in a text box that was moved is there once, and isn't called deleted", () => {
+  const box = (...content: string[]) => `<w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml"><v:textbox><w:txbxContent>${p(...content)}</w:txbxContent></v:textbox></v:shape></w:pict></w:r>`;
+  const mind = t("Mind the oil.");
+  const moved = (old: string, now: string) => p(move("moveFrom", "a", t("Oil burns."), box(old)), t(" Lamps glow."), fn(1)) + p(move("moveTo", "a", t("Oil burns."), box(now)), fn(2));
+  for (const [body, comments] of [[moved(on(1, mind), on(2, mind)), cite(1, 2)], [moved(on(1, mind), mind), cite(1, 1)]] as const) {
+    const { shown, others } = make(draftWith(body, undefined, [...comments]));
+    expect(others).toEqual(["Text box: “Mind the oil.”"]);
+    expect(shown.filter(({ text }) => text[0] === "Cite?")).toHaveLength(1);
+    expect(JSON.stringify(shown)).not.toContain("deleted");
+  }
+  expect(make(draftWith(p(t("Lamps glow."), tracked("del", box(on(1, mind))), fn(1)))).others).toEqual(["Text box: Deleted in the article: “Mind the oil.”"]);
+});
+
+test("the tool's notes stay short when a comment is on a long part of the article", () => {
+  const many = Array.from({ length: 60 }, (_, i) => t(`Lamp number ${i} glows. `) + tracked("del", gone(`Oil number ${i} burns. `))).join("");
+  const { shown } = make(draftWith(p(on(1, many, t("Wax melts."), fn(1)))));
+  const [article, changes] = shown[1]!.text;
+  expect(article!.length).toBeLessThan(600);
+  expect(article).toContain("Lamp number 0 glows. ~~Oil number 0 burns. ~~");
+  expect(article).toContain(" … ");
+  expect(article!.endsWith('Wax melts."')).toBe(true);
+  expect(changes!.length).toBeLessThan(600);
+  expect(changes).toContain("others");
+});
+
+test("a comment on the marks of two deleted footnotes quotes both", () => {
+  const { others } = make(draftWith(p(t("Lamps glow."), fn(1)) + p(tracked("del", gone("Dim."), on(1, fn(2), fn(3))))));
+  expect(others).toEqual(["Deleted footnote: “Two.”; Deleted footnote: “Three.”"]);
 });
 
 test("a comment in a text box, on an endnote or without a place in the text isn't lost", () => {

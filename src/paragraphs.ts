@@ -147,15 +147,20 @@ export function readParagraphs(root: Element, styles: Styles, { picture = PLACEH
 
 /** Reads the text boxes in a part of the file, each on its own, because they aren't in any paragraph's text. */
 export function readTextBoxes(part: Document, styles: Styles): Paragraph[][] {
-  const isInside = (el: Element, test: (above: Element) => boolean): boolean => {
+  const moves = findMoves(part.documentElement!);
+  const around = (el: Element): Element[] => {
     const above = el.parentNode as Element | null;
-    return above?.nodeType === 1 && (test(above) || isInside(above, test));
+    return above?.nodeType === 1 ? [above, ...around(above)] : [];
   };
-  return elements(part, "txbxContent").filter((box) => !isInside(box, isRepeat)).map((box) => {
+  return elements(part, "txbxContent").map((box) => ({ box, above: around(box) })).filter(({ above }) => !above.some(isRepeat)).map(({ box, above }) => {
     const paragraphs = readParagraphs(box, styles);
-    if (!isInside(box, isGone)) return paragraphs;
-    const deleted = (step: Step): Step => ({ ...step, at: 0, isGone: true, edit: step.isGone ? step.edit : "deleted" });
-    return paragraphs.map((one) => ({ ...one, text: "", formats: [], steps: one.steps.map(deleted) }));
+    const move = above.map((el) => moves.get(el)).find((one) => one);
+    const isCut = above.some((el) => isGone(el) && !isW(el, "moveFrom"));
+    const edit: Edit | undefined = isCut ? "deleted" : move && (move.isNewPlace ? "movedHere" : "movedAway");
+    if (!edit) return paragraphs;
+    const isLeft = edit === "movedHere";
+    const change = (step: Step): Step => ({ ...step, ...(!isLeft && { at: 0, isGone: true }), edit: step.isGone || (isLeft && step.edit) ? step.edit : edit, move: step.move ?? move });
+    return paragraphs.map((one) => ({ ...one, ...(!isLeft && { text: "", formats: [] }), steps: one.steps.map(change) }));
   });
 }
 

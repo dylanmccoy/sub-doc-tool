@@ -34,9 +34,9 @@ resolved status. It is in the entry of each footnote whose BTL or sentence has s
   field. If the entry doesn't show the full sentence, it is on the part that is in the ATL, or on the whole ATL.
 - If an entry doesn't show all the commented words, a second comment, from "sub-doc-tool", says what the comment was on.
 - One on a footnote's mark goes on the whole ATL, and one on something else that the sub doc doesn't show, such as hidden text,
-  goes on the whole ATL, full sentence or BTL it is in.
-- If a tracked change deleted all the commented words, the comment goes on the next word of their sentence, and if they were
-  moved, it follows them. A comment from "sub-doc-tool" then shows what the article had.
+  goes on the whole ATL, full sentence or BTL it is in, with a comment from "sub-doc-tool" that says so.
+- If a tracked change deleted all the commented words, the comment goes on the next word of their sentence, or on the whole
+  ATL if the footnote's mark is all that is left. If they were moved, it follows them. A comment from "sub-doc-tool" then shows what the article had.
 
 The others, such as those on a sentence without a footnote, on a deleted footnote or in a text box, are under "Other article
 comments" near the end. Each has a line there that says what it was on in the article, as far as the tool can tell. The page says how many there are. Every round makes that section again from its draft.

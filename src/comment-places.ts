@@ -72,6 +72,8 @@ const contentOf = (items: Item[]) => items.map((one) => (isText(one) ? one.text 
 /** The step that an item is, or that it was cut from. */
 const stepOf = (one: Item) => one.cutFrom ?? one;
 /** Whether content can be recognized. A sign is the same for every endnote mark and picture, so it takes more than that. */
+/** Whether a tracked change put something where it is, whatever happened to it after that. */
+const isAdded = (step: Located) => step.wasInserted || step.edit === "inserted" || step.move?.isNewPlace || step.edit === "movedHere";
 const isRecognizable = (content: string) => content.replaceAll(THING, "").trim() !== "";
 const hasWord = (text: string) => /[\p{L}\p{N}]/u.test(text);
 const textOf = (steps: Located[]) => steps.map((step) => (isText(step) || step.kind === "unshown" ? step.text : step.kind === "break" ? " " : "")).join("");
@@ -260,10 +262,8 @@ function findPlaces(covered: Located[], history: Located[], at: Located, moves: 
   if (followed.length > 0) {
     const left = (run: Located[]) => run.filter(isText).filter(({ isGone }) => !isGone);
     const alive = followed.filter(({ run }) => hasWord(textOf(left(run))));
-    if (alive.length === 0) {
-      const [{ from, run }] = followed as [(typeof followed)[number]];
-      return findPlaces(run, splice(history, from, run), run[0]!, moves, true);
-    }
+    // Words that were deleted in their new place can be from the sentence of another footnote.
+    const cut = followed.filter((one) => !alive.includes(one)).flatMap(({ from, run }) => findPlaces(run, splice(history, from, run), run[0]!, moves, true));
     // Parts that are in the same ATL or BTL again have one comment, and so do parts that are only in the same full sentence.
     let together: { keys: string[]; parts: typeof followed }[] = [];
     const onParts = (parts: typeof followed) => {
@@ -279,7 +279,9 @@ function findPlaces(covered: Located[], history: Located[], at: Located, moves: 
       const joined = { keys: [...same.flatMap((group) => group.keys), ...keys], parts: [...same.flatMap(({ parts }) => parts), one] };
       if (keys.length > 0) together = [...together.filter((group) => !same.includes(group)), joined];
     }
-    return together.flatMap(({ parts }) => place(onParts(parts), parts.reduce((had, { from, run }) => splice(had, from, run), history)));
+    const places = together.flatMap(({ parts }) => place(onParts(parts), parts.reduce((had, { from, run }) => splice(had, from, run), history)));
+    const found = new Set(places.flatMap(({ targets }) => targets.map(({ footnote }) => footnote)));
+    return [...places, ...cut.map(({ targets, note }) => ({ targets: targets.filter(({ footnote }) => !found.has(footnote)), note }))];
   }
   if (isEdited) return place(beside(texts));
   // The entry doesn't show the mark, so the comment is on everything the mark is attached to.
@@ -288,15 +290,17 @@ function findPlaces(covered: Located[], history: Located[], at: Located, moves: 
   // Nobody can tell where something went that was moved away without a certain new place.
   if (items.some(({ edit }) => edit === "movedAway")) return [];
   const thing = unshown ?? texts[0] ?? at;
+  const onThing = (targets: Target[]): CommentPlace[] => place(targets).map((one) => ({ ...one, note: one.note ?? NO_WORDS }));
   const { block } = thing;
   if (!block.note) {
     const { cited, field } = citedWith(thing);
-    if (unshown && field === "sentence") return place(cited.flatMap((one) => inEntries(block, one.sentence).filter(({ footnote }) => footnote === one.footnote)));
-    return place(unshown ? cited.map((one) => wholeAtlIn(block, one)) : cited.slice(0, 1).flatMap((one) => nextTo(block, one, one[field], thing.at)));
+    if (unshown && field === "sentence") return onThing(cited.flatMap((one) => inEntries(block, one.sentence).filter(({ footnote }) => footnote === one.footnote)));
+    if (unshown) return onThing(cited.map((one) => wholeAtlIn(block, one)));
+    return place(cited.slice(0, 1).flatMap((one) => nextTo(block, one, one[field], thing.at)));
   }
   if (!unshown) return place(besideInParagraph([], thing));
   const { footnote, btl } = block.note;
-  return place(footnote === undefined ? [] : [{ footnote, on: "BTL", ...whole(btl.end - btl.start), from: { block, ...btl } }]);
+  return onThing(footnote === undefined ? [] : [{ footnote, on: "BTL", ...whole(btl.end - btl.start), from: { block, ...btl } }]);
 }
 
 const wholeAtlIn = (block: Block, { footnote, atl }: CitedText): Target => ({ footnote, on: "ATL", ...whole(atl.end - atl.start), from: { block, ...atl } });
@@ -367,20 +371,22 @@ const overlaps = (one: Span, other: Span) => one.start < other.end && other.star
 
 /** Attaches a comment whose words are gone to the next word in the ATL, sentence or BTL they were in, or to the one before. */
 function beside(gone: TextStep[]): Target[] {
-  const paragraphs = new Map<Located, TextStep[]>();
+  // Old and added words were never surely in the paragraph together, so each kind is placed by the text it was in.
+  const paragraphs = [new Map<Located, TextStep[]>(), new Map<Located, TextStep[]>()] as const;
   for (const step of gone) {
     const { steps } = step.block;
     const start = steps[steps.slice(0, steps.indexOf(step)).map(({ kind }) => kind).lastIndexOf("break") + 1]!;
-    paragraphs.set(start, [...(paragraphs.get(start) ?? []), step]);
+    const same = paragraphs[isAdded(step) ? 1 : 0];
+    same.set(start, [...(same.get(start) ?? []), step]);
   }
-  const targets = [...paragraphs.values()].filter((texts) => texts.some(({ text }) => text.trim())).flatMap((texts) => besideInParagraph(texts, texts[0]!));
+  const targets = paragraphs.flatMap((some) => [...some.values()]).filter((texts) => texts.some(({ text }) => text.trim())).flatMap((texts) => besideInParagraph(texts, texts[0]!));
   // An entry has its own ATL's word before one from another part of the sentence.
   return [...targets.filter(({ on }) => on !== "Full sentence"), ...targets.filter(({ on }) => on === "Full sentence")];
 }
 
 function besideInParagraph(gone: TextStep[], at: Located): Target[] {
   const { block } = at;
-  if (!block.note) return citedAround(gone, at).flatMap(({ one, field }) => nextTo(block, one, field, at.at));
+  if (!block.note) return citedAround(gone, at).flatMap(({ one, field }) => (field ? nextTo(block, one, field, at.at) : [wholeAtlIn(block, one)]));
   const { footnote, btl } = block.note;
   const text = block.text.slice(btl.start, btl.end);
   const { start, end } = nearestWord(text, at.at - btl.start) ?? whole(text.length);
@@ -401,11 +407,12 @@ function nearestWord(text: string, at: number): Span | undefined {
 const whole = (length: number): Span => ({ start: 0, end: length || Infinity });
 
 /**
- * The ATLs that words which are gone were in. That goes by the paragraph as it was before the tracked changes, because a deleted
- * sentence with its own footnote isn't part of the next one. If their marks are gone too, it is the ATL or sentence that now has the
- * rest of their sentence.
+ * The ATLs that words which are gone were in. That goes by the paragraph as it was when it had them, because a deleted sentence with
+ * its own footnote isn't part of the next one. If their marks are gone too, it is the ATL or sentence that now has the
+ * rest of their sentence. There is no field if a mark is still there and its whole sentence is gone, because its ATL is now one that
+ * the words were never in.
  */
-function citedAround(gone: TextStep[], at: Located): { one: CitedText; field: Span }[] {
+function citedAround(gone: TextStep[], at: Located): { one: CitedText; field?: Span }[] {
   const { block } = at;
   const before = paragraphBefore(block, at, gone);
   const offsets = before.marks.map(({ offset }) => offset);
@@ -415,17 +422,25 @@ function citedAround(gone: TextStep[], at: Located): { one: CitedText; field: Sp
     const now = block.cited[marks.indexOf(before.marks[i]!.step)];
     if (now && overlaps(atl, before.words)) own.set(atl.start, [...(own.get(atl.start) ?? []), now]);
   });
+  const sentences = findSentences(before.text, offsets).filter((sentence) => overlaps(sentence, before.words));
+  const letters = before.kept.flatMap(({ start, step }) => Array.from(step.text.matchAll(/[\p{L}\p{N}]/gu), ({ index }) => ({ was: start + index, now: step.at + index })));
   if (own.size > 0) {
+    const others = new Set(letters.filter(({ was }) => !sentences.some(({ start, end }) => start <= was && was < end)).map(({ now }) => now));
+    const isOthers = ({ start, end }: Span) => {
+      const has = Array.from(block.text.slice(start, end).matchAll(/[\p{L}\p{N}]/gu), ({ index }) => start + index);
+      return has.length > 0 && has.every((now) => others.has(now));
+    };
     return [...own.values()].flatMap((sharing) => {
+      if (sharing.every(({ atl }) => isOthers(atl))) return sharing.map((one) => ({ one }));
       // Marks that shared an ATL can each have their own now.
       const { atl } = sharing.find((one) => one.atl.start <= at.at && at.at <= one.atl.end) ?? sharing[0]!;
       return sharing.filter((one) => isSameSpan(one.atl, atl)).map((one) => ({ one, field: one.atl }));
     });
   }
 
-  return findSentences(before.text, offsets).filter((sentence) => overlaps(sentence, before.words)).flatMap((sentence) => {
+  return sentences.flatMap((sentence) => {
     // The next word that is left of its sentence, or the one before, shows which ATL or sentence has the rest now.
-    const words = before.kept.flatMap(({ start, step }) => Array.from(step.text.matchAll(/[\p{L}\p{N}]/gu), ({ index }) => ({ was: start + index, now: step.at + index }))).filter(({ was }) => sentence.start <= was && was < sentence.end);
+    const words = letters.filter(({ was }) => sentence.start <= was && was < sentence.end);
     const near = words.find(({ was }) => was >= before.words.start) ?? words.at(-1);
     const has = ({ start, end }: Span) => near !== undefined && start <= near.now && near.now < end;
     const inAtl = block.cited.find(({ atl }) => has(atl));
@@ -434,10 +449,14 @@ function citedAround(gone: TextStep[], at: Located): { one: CitedText; field: Sp
   });
 }
 
-/** The paragraph that something was in before the tracked changes. Text that was inserted and then deleted counts too. */
+/**
+ * The paragraph that something was in. For old words, that is what it had before the tracked changes, with what was inserted and then
+ * deleted. Added words were never there without the words that were added around them, so for them it is all the text.
+ */
 function paragraphBefore({ steps }: Block, at: Located, gone: TextStep[]): { text: string; marks: { offset: number; step: Located }[]; words: Span; kept: { start: number; step: TextStep }[] } {
   const index = steps.indexOf(at);
   const start = steps.slice(0, index).map(({ kind }) => kind).lastIndexOf("break") + 1;
+  const isInAdded = gone.length > 0 && gone.every(isAdded);
   const length = steps.slice(start).findIndex(({ kind }, i) => kind === "break" && start + i >= index);
   let text = "";
   const marks: { offset: number; step: Located }[] = [];
@@ -447,7 +466,7 @@ function paragraphBefore({ steps }: Block, at: Located, gone: TextStep[]): { tex
   let last = 0;
   for (const step of steps.slice(start, length < 0 ? undefined : start + length)) {
     if (step === at) position = text.length;
-    if (!step.isGone && (step.edit === "inserted" || step.edit === "movedHere")) continue;
+    if (!isInAdded && !step.isGone && isAdded(step)) continue;
     if (step.kind === "mark" && !step.custom) marks.push({ offset: text.length, step });
     if (!isText(step)) continue;
     const from = text.length;
@@ -540,8 +559,7 @@ function describeOther(covered: Located[], history: Located[], at: Located | und
   // The file doesn't say which deletion came last. So of words that are all gone, only those from before the changes were surely one text.
   const wordsOf = (steps: Located[]) => {
     const read = (isRead: (step: TextStep) => boolean) => oneLine(textOf(steps.filter((step) => step.kind === "break" || (isText(step) && isRead(step)))));
-    const isAdded = (step: TextStep) => step.wasInserted || step.move?.isNewPlace;
-    const [kept, before, added] = [read(({ isGone }) => !isGone), read((step) => step.isGone && !isAdded(step)), read((step) => step.isGone && !!isAdded(step))];
+    const [kept, before, added] = [read(({ isGone }) => !isGone), read((step) => step.isGone && !isAdded(step)), read((step) => step.isGone && isAdded(step) === true)];
     if (hasWord(kept) || !(before || added)) return { words: kept, isGone: false, which: "" };
     if (hasWord(before) || !added) return { words: before, isGone: true, which: added && ", before its tracked changes" };
     return { words: added, isGone: true, which: ", words that tracked changes had added" };
@@ -566,11 +584,15 @@ function describeOther(covered: Located[], history: Located[], at: Located | und
   }
   const things = covered.filter(isItem);
   // Word can't put a comment in a footnote, so one about its text is on its mark.
-  for (const mark of things) {
+  const quotes = things.flatMap((mark) => {
     const note = mark.kind === "mark" && notes.get(mark.id);
-    if (!note) continue;
+    if (!note) return [];
     const { words: text, which } = wordsOf(note.steps);
-    if (text) return quoted(`${aboutNote(note.note!).intro}${which}: `, text);
+    return text ? [quoted(`${aboutNote(note.note!).intro}${which}: `, text)] : [];
+  });
+  if (quotes.length > 0) {
+    const line = quotes.map((one) => one.line).join("; ");
+    return { line, on: { start: quotes[0]!.on.start, end: line.length - 1 } };
   }
   const near = findSentences(at.block.text, []).map(({ start, end }) => ({ end, text: oneLine(at.block.text.slice(start, end)) })).filter(({ text }) => text);
   const sentence = near.find(({ end }) => end > at.at) ?? near.at(-1);
@@ -597,6 +619,8 @@ interface NotePiece {
   format?: Format;
 }
 
+const NO_WORDS: FormattedText[] = [{ text: "In the article, this comment wasn't on any words that the sub doc shows.", formats: [] }];
+
 /** Whether a part of the article has all the commented words that are left. That goes by where they are, because an article repeats words. */
 const isAllIn = (covered: Located[], part: Part) =>
   covered.filter(isText).every(({ isGone, block, at, text }) => {
@@ -609,10 +633,23 @@ function noteOnRest(covered: Located[], changes?: FormattedText[]): FormattedTex
   const rest: FormattedText = { text: "This entry doesn't show all of the part of the article that the comment was on.", formats: [] };
   if (changes) return [...changes, rest];
   const words = oneLine(textOf(covered.filter((step) => step.kind === "break" || (isText(step) && !step.isGone))));
-  if (!hasWord(words)) return [{ text: "In the article, this comment wasn't on any words that the sub doc shows.", formats: [] }, rest];
-  // Every footnote of a long part of the article can have this note.
-  const quote = words.length > 400 ? `${words.slice(0, 200).trimEnd()} … ${words.slice(-150).trimStart()}` : words;
-  return [{ text: `In the article, this comment was on "${quote}"`, formats: [] }, rest];
+  if (!hasWord(words)) return [...NO_WORDS, rest];
+  return [{ text: `In the article, this comment was on "${shorten({ text: words, formats: [] }).text}"`, formats: [] }, rest];
+}
+
+/** Leaves out the middle of a long quote, because every footnote of a long part of the article can have the same note. */
+function shorten({ text, formats }: FormattedText, longest = 400): FormattedText {
+  if (text.length <= longest) return { text, formats };
+  const between = " … ";
+  const [first, last] = [Math.floor(longest / 2), text.length - Math.floor(longest / 3)];
+  const move = first + between.length - last;
+  return {
+    text: text.slice(0, first) + between + text.slice(last),
+    formats: formats.flatMap((one) => [
+      { ...one, end: Math.min(one.end, first) },
+      { ...one, start: Math.max(one.start, last) + move, end: one.end + move },
+    ]).filter(({ start, end }) => start < end),
+  };
 }
 
 /** Says what the article had, if tracked changes made any difference to the commented words. */
@@ -624,7 +661,7 @@ function noteAbout(covered: Located[], moves: Moves): FormattedText[] | undefine
 
   const words: FormattedText = { text: "", formats: [] };
   for (const { text, format } of pieces) append(words, text, format);
-  const { text, formats } = trim(words);
+  const { text, formats } = shorten(trim(words));
   const start = 'In the article, this comment was on "';
   const article: FormattedText = {
     text: `${start}${text}"`,
@@ -632,8 +669,10 @@ function noteAbout(covered: Located[], moves: Moves): FormattedText[] | undefine
   };
   // The marks could be hard to see, or lost when someone copies the text.
   const changes = Object.entries(CHANGES).flatMap(([name, say]) => {
-    const quotes = pieces.filter(({ change }) => change === name).map((piece) => (piece.text.trim() ? `"${oneLine(piece.text)}"` : "a space"));
-    return quotes.length > 0 ? [say(joinWords([...new Set(quotes)]))] : [];
+    const quotes = pieces.filter(({ change }) => change === name).map((piece) => (piece.text.trim() ? `"${shorten({ text: oneLine(piece.text), formats: [] }, 120).text}"` : "a space"));
+    const different = [...new Set(quotes)];
+    const rest = different.length - 6;
+    return quotes.length > 0 ? [say(joinWords(rest > 1 ? [...different.slice(0, 6), `${rest} others`] : different))] : [];
   });
   return [article, { text: `Tracked changes ${joinWords(changes)}.`, formats: [] }];
 }
