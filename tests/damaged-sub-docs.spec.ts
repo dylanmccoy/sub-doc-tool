@@ -408,8 +408,8 @@ test.describe("what someone pasted from one row inside another stays, and counts
     expect([...readOwnRows(WORKED).values()].map(({ people }) => people[0])).toEqual(WHO.slice(0, 4).concat("Flo Hart", "Eli Voss"));
     const everything = (subDoc: Uint8Array) => [...readPictures(subDoc).map((one) => JSON.stringify(one)), ...notesIn(subDoc), ...readFinished(subDoc)];
     const wrong: string[] = [];
-    // The last two once gave a source the sign-offs of someone else.
-    for (const seed of [...Array.from({ length: 60 }, (_, i) => i + 1), 6149, 6164]) {
+    // The last three once went wrong.
+    for (const seed of [...Array.from({ length: 60 }, (_, i) => i + 1), 6149, 6164, 8054]) {
       // Every other one has rows for old parts of a BTL.
       const [subDoc, drafts] = seed % 2 === 0 ? [WORKED, DRAFTS] : [WITH_OLD_PARTS, AFTER_OLD_PARTS];
       const before = readOwnRows(subDoc);
@@ -449,6 +449,20 @@ test.describe("what someone pasted from one row inside another stays, and counts
     const second = next(first, LAMPS, OILS, WAX).subDoc;
     const { warnings } = next(editEntries(second, putIn((to, from) => to.replace(SIGN_OFFS, () => SIGN_OFFS.exec(from)![0]))), LAMPS, OILS, WAX, TAR);
     expect(told(warnings)).toEqual({ pastedSignOffs: "FN 3: CC of round 1 by Cy Fenn and QC of round 1 by Cy Fenn" });
+  });
+
+  test("another source's table that was pasted next to the sign-offs, in a table that someone put around them, doesn't count in any round", () => {
+    const damaged = editEntries(WORKED, editRows((rows) => rows.map((row, i) => (i === 2 ? row.replace(SIGN_OFFS, (own) => inTable(`<w:tr><w:tc>${own}${p(t("note 99"))}${SIGN_OFFS.exec(rows[0]!)![0]}${p()}</w:tc></w:tr>`)) : row))));
+    const { subDoc, warnings } = next(damaged, ...DRAFTS[0]!);
+    expect(told(warnings)).toEqual({ signOffTables: "FN 2", uncertain: "FN 2" });
+    const later = next(subDoc, ...DRAFTS[1]!);
+    expect(told(later.warnings)).toEqual({});
+    for (const one of [subDoc, later.subDoc]) {
+      expect(findDamage(one)).toEqual([]);
+      expect(readOwnRows(one).get("sd:f2.s3")!.people).toEqual(["Cy Fenn", "Cy Fenn"]);
+      expect(missing(readFinished(damaged), readFinished(one))).toEqual([]);
+      expect(notesIn(one)).toContain("note 99");
+    }
   });
 
   test("a row whose finished sign-offs were corrected still counts them when someone copied it", () => {

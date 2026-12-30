@@ -51,9 +51,10 @@ export function takeContent(element: Element, stored: StoredRow, round: number, 
   };
 
   /** Says above a table of sign-offs that someone pasted in the row that they don't count. */
+  const notCounted = (): Element => explain(element.ownerDocument!.createElementNS(W, "w:p"), `${NOT_COUNTED}, because in round ${round} they were in a table that isn't this row's own:`);
   const labeled = (block: Element, copy: Element): Element[] => {
     const isExtra = extraTables.some(({ table, isNew }) => isNew && (table === block || elements(block, "tbl").includes(table)));
-    return isExtra ? [explain(block.ownerDocument!.createElementNS(W, "w:p"), `${NOT_COUNTED}, because in round ${round} they were in a table that isn't this row's own:`), copy] : [copy];
+    return isExtra ? [notCounted(), copy] : [copy];
   };
 
   let place = content.aboveSignOffs;
@@ -70,7 +71,7 @@ export function takeContent(element: Element, stored: StoredRow, round: number, 
   for (const block of left.flatMap(blocksIn)) {
     if (signOffTable && (block === signOffTable || elements(block, "tbl").includes(signOffTable))) {
       if (place === content.aboveSignOffs) place = content.belowSignOffs;
-      place.push(...around(block, signOffTable), ...pasteInSignOffs(signOffTable, oddLines).flatMap((pasted) => labeled(pasted, withoutWords(pasted))));
+      place.push(...around(block, signOffTable, extraTables.filter(({ isNew }) => isNew).map(({ table }) => table), notCounted), ...pasteInSignOffs(signOffTable, oddLines).flatMap((pasted) => labeled(pasted, withoutWords(pasted))));
       continue;
     }
     const role = roles.get(block);
@@ -140,11 +141,16 @@ function withoutWords(pasted: Element): Element {
   return copy;
 }
 
-/** What is in something that people put around a row's sign-offs, such as a table with a remark. */
-function around(block: Element, signOffTable: Element): Element[] {
+/** What is in something that people put around a row's sign-offs, such as a table with a remark. Other sign-offs in it get a line above them. */
+function around(block: Element, signOffTable: Element, extraTables: Element[], notCounted: () => Element): Element[] {
   if (block === signOffTable) return [];
   const copy = block.cloneNode(true) as Element;
-  const inside = elements(copy, "tbl")[elements(block, "tbl").indexOf(signOffTable)]!;
+  const [tables, copies] = [elements(block, "tbl"), elements(copy, "tbl")];
+  const inside = copies[tables.indexOf(signOffTable)]!;
+  for (const [i, table] of tables.entries()) {
+    const isInAnother = [signOffTable, ...extraTables].some((other) => other !== table && elements(other, "tbl").includes(table));
+    if (extraTables.includes(table) && !isInAnother) copies[i]!.parentNode!.insertBefore(notCounted(), copies[i]!);
+  }
   const parent = inside.parentNode as Element;
   parent.replaceChild(copy.ownerDocument!.createElementNS(W, "w:p"), inside);
   return isEmpty(copy) ? [] : [copy];
