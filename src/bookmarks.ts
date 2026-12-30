@@ -48,10 +48,11 @@ export class Bookmarks {
 
   /**
    * The runs of each line of a text in an entry, with links where it refers to a footnote that has an entry. The text of a
-   * deleted footnote has none, because its numbers are the ones of an earlier round. Anchors go in at their places.
+   * deleted footnote and an old part of a BTL have none, because their numbers are the ones of an earlier round. Anchors go in at
+   * their places.
    */
-  linkedLines(content: FormattedText, from: Entry, anchors: Anchor[] = []): string[] {
-    const references = (isDeleted(from) ? [] : findCrossReferences(content.text)).flatMap(({ start, end, footnote }) => {
+  linkedLines(content: FormattedText, isOld: boolean, anchors: Anchor[] = []): string[] {
+    const references = (isOld ? [] : findCrossReferences(content.text)).flatMap(({ start, end, footnote }) => {
       const [entry, another] = this.entries.filter((one) => one.number === footnote && !isDeleted(one));
       return entry && !another ? [{ start, end, entry }] : [];
     });

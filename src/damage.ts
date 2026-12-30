@@ -14,7 +14,7 @@ export function addDamage(damage: Damage, kind: keyof Damage, name: string): voi
 }
 
 /** Says it all in plain words, for the lead to decide whether to go on. */
-export function describeDamage(subDoc: SubDoc, damage: Damage, nameOf: (row: SubDocRow) => string, isMadeAgain: (row: SubDocRow) => boolean): string[] {
+export function describeDamage(subDoc: SubDoc, damage: Damage, nameOf: (row: SubDocRow) => string, keepsRow: (sourceId: string) => boolean, isMadeAgain: (row: SubDocRow) => boolean): string[] {
   const { record, isRecordLost } = subDoc;
   const { round } = record;
   const list = (names: string[]) => names.join(", ");
@@ -45,7 +45,7 @@ export function describeDamage(subDoc: SubDoc, damage: Damage, nameOf: (row: Sub
   say(damage.movedRows, (names) => `Rows of these footnotes were outside their own entries: ${names}. In the new sub doc they are back in them.`);
   say(damage.copies, (names) => `Someone copied these entries: ${names}. The rows of the copy are below the entry's own rows.`);
   say(damage.nestedRows, (names) => `Rows in these entries were inside another row: ${names}. In the new sub doc each is a row of its own. Check that it is for the right source.`);
-  say(missingScreenshots(subDoc), (names) => `Screenshots that were in the sub doc at the start of round ${round} are missing or were replaced: ${names}. Look for them in an earlier sub doc.`);
+  say(missingScreenshots(subDoc, keepsRow), (names) => `Screenshots that were in the sub doc at the start of round ${round} are missing or were replaced: ${names}. Look for them in an earlier sub doc.`);
   say(damage.edits, (names) => `Someone changed the ATL, BTL or other text from the draft in these entries: ${names}. That doesn't affect the comparison. The new sub doc shows the draft's text, with anything they typed below it.`);
   say(damage.restored, (names) => `These sign-offs are no longer in their sources' rows. ${names}. The new sub doc has them there again, as they were at the start of round ${round}.`);
   say(
@@ -63,8 +63,11 @@ export function describeDamage(subDoc: SubDoc, damage: Damage, nameOf: (row: Sub
   return messages;
 }
 
-/** Where the screenshots were that the tool put in and that aren't anywhere in the sub doc now. */
-function missingScreenshots({ record, rows, outsideRows }: SubDoc): string[] {
+/**
+ * Where the screenshots were that the tool put in and that aren't anywhere in the sub doc now. Someone who placed what still
+ * fits of an old part of a BTL deletes the rest with its row, so nobody misses those.
+ */
+function missingScreenshots({ record, rows, outsideRows }: SubDoc, keepsRow: (sourceId: string) => boolean): string[] {
   const left = new Map<string, number>();
   for (const { fingerprint } of [...rows, ...outsideRows].flatMap(({ screenshots }) => screenshots)) left.set(fingerprint, (left.get(fingerprint) ?? 0) + 1);
   /** The ones still in the row they were in count first, so that a missing one has the right name. */
@@ -72,7 +75,7 @@ function missingScreenshots({ record, rows, outsideRows }: SubDoc): string[] {
     const name = headingParts(footnote)[0];
     const { sources, added } = footnote;
     return [
-      ...sources.map(({ id, screenshots }, i) => ({ name: sourceName(footnote, i), screenshots, own: rows.find(({ markers }) => markers.some((one) => one.sourceId === id && !one.isCopy)) })),
+      ...sources.flatMap(({ id, oldPart, screenshots }, i) => (oldPart && !keepsRow(id) ? [] : [{ name: sourceName(footnote, i), screenshots, own: rows.find(({ markers }) => markers.some((one) => one.sourceId === id && !one.isCopy)) }])),
       { name, screenshots: added?.screenshots ?? [], own: undefined },
     ];
   });
@@ -96,12 +99,13 @@ function missingScreenshots({ record, rows, outsideRows }: SubDoc): string[] {
   return [...new Set(notInRow.flatMap(({ name, others }) => (others.map(take).includes(false) ? [name] : [])))];
 }
 
-/** The sign-offs with a date that aren't done, with the reason. Nobody has to finish those of a deleted footnote. */
+/** The sign-offs with a date that aren't done, with the reason. Nobody has to finish those of a deleted footnote or an old part of a BTL. */
 function datesToCheck({ record, rows }: SubDoc, nameOf: (row: SubDocRow) => string): string[] {
   const deleted = new Set(record.footnotes.filter(isDeleted).map((footnote) => headingParts(footnote)[0]));
+  const oldParts = new Set(record.footnotes.flatMap(({ sources }) => sources.flatMap(({ id, oldPart }) => (oldPart ? [id] : []))));
   return rows.flatMap((row) => {
     const name = nameOf(row);
-    if (!name || deleted.has(name)) return [];
+    if (!name || deleted.has(name) || row.markers.some(({ sourceId, isCopy }) => !isCopy && oldParts.has(sourceId))) return [];
     return row.signOffs.flatMap((one) => {
       const why = whyNotDone(one);
       return why ? [`${name} (${one.job}: ${why})`] : [];

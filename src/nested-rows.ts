@@ -21,7 +21,7 @@ const tableOf = (tr: Element) => closest(tr, "tbl");
 export const isEmpty = (el: Element) => elements(el, "p").every(isBlank) && elements(el, "altChunk").length === 0;
 
 const hasMarker = (el: Element) => elements(el, "bookmarkStart").some((one) => readMarkerName(attr(one, "name"))) || elements(el, "sdtPr").some((one) => readMarkerName(valOf(one, "tag")));
-const FIELD_NAME = /^\s*(?:(?:Old )?FN \d+ ATL|BTL)(?!\w)/;
+const FIELD_NAME = /^\s*(?:(?:Old )?FN \d+ ATL|(?:Old )?BTL)(?!\w)/;
 const startsWithFieldName = (p: Element) => {
   const run = elements(p, "r").find((one) => one.textContent);
   return valOf(findW(run, "rPr"), "rStyle") === NAME_STYLE && FIELD_NAME.test(run!.textContent!);

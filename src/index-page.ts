@@ -4,6 +4,7 @@ import { addedRowsOf, atlOrWhyNot, signOffsOf, type Entry } from "./entry";
 import { NAME_STYLE } from "./entry-fields";
 import { isDeleted, LABEL_COLORS } from "./labels";
 import { cell, formattedRuns, inches, labelRun, paragraph, run, styledRun, table } from "./markup";
+import { currentSources } from "./record";
 import { isDone, namesIn } from "./sign-offs";
 
 const about = (round: number) =>
@@ -13,9 +14,9 @@ const about = (round: number) =>
 /** Finds the round in the words above. */
 export const ROUND_SHOWN = /It shows round (\d+) as it was/;
 const NOT_READY =
-  "Don't use this sub doc for real work yet, and keep the earlier sub docs. This version of the tool can't recognize a footnote that " +
-  "was edited: its old version is labeled Deleted and has the sourcing, and its new version is labeled New. It also doesn't carry over " +
-  "sub doc comments.";
+  "Don't use this sub doc for real work yet, and keep the earlier sub docs. When this version of the tool isn't certain that a " +
+  "footnote was edited, its old version is labeled Deleted and has the sourcing, and its new version is labeled New. When a BTL changed " +
+  "or may mean another source now, someone has to move the sourcing to the right source. The tool also doesn't carry over sub doc comments.";
 /** Shown where there is nothing to say, so that a cell never looks forgotten. */
 export const NONE = "–";
 
@@ -47,10 +48,11 @@ function indexTable(columns: { name: string; width: number }[], rows: { content:
 
 const linkedNumber = (entry: Entry, bookmarks: Bookmarks) => bookmarks.linkToEntry(entry, styledRun(String(entry.number), "Hyperlink"));
 
-const allSignOffs = (entry: Entry, round: number) => [
-  ...entry.sources.flatMap((source) => signOffsOf(entry, source, round)),
-  ...addedRowsOf(entry).flatMap(({ signOffs }) => signOffs),
-];
+/** Without the ones for old parts of the BTL. The new rows ask for that work again, so nobody has to do it there. */
+const allSignOffs = (entry: Entry, round: number) => {
+  const sources = currentSources(entry.sources);
+  return [...sources.flatMap((source) => signOffsOf(entry, source, round)), ...addedRowsOf({ added: entry.added, sources }).flatMap(({ signOffs }) => signOffs)];
+};
 
 function needsAttention(entries: Entry[], bookmarks: Bookmarks, round: number): string {
   const groups = new Map<string, { person: string; job: Job; entries: Set<Entry> }>();

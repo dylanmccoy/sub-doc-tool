@@ -5,7 +5,7 @@ import { readThreads } from "./article-comments";
 import { Bookmarks, INDEX } from "./bookmarks";
 import { isBlank, wordsOf } from "./edit-paragraph";
 import { NO_CONTENT, type Entry } from "./entry";
-import { atlName, BACK_TO_INDEX, EARLIER_WORDS, HEADING_GAP, headingParts, NAME_STYLE, NOTES, plainLines, PROMPTS, PROOF_PROMPTS, SECTIONS, SIGN_OFF_HEADER, toolFields, UNPLACED, type ToolField } from "./entry-fields";
+import { atlName, BACK_TO_INDEX, EARLIER_WORDS, HEADING_GAP, headingParts, NAME_STYLE, NOTES, OLD_PROMPTS, plainLines, PROMPTS, PROOF_PROMPTS, SECTIONS, SIGN_OFF_HEADER, toolFields, UNPLACED, type ToolField } from "./entry-fields";
 import type { FormattedText } from "./formatted-text";
 import { ROUND_SHOWN, writeIndex } from "./index-page";
 import { LeadError } from "./lead-error";
@@ -142,7 +142,7 @@ function guessRecord(body: Element): SubDocRecord {
     const [round, job] = childElements(line).filter((el) => isW(el, "tc")).map((cell) => cell.textContent?.trim() ?? "");
     return /^(?:CC|QC)$/i.test(job ?? "") && /^\d+$/.test(round!) ? [Number(round)] : [];
   });
-  const isTools = /^(?:(?:Old )?FN \d+ ATL|BTL(?: part \d+ of \d+)?|Full sentence)$/;
+  const isTools = /^(?:(?:Old )?FN \d+ ATL|BTL(?: part \d+ of \d+)?|Old BTL part .*|Full sentence)$/;
   const names = paragraphs.flatMap((p) => {
     const [style, first] = [valOf(findW(p, "pPr"), "pStyle"), elements(p, "r").find((run) => run.textContent)];
     const name = first?.textContent?.trim() ?? "";
@@ -517,12 +517,19 @@ class BodyReader {
       last = (isW(el, "bookmarkStart") || isW(el, "sdtPr") ? readMarkerIn(el)?.sourceId : undefined) ?? last;
       if (isW(el, "tbl")) above.set(el, last);
     }
+    const isCopy = (other: Element) => {
+      const ids = readMarkers([other]).get(other)!.map(({ sourceId }) => sourceId);
+      return own !== undefined && ids.length === 1 && ids[0] === own.sourceId;
+    };
+    /** Whether a row that isn't a copy of this one has the same finished sign-off. */
+    const isInAnother = (one: SignOff) => [...(this.finished.get(keyOf(one)) ?? [])].some((other) => other !== row && !isCopy(other));
+    const isInSignOff = (table: Element) => tables.some((other) => other.table !== table && elements(other.table, "tbl").includes(table));
     const ranked = tables
-      .filter(({ table }) => !isMarked(table, row))
+      .filter(({ table }) => !isMarked(table, row) && !isInSignOff(table))
       .map(({ table, signOffs }) => {
         const keys = signOffs.map(keyOf);
         const countOf = (sourceId: string | undefined) => this.namedIn(sourceId).filter((key) => keys.includes(key)).length;
-        const copies = signOffs.filter((one) => isDone(one) && (this.finished.get(keyOf(one))?.size ?? 0) > 1).length;
+        const copies = signOffs.filter((one) => isInAnother(one)).length;
         const [ownCount, otherCount] = [countOf(own?.sourceId), countOf(above.get(table))];
         const asked = this.writtenIn(own?.sourceId).map(({ round, job }) => `${round} ${job}`);
         const askedCount = signOffs.filter(({ round, job }) => {
@@ -531,11 +538,13 @@ class BodyReader {
           return at >= 0;
         }).length;
         const isAnothers = own !== undefined && above.get(table) !== undefined && above.get(table) !== own.sourceId;
+        // With several tables, one without any of the source's finished work can be for anything.
+        const isUncertain = tables.length > 1 && ownCount === 0 && signOffs.some(isDone) && this.writtenIn(own?.sourceId).some(isDone);
         return {
           table,
           // A copied line can bring another marker, so the sign-offs decide.
-          isPossible: !(own && this.isPastedOver(own.sourceId, signOffs)) && (!isAnothers || ownCount > otherCount || (ownCount === otherCount && copies === 0 && tables.length === 1)),
-          rank: [+!tables.some((other) => other.table !== table && elements(other.table, "tbl").includes(table)), ownCount, askedCount * 2 - signOffs.length, +!isAnothers, +(own !== undefined && above.get(table) === own.sourceId), -copies, +(closest(table, "tr") === row)],
+          isPossible: !isUncertain && !(own && this.isPastedOver(own.sourceId, signOffs, isInAnother)) && (!isAnothers || ownCount > otherCount || (ownCount === otherCount && copies === 0 && tables.length === 1)),
+          rank: [ownCount, askedCount * 2 - signOffs.length, +!isAnothers, +(own !== undefined && above.get(table) === own.sourceId), -copies],
         };
       })
       .filter(({ isPossible }) => isPossible);
@@ -543,17 +552,19 @@ class BodyReader {
   }
 
   /**
-   * Whether another row's table took the place of this source's. All the finished work in it is recorded for others, and it
+   * Whether another row's table took the place of this source's. All the finished work in it is from others, and it
    * lacks what the source had, or has work that nobody was asked for there.
    */
-  private isPastedOver(sourceId: string, signOffs: SignOff[]): boolean {
+  private isPastedOver(sourceId: string, signOffs: SignOff[], isInAnother: (one: SignOff) => boolean): boolean {
     const written = this.writtenIn(sourceId);
     const done = signOffs.filter(isDone);
     const others = new Set(this.record.footnotes.flatMap(({ sources, added }) => [...sources.filter(({ id }) => id !== sourceId).flatMap(({ id }) => this.writtenIn(id)), ...(added?.signOffs ?? [])]).filter(isDone).map(keyOf));
     const own = new Set(this.namedIn(sourceId));
     if (done.length === 0 || signOffs.some((one) => own.has(keyOf(one)))) return false;
+    /** It is there, or was at the start of the round, for something else. */
+    const isAnothers = (one: SignOff) => others.has(keyOf(one)) || (written.some(isDone) && isInAnother(one));
     const isAsked = ({ round, job }: SignOff) => written.some((one) => one.round === round && one.job === job);
-    return done.some((one) => others.has(keyOf(one)) && (written.some(isDone) || !isAsked(one))) && done.every((one) => others.has(keyOf(one)) || Number(one.round) === this.record.round);
+    return done.some((one) => isAnothers(one) && (written.some(isDone) || !isAsked(one))) && done.every((one) => isAnothers(one) || Number(one.round) === this.record.round);
   }
 
   /** The sign-offs that the tool wrote in a source's row. */
@@ -655,7 +666,7 @@ function readLines(row: Element, paragraphs: Paragraph[], signOffs: Set<Element>
     }
     const isBelowSignOffs = cell !== undefined && cell === cellWithSignOffs;
     const startsWithName = valOf(findW(visible(p!).find((el) => isW(el, "r") && el.textContent), "rPr"), "rStyle") === NAME_STYLE;
-    return PROOF_PROMPTS.reduce((left, words) => left.replace(words, ""), text)
+    return [...OLD_PROMPTS, ...PROOF_PROMPTS].reduce((left, words) => left.replace(words, ""), text)
       .split("\n")
       .map((line, i) => ({ text: line, cell, isBelowSignOffs, startsWithName: startsWithName && i === 0, paragraph: p! }));
   });

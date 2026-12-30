@@ -4,11 +4,11 @@ import { ENTRY_BOOKMARK } from "./bookmarks";
 import { cutWords, explain, isBlank, trimWords, wordsOf } from "./edit-paragraph";
 import { NO_CONTENT, type AddedRow, type Entry, type EntrySource, type PartOfBtl } from "./entry";
 import { addDamage, describeDamage, type Damage } from "./damage";
-import { BACK_TO_INDEX, EARLIER_WORDS, HEADING_GAP, headingParts, MISSING_PROOF, nameInHeading, NOTES, SECTIONS, sourceName, UNPLACED } from "./entry-fields";
+import { BACK_TO_INDEX, EARLIER_WORDS, HEADING_GAP, headingParts, MISSING_PROOF, nameInHeading, NOTES, OLD_PROMPTS, SECTIONS, sourceName, UNPLACED } from "./entry-fields";
 import { NONE } from "./index-page";
 import { isDeleted } from "./labels";
 import type { SourceIds } from "./markers";
-import type { RecordedFootnote, RecordedSource } from "./record";
+import { currentSources, type RecordedFootnote, type RecordedSource } from "./record";
 import { isDone, writtenSignOffs, type SignOff } from "./sign-offs";
 import { findGoneSignOffs, type GoneSignOffs } from "./sign-off-lines";
 import { cellsIn, closest } from "./nested-rows";
@@ -71,6 +71,10 @@ export class CarryOver {
   /** Where each row goes in the new sub doc: to the entry of a footnote, as a row or as it is, or under "Unplaced". */
   private readonly placeOf = new Map<SubDocRow, { footnoteId?: string; isRow: boolean }>();
   private readonly gone?: GoneSignOffs;
+  /** Old parts of a BTL without an own row that come back, because nobody shows that they were placed. */
+  private readonly keptOldParts = new Set<string>();
+  /** The footnotes with a row that was an old part's, before someone emptied its left side. */
+  private readonly emptiedOldParts = new Set<string>();
   /** The footnotes that a row without any marker can be for. */
   private readonly unidentified = new Set<string>();
   /** The footnotes that still have a heading, and whether there are rows below it. */
@@ -138,12 +142,19 @@ export class CarryOver {
       if (!this.headings.has(footnote.id)) {
         const isGone = !this.unidentified.has(footnote.id) && !footnote.sources.some(({ id }) => this.own.has(id) || isSeen.has(id));
         addDamage(this.damage, isGone ? "entries" : "headings", name);
-        if (isGone) continue;
+        if (isGone) {
+          for (const { id, oldPart } of footnote.sources) if (oldPart) this.keptOldParts.add(id);
+          continue;
+        }
       }
-      footnote.sources.forEach(({ id }, i) => {
+      const isAllGone = !footnote.sources.some(({ id }) => this.own.has(id) || isSeen.has(id));
+      footnote.sources.forEach(({ id, oldPart }, i) => {
         const part = sourceName(footnote, i);
         const own = this.own.get(id)?.[1];
         if (!own) {
+          // Someone who placed the sourcing for an old part deletes its row, and that is no damage.
+          if (oldPart && !isSeen.has(id) && !isAllGone && !this.emptiedOldParts.has(footnote.id)) return;
+          if (oldPart) this.keptOldParts.add(id);
           const isMissing = !isSeen.has(id) && !this.unidentified.has(footnote.id);
           return addDamage(this.damage, isMissing ? "missingRows" : "unclearRows", part + this.whereElse(id, name));
         }
@@ -268,7 +279,7 @@ export class CarryOver {
       lines.forEach((p) => this.placeFromIndex(p));
     }
     let above: SourceIds | undefined;
-    let copiedFrom = isCopy ? this.subDoc.record.footnotes.find(({ id }) => id === footnoteId)?.sources.at(-1)?.id : undefined;
+    let copiedFrom = isCopy ? currentSources(this.subDoc.record.footnotes.find(({ id }) => id === footnoteId)?.sources ?? []).at(-1)?.id : undefined;
     const isBelow = (at: number) => isCopy || steps.slice(0, at).some(({ row }) => row);
     steps.forEach(({ block, row }, at) => {
       if (row?.own) {
@@ -283,7 +294,11 @@ export class CarryOver {
       if (row) {
         const taken = this.take([row.element, row.stored], false);
         const isUnknown = taken.shown.length === 0 && row.stored.row.markers.length === 0;
-        if (isUnknown) for (const id of owner.candidates ?? [owner.footnoteId]) if (id) this.unidentified.add(id);
+        if (isUnknown) for (const id of owner.candidates ?? [owner.footnoteId]) if (id) {
+          this.unidentified.add(id);
+          const words = elements(row.element, "p").map((p) => wordsOf(p).trim());
+          if (OLD_PROMPTS.some((prompt) => words.includes(prompt))) this.emptiedOldParts.add(id);
+        }
         const shown = owner.candidates?.find((id) => taken.shown.some(({ sourceId }) => this.footnoteOf(sourceId)?.id === id));
         const belongsTo = shown ?? owner.footnoteId;
         const names = belongsTo ? [this.nameOf(belongsTo)] : (owner.candidates ?? []).map((id) => this.nameOf(id));
@@ -439,6 +454,15 @@ export class CarryOver {
     return { signOffs: [...gone.filter(isDone), ...signOffs, ...gone.filter((one) => !isDone(one))], content, added: this.addedBelow.get(source.id) ?? [] };
   }
 
+  /** Whether an old part of a BTL still has a row of its own, or gets it back. */
+  keepsRow = (id: string) => this.own.has(id) || this.keptOldParts.has(id);
+
+  /** Whether another row shows a source, or follows its row. */
+  isUsed(id: string): boolean {
+    const added = [...[...this.around.values()].flatMap((around) => around.added), ...[...this.addedBelow.values()].flat()];
+    return this.addedBelow.has(id) || added.some(({ shown }) => shown.some(({ sourceId }) => sourceId === id));
+  }
+
   /** Where someone left only some of a part of the BTL, the row shows the whole part and their line, unless other rows have the rest. */
   private settleSplits(): void {
     const added = [...[...this.around.values()].flatMap((around) => around.added), ...[...this.addedBelow.values()].flat()];
@@ -488,7 +512,7 @@ export class CarryOver {
       const known = record.footnotes.map((footnote) => headingParts(footnote)[0]).filter((name) => names.has(name));
       return [...new Set([...known, ...names])].join(", ");
     };
-    const warnings = describeDamage(this.subDoc, this.damage, this.nameOfRow, (row) => this.placeOf.get(row)?.isRow === true);
+    const warnings = describeDamage(this.subDoc, this.damage, this.nameOfRow, this.keepsRow, (row) => this.placeOf.get(row)?.isRow === true);
     if (this.unclear.size > 0) {
       warnings.push(
         `The tool wasn't certain about every sign-off and custom field in the round ${record.round} sub doc. Compare these entries with it, because ` +

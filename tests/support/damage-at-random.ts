@@ -65,10 +65,16 @@ export const PASTES: Record<string, (tools: Tools) => void> = {
   },
   "put a table around sign-offs": (tools) => {
     const table = signOffTable(tools.pick(tools.rows))!;
-    const holder = tools.make("tc", tools.make("p"));
+    const words = tools.make("t");
+    words.textContent = "note 99";
+    const holder = tools.make("tc", tools.make("p", tools.make("r", words)));
     const outside = inTable(tools, tools.make("tr", holder));
     table.parentNode!.replaceChild(outside, table);
     holder.insertBefore(table, holder.firstChild);
+  },
+  "paste sign-offs over others": (tools) => {
+    const { from, to } = twoRows(tools);
+    signOffTable(to)!.parentNode!.replaceChild(signOffTable(from)!.cloneNode(true) as Element, signOffTable(to)!);
   },
   "copy a row": (tools) => {
     const { from, to } = twoRows(tools);
@@ -114,7 +120,7 @@ export function pasteAtRandom(subDoc: Uint8Array, seed: number, count: number): 
   }
   return { damaged: zipSync({ ...unzipSync(subDoc), [PAGES]: strToU8(new XMLSerializer().serializeToString(document)) }), done: `${seed}: ${done.join(", then ")}` };
 }
-const PEOPLE = /^(?:Ana Lark|Ben Moss|Cy Fenn|Di Reed|Eli Voss|Flo Hart)$/;
+const PEOPLE = /^(?:Ana Lark|Ben Moss|Cy Fenn|Di Reed|Eli Voss|Flo Hart|Gus Pine|Hal Rowe|Ida Swan)$/;
 
 /** What each source's own row has: its notes, and who finished the sign-offs that count there. */
 export function readOwnRows(subDoc: Uint8Array): Map<string, { notes: string[]; people: string[] }> {

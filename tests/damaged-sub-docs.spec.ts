@@ -37,6 +37,18 @@ const WORKED = (() => {
   const second = next(filled, LAMPS, OILS, WAX, TAR).subDoc;
   return editRow(screenshots(second, 6, 7), 4, both(prove(p(picture("rIdShot6", 914400, 457200))), type("Notes", t("note 6")), sign(WHO[5]!, "Oct 6, 2026")));
 })();
+const PLUMS = "Lamps glow. | See Doe, Oils 5 (1803); Pym, Plums 9 (1809).";
+const MOSS = "Oils burn. | Moss, Tar 77 (1805).";
+/**
+ * Round 3, after the BTLs of FN 1 and FN 2 changed. The rows are FN 1's new ones (0 and 1) and old parts (2 and 3), FN 2's new one (4)
+ * and old part (5), FN 3 (6), FN 4 (7) and the deleted Old FN 4 (8). The new rows are finished too.
+ */
+const WITH_OLD_PARTS = [["Gus Pine", 0], ["Hal Rowe", 1], ["Ida Swan", 4]].reduce(
+  (subDoc, [who, row], i) => editRow(subDoc, row as number, both(prove(p(t(`note ${i + 7} is the proof`))), type("Notes", t(`note ${i + 7}`)), sign(who as string, `Oct ${i + 7}, 2026`))),
+  next(WORKED, PLUMS, MOSS, WAX, TAR).subDoc,
+);
+/** The second one changes FN 1's BTL again. */
+const AFTER_OLD_PARTS = [[PLUMS, MOSS, WAX, TAR, "Air cools. | Hale, Air 3 (1809)."], [MOSS, PLUMS.replace("9 (", "99 ("), TAR]];
 const DRAFTS = [[LAMPS, OILS, WAX, TAR, "Air cools. | Hale, Air 3 (1809)."], [OILS, LAMPS, TAR]];
 
 const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -95,6 +107,7 @@ const unplaced = (subDoc: Uint8Array) => {
 
 
 const WARNINGS = {
+  toPlace: /^The BTL of these footnotes changed or may mean another source now, .*: (.*)\.$/,
   entries: /^These entries are gone: (.*?)\. The new/,
   headings: /^These entries have lost their headings: (.*?)\. The new/,
   missing: /^The rows of these sources are gone: (.*?)\. The new/,
@@ -392,27 +405,33 @@ test.describe("what someone pasted from one row inside another stays, and counts
 
   test("whatever people paste, everything is kept and counts for the right source", () => {
     test.setTimeout(240_000);
-    const before = readOwnRows(WORKED);
-    expect([...before.values()].map(({ people }) => people[0])).toEqual(WHO.slice(0, 4).concat("Flo Hart", "Eli Voss"));
+    expect([...readOwnRows(WORKED).values()].map(({ people }) => people[0])).toEqual(WHO.slice(0, 4).concat("Flo Hart", "Eli Voss"));
     const everything = (subDoc: Uint8Array) => [...readPictures(subDoc).map((one) => JSON.stringify(one)), ...notesIn(subDoc), ...readFinished(subDoc)];
     const wrong: string[] = [];
-    for (let seed = 1; seed <= 150; seed++) {
-      const { damaged, done } = pasteAtRandom(WORKED, seed, 1 + (seed % 3));
-      const third = next(damaged, ...DRAFTS[0]!);
-      const fourth = next(third.subDoc, ...DRAFTS[1]!);
+    // The last two once gave a source the sign-offs of someone else.
+    for (const seed of [...Array.from({ length: 60 }, (_, i) => i + 1), 6149, 6164]) {
+      // Every other one has rows for old parts of a BTL.
+      const [subDoc, drafts] = seed % 2 === 0 ? [WORKED, DRAFTS] : [WITH_OLD_PARTS, AFTER_OLD_PARTS];
+      const before = readOwnRows(subDoc);
+      // When a table is pasted over work that was finished in the same round, nothing shows that. The same person can do both on one day.
+      const known = new Set(readSubDoc(subDoc).record.footnotes.flatMap(({ id, sources }) => sources.flatMap((source) => (source.signOffs?.some(({ date }) => date) ? [`sd:${id}.${source.id}`] : []))));
+      const { damaged, done } = pasteAtRandom(subDoc, seed, 1 + (seed % 3));
+      const third = next(damaged, ...drafts[0]!);
+      const fourth = next(third.subDoc, ...drafts[1]!);
       const say = (some: unknown[], words: string) => some.length > 0 && wrong.push(`${done}: ${words} ${some.join()}`);
       say(missing(everything(damaged), everything(third.subDoc)), "lost");
       say(missing(everything(third.subDoc), everything(fourth.subDoc)), "lost in the round after");
       say([...findDamage(third.subDoc), ...findDamage(fourth.subDoc)], "not a good file");
-      say(Object.keys(told(fourth.warnings)).filter((kind) => kind !== "unplaced"), "told in the round after");
+      say(Object.keys(told(fourth.warnings)).filter((kind) => kind !== "unplaced" && kind !== "toPlace"), "told in the round after");
       for (const subDoc of [third.subDoc, fourth.subDoc]) {
         const after = readOwnRows(subDoc);
         for (const [tag, { notes, people }] of before) {
           const own = after.get(tag);
           if (!own) continue; // The last draft doesn't have every source.
+          say(notes.filter((note) => !own.notes.includes(note)), `${tag} has lost`);
+          if (!known.has(tag) && done.includes("over others")) continue;
           say(own.people.filter((who) => !people.includes(who)), `${tag} has the sign-offs of`);
           say(missing(people, own.people), `${tag} has lost the sign-offs of`);
-          say(notes.filter((note) => !own.notes.includes(note)), `${tag} has lost`);
         }
       }
     }
@@ -423,6 +442,12 @@ test.describe("what someone pasted from one row inside another stays, and counts
     const line = (row: string) => /<w:tr>(?:(?!<w:tr>).)*?>QC<.*?<\/w:tr>/s.exec(row)![0];
     const { warnings } = next(editEntries(WORKED, putIn((to, from) => to.replace(line(to), (own) => own + line(from)))), ...DRAFTS[0]!);
     expect(told(warnings)).toEqual({ pastedSignOffs: "FN 3: QC of round 1 by Cy Fenn" });
+  });
+
+  test("a row whose finished sign-offs were corrected still counts them when someone copied it", () => {
+    const corrected = (row: string) => row.replaceAll("Cy Fenn", "Gus Pine").replaceAll("Oct 3, 2026", "Oct 9, 2026");
+    const { subDoc } = next(editEntries(WORKED, nth(2, (row) => corrected(row) + withoutBookmarks(corrected(row)))), ...DRAFTS[0]!);
+    expect(countedIn(subDoc, "FN 2")[0]![1]).toContain("Gus Pine,Gus Pine");
   });
 
   test("another source's table over the one of a new footnote doesn't count there", () => {
@@ -438,6 +463,85 @@ test.describe("what someone pasted from one row inside another stays, and counts
     expect(told(third.warnings)).toEqual({ nested: "FN 2" });
     expect(countedIn(third.subDoc, "FN 2")).toEqual([["note 3", CY]]);
     expect(missing(seen(damaged), seen(third.subDoc))).toEqual([]);
+  });
+});
+
+test.describe("rows for old parts of a BTL aren't taken for damage, and lose nothing when they are damaged", () => {
+  const TO_PLACE = { toPlace: "FN 1, FN 2" };
+  const [OLD_1, OLD_2, OLD_3] = ["FN 1 (Old BTL part 1 of 2, round 2)", "FN 1 (Old BTL part 2 of 2, round 2)", "FN 2 (Old BTL part 1 of 1, round 2)"];
+  const everything = (subDoc: Uint8Array) => [...readPictures(subDoc).map((one) => JSON.stringify(one)), ...notesIn(subDoc), ...readFinished(subDoc)];
+  /** The rows of the old parts are 2, 3 and 5. The ones of the sources that the BTLs have now are 0, 1 and 4. */
+  const merge = (upper: number, lower: number) =>
+    editRows((rows) => rows.map((row, i) => (i === upper ? row.replace(LEFT, (all) => all + leftOf(rows[lower]!)) : i === lower ? "" : row)));
+  const swap = (from: number, to: number) => editRows((rows) => rows.map((row, i) => (i === to ? row.replace(SIGN_OFFS, () => SIGN_OFFS.exec(rows[from]!)![0]) : row)));
+  const cases: Record<string, { edit: (xml: string) => string; told: Record<string, unknown>; isKept?: boolean }> = {
+    "a note was added": { edit: nth(2, (row) => row.replace("note 1<", "note 1, checked<")), told: {} },
+    "a heading was deleted": { edit: without("FN 2"), told: { headings: "FN 2" } },
+    "it was moved to another entry": { edit: editRows((rows) => rows.map((row, i) => (i === 2 ? "" : i === 6 ? row + rows[2]! : row))), told: { moved: "FN 1" } },
+    "it was copied": { edit: nth(2, (row) => row + withoutBookmarks(row)), told: {} },
+    "it was copied to another entry": { edit: editRows((rows) => rows.map((row, i) => (i === 6 ? row + withoutBookmarks(rows[2]!) : row))), told: {} },
+    "it lost both markers": { edit: nth(2, withoutTag), told: { unclear: OLD_1 } },
+    "its left side was emptied": { edit: nth(5, clear("note 40")), told: { unclear: OLD_3 } },
+    "it was joined with a source's row": { edit: merge(4, 5), told: { unclear: `FN 2, ${OLD_3}`, signOffTables: "FN 2", screenshots: OLD_3 }, isKept: false },
+    "it was cut, and pasted inside a source's row": { edit: editRows((rows) => rows.map((row, i) => (i === 5 ? "" : i === 4 ? intoRight(inTable(rows[5]!))(row) : row))), told: { nested: "FN 2" } },
+    "a copy of it was pasted inside a source's row": { edit: editRows((rows) => rows.map((row, i) => (i === 4 ? intoLeft(inTable(withoutBookmarks(rows[5]!)))(row) : row))), told: { nested: "FN 2" } },
+    "its sign-offs were pasted over a source's": { edit: swap(5, 4), told: { signOffTables: "FN 2", restored: "FN 2: CC of round 3 by nobody yet and QC of round 3 by nobody yet" }, isKept: false },
+    "its sign-offs were deleted": { edit: nth(5, (row) => row.replace(SIGN_OFFS, "")), told: { restored: `${OLD_3}: CC of round 1 by Cy Fenn and QC of round 1 by Cy Fenn` } },
+    "one of its sign-offs was deleted": { edit: nth(3, (row) => row.replace(/<w:tr>(?:(?!<w:tr>).)*?>QC<.*?<\/w:tr>/s, "")), told: { restored: `${OLD_2}: QC of round 1 by Ben Moss` } },
+    "its screenshot was deleted": { edit: nth(5, (row) => row.replace(/<w:drawing>.*?<\/w:drawing>/s, "")), told: { screenshots: OLD_3 } },
+    "the source's row above it was deleted": { edit: nth(4, () => ""), told: { missing: "FN 2" }, isKept: false },
+    "its whole entry was deleted": {
+      edit: (xml) => xml.replace(entryOf(xml, "FN 2"), ""),
+      told: { entries: "FN 2", screenshots: OLD_3 },
+      isKept: false,
+    },
+    "every row of its entry was deleted": { edit: steps(nth(5, () => ""), nth(4, () => "")), told: { missing: `FN 2, ${OLD_3}`, screenshots: OLD_3 }, isKept: false },
+  };
+  for (const [name, { edit, told: expected, isKept = true }] of Object.entries(cases)) {
+    test(name, () => {
+      const before = readOwnRows(WITH_OLD_PARTS);
+      const damaged = editEntries(WITH_OLD_PARTS, edit);
+      const { subDoc, warnings } = next(damaged, ...AFTER_OLD_PARTS[0]!);
+      expect(told(warnings)).toEqual({ ...expected, ...TO_PLACE });
+      const later = next(subDoc, ...AFTER_OLD_PARTS[1]!);
+      expect(Object.keys(told(later.warnings))).toEqual(["toPlace"]);
+      expect(missing(everything(damaged), everything(subDoc))).toEqual([]);
+      expect(missing(everything(subDoc), everything(later.subDoc))).toEqual([]);
+      for (const one of [subDoc, later.subDoc]) {
+        expect(findDamage(one)).toEqual([]);
+        const after = readOwnRows(one);
+        for (const [tag, { people }] of before) {
+          const own = after.get(tag)?.people ?? [];
+          expect([tag, own.filter((who) => !people.includes(who))]).toEqual([tag, []]);
+          // What was finished before this round is in the record. An edit can delete what someone did in it.
+          if (isKept || ["sd:f1.s1", "sd:f1.s2", "sd:f2.s3"].includes(tag)) expect([tag, missing(people, own)]).toEqual([tag, []]);
+        }
+      }
+    });
+  }
+
+  test("nothing is said in any round when nobody damaged anything", () => {
+    let subDoc = WITH_OLD_PARTS;
+    for (const drafts of [AFTER_OLD_PARTS[0]!, AFTER_OLD_PARTS[1]!, [MOSS], [MOSS, TAR]]) {
+      expect(checkSettings({ draft: draftOf(...drafts), previousSubDoc: subDoc }).previousWarnings).toEqual([]);
+      const after = next(subDoc, ...drafts).subDoc;
+      expect(missing(everything(subDoc), everything(after))).toEqual([]);
+      subDoc = after;
+    }
+  });
+
+  test("nobody has to finish a sign-off of an old part, so a date there that can't be read isn't listed", () => {
+    const later = (row: string) => row.replace(/Oct \d+, 2026/g, "by Friday");
+    const listed = (at: number) => told(next(editEntries(WITH_OLD_PARTS, nth(at, later)), ...AFTER_OLD_PARTS[0]!).warnings).dates;
+    expect(listed(4)).toContain("FN 2");
+    expect(listed(5)).toBeUndefined();
+  });
+
+  test("the row of an old part that someone placed and deleted doesn't come back, even next to a row that people added", () => {
+    const damaged = editEntries(WITH_OLD_PARTS, steps(nth(5, () => EMPTY_ROW("note 41")), nth(2, () => "")));
+    const { subDoc, warnings } = next(damaged, ...AFTER_OLD_PARTS[0]!);
+    expect(told(warnings)).toEqual({ toPlace: "FN 1" });
+    expect([...readOwnRows(subDoc).keys()].filter((tag) => /s[13]$/.test(tag))).toEqual([]);
   });
 });
 

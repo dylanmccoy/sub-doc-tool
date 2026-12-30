@@ -150,7 +150,7 @@ test.describe("rows that people added or split off", () => {
       return xml.replace(first + second, () => `${a[1]}${a[2]}${b[2]}${a[3]}${a[4]}${b[4]}</w:tc></w:tr>`);
     });
     const { subDoc, warnings } = next(before, LAMPS, OILS, ICE);
-    expect(warnings).toEqual([expect.stringMatching(/^The tool can't tell which row .*: FN 1 \(BTL part 1 of 2\), FN 1 \(BTL part 2 of 2\)\. /)]);
+    expect(warnings).toEqual([expect.stringMatching(/^The tool can't tell which row .*: FN 1 \(BTL part 1 of 2\), FN 1 \(BTL part 2 of 2\)\. /), expect.stringMatching(/^Rows in these entries have a table of sign-offs that isn't their own.*: FN 1\. /)]);
     const words = readWords(subDoc).join("\n");
     for (const note of ["Note one", "Note two"]) expect(words).toContain(note);
     expect(findDamage(subDoc)).toEqual([]);
