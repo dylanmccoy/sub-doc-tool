@@ -101,7 +101,11 @@ export function findGoneSignOffs(lines: SignOffLine[], { footnotes, writtenIn, o
   }
 
   const isInOtherRow = ({ signOff }: SignOffLine, row: SubDocRow | undefined) => lines.some((other) => other.row !== undefined && other.row !== row && !other.isExtra && isSameLine(other.signOff, signOff));
-  const pasted = sources.map(({ source, row }) => [source.id, [...unclaimed].filter((line) => row && isOwn(line, row) && isDone(line.signOff) && isInOtherRow(line, row))] as const);
+  const wasDone = footnotes.flatMap(({ sources: all, added: more }) => [...all.map((source) => ({ id: source.id, signOffs: writtenIn(source) })), { id: "", signOffs: more?.signOffs ?? [] }]);
+  /** Nobody filled it in this round, if the same one was finished elsewhere before. */
+  const wasAnothers = (sourceId: string, { signOff }: SignOffLine) =>
+    wasDone.some(({ id, signOffs }) => id !== sourceId && signOffs.some((one) => isSameLine(one, signOff))) && !wasDone.some(({ id, signOffs }) => id === sourceId && signOffs.some((one) => isSameLine(one, signOff)));
+  const pasted = sources.map(({ source, row }) => [source.id, lines.filter((line) => row && isOwn(line, row) && isDone(line.signOff) && isInOtherRow(line, row) && (unclaimed.has(line) || wasAnothers(source.id, line)))] as const);
 
   /** Whether a line that stands for nothing else can be this one, moved or changed. */
   const canBe = (one: SignOff, footnoteId: string) =>

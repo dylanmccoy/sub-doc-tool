@@ -444,6 +444,13 @@ test.describe("what someone pasted from one row inside another stays, and counts
     expect(told(warnings)).toEqual({ pastedSignOffs: "FN 3: QC of round 1 by Cy Fenn" });
   });
 
+  test("another source's table over one that nobody had finished is named", () => {
+    const first = editRow(createSubDoc({ draft: draftOf(LAMPS, OILS, WAX) }).subDoc, 2, sign("Cy Fenn", "Oct 3, 2026"));
+    const second = next(first, LAMPS, OILS, WAX).subDoc;
+    const { warnings } = next(editEntries(second, putIn((to, from) => to.replace(SIGN_OFFS, () => SIGN_OFFS.exec(from)![0]))), LAMPS, OILS, WAX, TAR);
+    expect(told(warnings)).toEqual({ pastedSignOffs: "FN 3: CC of round 1 by Cy Fenn and QC of round 1 by Cy Fenn" });
+  });
+
   test("a row whose finished sign-offs were corrected still counts them when someone copied it", () => {
     const corrected = (row: string) => row.replaceAll("Cy Fenn", "Gus Pine").replaceAll("Oct 3, 2026", "Oct 9, 2026");
     const { subDoc } = next(editEntries(WORKED, nth(2, (row) => corrected(row) + withoutBookmarks(corrected(row)))), ...DRAFTS[0]!);
