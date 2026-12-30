@@ -9,6 +9,8 @@ import { findWords } from "./words";
 export interface Meaning {
   /** Its words, without its signal, pages and note numbers. */
   words: string;
+  /** The same with its pages and note numbers, for people to read. */
+  written?: string;
   /** What "Id." in it means. */
   earlier: Meaning[];
   /** The words that say which page an "Id." without a page means. */
@@ -65,7 +67,7 @@ export class Meanings {
       const earlier = isPrevious ? lastSoFar() : NOTHING;
       const page = isPrevious && !ownPage(text) ? earlier.page : clean(numberless(text));
       const notes = [...mentionedFootnotes(text).map((number) => this.byNumber(number)), ...mentionedNeighbors(text).map((steps) => this.byPlace(place + steps))];
-      const meaning = { words: clean(withoutPages(text)), earlier: earlier.meanings, page: isPrevious && !ownPage(text) ? page : "", notes };
+      const meaning = { words: clean(withoutPages(text)), written: clean(text), earlier: earlier.meanings, page: isPrevious && !ownPage(text) ? page : "", notes };
       cited.push(meaning);
       if (citesItself(text) || SHORT_FORM.test(clean(text))) last = { meanings: [meaning], page };
       else if (isPrevious) last = { meanings: earlier.meanings, page };
@@ -144,10 +146,11 @@ const NAMED_NOTE = /^(\p{Lu}[^,;(]*?)(?:,\s+([^,;(]+))??(?:,\s+supra\s+note\s+#(
 const REFERS = /(?<!\p{L})(?:id|ibid|ibidem|idem|supra|infra|(?:foot)?notes?)(?!\p{L})|\(nn?\s+#/iu;
 
 /**
- * The words of the one full citation that a source stands for: its own, or the one that "Id." or "Doe, supra note 1" leads to. It gives
+ * The one full citation that a source stands for: its own, or the one that "Id." or "Doe, supra note 1" leads to. It gives
  * nothing if that isn't certain, such as when the note has no source or several with that name.
  */
-export function fullCitation({ words, earlier, notes, isUnknown }: Meaning): string | undefined {
+export function fullCitation(meaning: Meaning): { words: string; written: string } | undefined {
+  const { words, written = words, earlier, notes, isUnknown } = meaning;
   const own = withoutExplanation(words);
   if (isUnknown || splitAtSemicolons(own).length > 1) return undefined;
   if (PREVIOUS_ONE.test(own)) return earlier.length === 1 ? fullCitation(earlier[0]!) : undefined;
@@ -156,10 +159,10 @@ export function fullCitation({ words, earlier, notes, isUnknown }: Meaning): str
     // A source can be several citations that couldn't be cut up.
     const cited = notes[0]!.flatMap((one) => {
       const parts = splitAtSemicolons(one.words);
-      return parts.length === 1 ? [one] : parts.map((words): Meaning => ({ words: clean(words), earlier: [], page: "", notes: [], isUnknown: one.isUnknown }));
+      return parts.length === 1 ? [one] : parts.map((words, i): Meaning => ({ words: clean(words), written: clean(splitAtSemicolons(one.written ?? "")[i] ?? words), earlier: [], page: "", notes: [], isUnknown: one.isUnknown }));
     });
     const [named, another] = cited.filter((one) => findWords(one.words, name) >= 0 && findWords(one.words, title) >= 0);
     return named && !another && findWords(named.words.split(",")[0]!, name) >= 0 ? fullCitation(named) : undefined;
   }
-  return earlier.length + notes.length > 0 || REFERS.test(own) || !/\d/.test(own) ? undefined : own;
+  return earlier.length + notes.length > 0 || REFERS.test(own) || !/\d/.test(own) ? undefined : { words: own, written };
 }

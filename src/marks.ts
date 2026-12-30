@@ -93,6 +93,22 @@ export function addMarks(content: FormattedText, marks: Mark[]): FormattedText {
   return { ...content, formats };
 }
 
+/** Keeps a mark on a text that was edited in one place. The mark stays on the words before and after the edit. */
+export function keepMark(mark: Mark, before: string, now: string): Mark[] {
+  const isThere = findWords(now, mark.before + mark.words + mark.after) >= 0;
+  if (isThere) return [mark];
+  let [same, sameAtEnd] = [0, 0];
+  const shorter = Math.min(before.length, now.length);
+  while (same < shorter && before[same] === now[same]) same++;
+  while (same > 0 && (isInWord(before, same) || isInWord(now, same))) same--;
+  while (sameAtEnd < shorter - same && before.at(-1 - sameAtEnd) === now.at(-1 - sameAtEnd)) sameAtEnd++;
+  while (sameAtEnd > 0 && (isInWord(before, before.length - sameAtEnd) || isInWord(now, now.length - sameAtEnd))) sameAtEnd--;
+  const end = mark.start + mark.words.length;
+  const part = (from: number, to: number, moved: number): Mark[] =>
+    from < to && before.slice(from, to).trim() ? [{ ...mark, start: from + moved, words: before.slice(from, to), before: from === mark.start ? mark.before : "", after: to === end ? mark.after : "" }] : [];
+  return [...part(mark.start, Math.min(end, same), 0), ...part(Math.max(mark.start, before.length - sameAtEnd), end, now.length - before.length)];
+}
+
 function overlay(spans: FormatSpan[], added: FormatSpan): FormatSpan[] {
   const edges = [...new Set([...spans, added].flatMap(({ start, end }) => [start, end]))].sort((a, b) => a - b);
   return edges.slice(1).flatMap((end, i) => {

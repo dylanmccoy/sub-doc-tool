@@ -114,11 +114,31 @@ test("sourcing for a source that is no longer cited is marked for someone to pla
   expect(rowsOf(fourth.subDoc)).toEqual([`See ${DOE};`, `${SMITH};`, `${MOSS}.`, `Old: ${MOSS}. | TO PLACE | MOSS`]);
 });
 
+for (const now of [`See ${DOE}, and ${MOSS}.`, `See ${DOE} (quoting ${MOSS}).`]) {
+  test(`the same when it is back inside another source: ${now}`, () => {
+    const second = next(editRows(round1(lamps(`See ${DOE}; ${MOSS}.`)), (row, i) => prove(["DOE", "MOSS"][i]!)(row)), lamps(`See ${DOE}.`)).subDoc;
+    expect(rowsOf(second)).toEqual([`See ${DOE}. | DOE`, `Old: ${MOSS}. | NOT CITED | MOSS`]);
+    const third = next(second, lamps(now));
+    expect(third.warnings.join()).toContain("someone has to move their earlier sourcing to the right source: FN 1.");
+    expect(rowsOf(third.subDoc)).toContain(`Old: ${MOSS}. | TO PLACE | MOSS`);
+  });
+}
+
+test("a highlight stays on the words of a source that are still there", () => {
+  const highlight = (row: string) => row.replace(/(BTL part 1 of 1<.*?)<w:r>(<w:t[^>]*>)(See Jane Doe)/s, '$1<w:r><w:rPr><w:highlight w:val="yellow"/></w:rPr>$2$3');
+  let subDoc = editRow(round1(lamps(`See ${DOE}.`)), 0, highlight);
+  for (const page of ["12", "14"]) {
+    subDoc = next(subDoc, lamps(`See ${DOE.replace("9 (", `${page} (`)}.`)).subDoc;
+    const [part] = readBack(subDoc, { hasSourcing: true, showFormatting: true })[0]!.sources.map(({ fields }) => fields["BTL part 1 of 1"]?.[0] ?? fields.BTL![0]);
+    expect(part).toBe(`{highlight=yellow:See Jane Doe, Lamps, 5 Inv. L. Rev. 4, }${page}{highlight=yellow: (1801).}`);
+  }
+});
+
 test("a row for an old “Id.” says which source it cited", () => {
   const second = next(editRow(round1(lamps(`See ${DOE}; id. at 12; ${MOSS}.`)), 1, prove("DOE 12")), lamps(`See ${ROE}; id. at 12; ${MOSS}.`)).subDoc;
   const [, , , old] = sourcesOf(second);
   expect(seen(old!)).toBe("Old: id. at 12; | TO PLACE | DOE 12");
-  expect(old!.fields["It cited"]).toEqual([expect.stringContaining("Jane Doe, Lamps, 5 Inv. L. Rev. 4")]);
+  expect(old!.fields["It cited"]).toEqual([DOE]);
   const third = next(second, ICE, lamps(`See ${ROE}; id. at 12; ${MOSS}.`)).subDoc;
   expect(sourcesOf(third, "FN 2")[3]!.fields).toEqual(old!.fields);
   for (const subDoc of [second, third]) expect([findDamage(subDoc), typed(subDoc)]).toEqual([[], ["DOE 12"]]);

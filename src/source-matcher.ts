@@ -58,23 +58,31 @@ const COMMON_NAMES = new Set(
 );
 const lettersOf = (text: string): string[] => text.toLowerCase().match(/\p{L}{2,}/gu) ?? [];
 
-/** "12 F.3d 45", "5 Inv. L. Rev. 4" or "12 F.3d at 47". Groups: the volume, the reporter, "at" and the page. */
+/** "12 F.3d 45", "58 Lamp Reg. 51,735" or "12 F.3d at 47". Groups: the volume, the reporter, "at" and the page. */
 const PUBLISHED =
-  /(?<![\p{L}\p{N}.])(\d+)\s+((?:(?:\p{Lu}[\p{L}\d.'’]*|&|\d+[a-z]+\.?)\s+){1,8}?)(at\s+)?(\d+|#)(?![\p{L}\p{N}])/u;
+  /(?<![\p{L}\p{N}.])(\d+)\s+((?:(?:\p{Lu}[\p{L}\d.'’]*|&|\d+[a-z]+\.?)\s+){1,8}?)(at\s+)?(\d{1,3}(?:,\d{3})+|\d+|#)(?![\p{L}\p{N}])/gu;
+/** In "No. 12 Civ. 345", the numbers are those of a court's file. It can have many papers and orders. */
+const FILE_NUMBER = /(?<!\p{L})nos?\.?\s*$/iu;
+const COURT_FILE = /^(?:civ|cv|crim|cr|misc|mc|adv|bankr|bk|ch|civil|criminal)\.?\s+(?:action\s+)?(?:nos?\.?\s+)?$/iu;
 
 function readPublished(citation: string): { volume: string; page?: string; at: number; end: number } | undefined {
-  const match = PUBLISHED.exec(citation);
+  const match = [...citation.matchAll(PUBLISHED)].find((one) => !FILE_NUMBER.test(citation.slice(0, one.index)) && !COURT_FILE.test(one[2]!));
   // "5 Nov. 1802" is a date.
   if (!match || !/\.|^\p{Lu}{2}/u.test(match[2]!) || /^(?:Jan|Feb|Mar|Apr|May|June?|July?|Aug|Sept?|Oct|Nov|Dec)\.?\s+$/.test(match[2]!)) return undefined;
   const volume = `${match[1]} ${match[2]!.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")}`;
   return { volume, page: match[3] || match[4] === "#" ? undefined : match[4], at: match.index, end: match.index + match[0].length };
 }
 
+/** What a paper in a case is called. The brief and the reply in one case are cited with the same page of a reporter. */
+const PAPER =
+  /(?<!\p{L})(?:briefs?|petitions?|transcripts?|tr|motions?|memorand(?:um|a)|complaints?|answers?|reply|replies|orders?|opinions?|op|slip|appendix|app|records?|affidavits?|declarations?|testimony|arguments?|exhibits?|depositions?|dep|indictments?|pleadings?|stipulations?|hearings?|judgments?|decrees?|amic(?:us|i))(?!\p{L})/iu;
+const isPaper = (citation: string) => PAPER.test(/(?<!\p{L})vs?\.\s|(?<!\p{L})in\s+re\s/iu.test(citation) ? citation : citation.split(",")[0]!);
+
 const namesOf = (citation: string) => [...new Set(lettersOf(citation.split(",")[0]!).filter((word) => !COMMON_NAMES.has(word) && !COMMON_WORDS.has(word) && word !== "vs"))];
 
 /** After one of these, a number tells which rule or report is meant: "Lamp Report 5 (1801)" isn't "Lamp Report 6 (1801)". */
 const NUMBERED_BY =
-  /(?:^|[\s.])(?:nos?|numbers?|vols?|volumes?|parts?|pts?|books?|bks?|chs?|chapters?|titles?|tits?|arts?|articles?|secs?|sections?|rules?|regs?|regulations?|orders?|reports?|reps?|acts?|laws?|bills?|cases?|dockets?|opinions?|ops?|circulars?|bulletins?|releases?|notices?|letters?|memos?|memorand(?:um|a)|directives?|resolutions?|res|docs?|documents?|exhibits?|exs?|appendix|apps?|tables?|figs?|figures?|forms?|series|ser|phases?|stages?|issues?|papers?|studies|study|tracts?|treat(?:y|ies)|decisions?|decs?|advisory|standards?|§+|¶+)\.?$/iu;
+  /(?:^|[\s.])(?:nos?|numbers?|vols?|volumes?|parts?|pts?|books?|bks?|chs?|chapters?|titles?|tits?|arts?|articles?|secs?|sections?|rules?|regs?|regulations?|orders?|reports?|reps?|acts?|laws?|bills?|cases?|dockets?|opinions?|ops?|circulars?|bulletins?|releases?|notices?|letters?|memos?|memorand(?:um|a)|directives?|resolutions?|res|docs?|documents?|exhibits?|exs?|appendix|apps?|tables?|figs?|figures?|forms?|series|ser|phases?|stages?|issues?|papers?|studies|study|tracts?|treat(?:y|ies)|decisions?|decs?|advisory|standards?|proposals?|propositions?|props?|annex(?:es)?|amendments?|amends?|schedules?|protocols?|measures?|initiatives?|questions?|clauses?|cls?|paragraphs?|paras?|items?|counts?|claims?|charts?|maps?|plates?|appendices|addend(?:um|a)|attachments?|versions?|editions?|drafts?|sessions?|congress|terms?|groups?|classes|class|districts?|wards?|routes?|episodes?|lectures?|lessons?|podcasts?|steps?|options?|tiers?|levels?|types?|categor(?:y|ies)|recommendations?|principles?|canons?|theses|thesis|sheets?|leaflets?|pamphlets?|dispatch(?:es)?|declarations?|conventions?|accords?|entr(?:y|ies)|box(?:es)?|folders?|reels?|§+|¶+)\.?$/iu;
 /** The page of a book: "Doe, Lamps 5 (1801)" or "Doe, Lamps 5, 7–9 (Lamp Press 1801)". */
 const BOOK_PAGE = /^(.*[\p{L}\p{N}.,”"’')])\s(\d{1,4}(?:[–-]\d+)?(?:,\s\d+(?:[–-]\d+)?)*)(\s\([^()]*(?:1[5-9]|20)\d\d\))$/u;
 
@@ -89,7 +97,7 @@ const toWork = (citation: string): Work => {
   const published = readPublished(citation);
   return {
     words: withoutBookPage(withoutExplanation(citation)).toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, " "),
-    ...(published?.page && { published: `${published.volume} ${published.page}` }),
+    ...(published?.page && !isPaper(citation) && { published: `${published.volume} ${published.page}` }),
     names: namesOf(citation),
   };
 };
@@ -113,7 +121,7 @@ function findCase(citation: string, footnotes: Footnote[]): Work | undefined {
 }
 
 function workOf(meaning: Meaning, footnotes: Footnote[]): Work | undefined {
-  const citation = fullCitation(meaning);
+  const citation = fullCitation(meaning)?.words;
   if (citation === undefined || POINTS_BACK.test(citation) || hasPlaceholder(citation)) return undefined;
   const published = readPublished(citation);
   return published && !published.page && /\sat\s+#/.test(citation.slice(published.at, published.end)) ? findCase(citation, footnotes) : toWork(citation);
@@ -143,6 +151,13 @@ function areOthers(a: Work, b: Work): boolean {
 export function mayCiteSame(before: string, now: string): boolean {
   const [some, others] = [before, now].map((text) => splitAtSemicolons(text).map((one) => one.trim().replace(FIRST_SIGNAL, "").replace(/[.;\s]+$/, "")));
   return some!.some((one) => others!.some((other) => ![one, other].every((text) => citesItself(text) && !/(?<!\p{L})(?:id|ibid|supra|infra|notes?|nn?)(?!\p{L})/iu.test(text)) || !areOthers(toWork(one), toWork(other))));
+}
+
+/** Whether a source can be in what was added to another one, such as "(quoting Moss, Wax 7)". */
+export function mayHaveAdded(source: string, before: string, now: string): boolean {
+  const earlier = lettersOf(before);
+  const added = lettersOf(now).filter((word) => !earlier.includes(word));
+  return tellingWords(source).some((word) => added.includes(word));
 }
 
 const plain = (text: string) => text.trim().replace(/[.;\s]+$/, "").replace(/\s+/g, " ").toLowerCase();
@@ -245,7 +260,7 @@ export function matchSources(old: Cited, current: Cited): SourceMatches {
 
   const removed = new Set(old.sources.flatMap((_, i) => (!matched.has(i) && isRemoved(before.filter(({ source }) => source === i), before, now, pairs) ? [i] : [])));
   const meant = before.flatMap((unit, _, all): [number, string][] => {
-    const citation = isReference(unit) && all.filter(({ source }) => source === unit.source).length === 1 ? fullCitation(unit.meaning) : undefined;
+    const citation = isReference(unit) && all.filter(({ source }) => source === unit.source).length === 1 ? fullCitation(unit.meaning)?.written : undefined;
     return citation ? [[unit.source, citation]] : [];
   });
   return { sources, removed, meant: new Map(meant) };
@@ -262,10 +277,7 @@ function isRemoved(units: Unit[], before: Unit[], now: Unit[], pairs: Map<number
       if (pair && !pair.isEdited) return true;
       // An "Id." can lead somewhere else only because the author forgot to change it.
       if (!pair) return !isReference(other) && other.work !== undefined && areOthers(work, other.work);
-      // What was added to another source can be this one.
-      const earlier = lettersOf(before[pair.was]!.text);
-      const added = lettersOf(other.text).filter((word) => !earlier.includes(word));
-      return !tellingWords(work.words).some((word) => added.includes(word));
+      return !mayHaveAdded(work.words, before[pair.was]!.text, other.text);
     }),
   );
 }

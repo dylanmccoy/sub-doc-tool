@@ -3,13 +3,13 @@ import type { Footnote } from "./draft-reader";
 import { hasSourcing, NO_CONTENT, type AddedRow, type Entry, type EntrySource, type RowContent } from "./entry";
 import { EARLIER_PROOF, EDITED_PROOF, headingParts, NEW_PROOF, NO_PROOF, oldPartName } from "./entry-fields";
 import { CarryOver, type Previous } from "./carry-over";
-import { addMarks, type Mark } from "./marks";
+import { addMarks, keepMark, type Mark } from "./marks";
 import { slice, type FormattedText } from "./formatted-text";
 import { isDeleted, type Change } from "./labels";
 import { footnoteId, sourceId } from "./markers";
 import { currentSources, type RecordedFootnote, type RecordedSource, type SubDocRecord } from "./record";
 import { isWorkedOn, JOBS, toSignOff, type SignOff } from "./sign-offs";
-import { mayCiteSame, type SourceMatches } from "./source-matcher";
+import { mayCiteSame, mayHaveAdded, type SourceMatches } from "./source-matcher";
 import type { SubDoc } from "./sub-doc-reader";
 
 /**
@@ -96,8 +96,9 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
         }];
       })
       .filter(isNeeded);
-    const added = now.filter(({ previous }) => previous === undefined);
-    const earlier = carryOld(recorded).map((one) => (one.isRemoved && added.some(({ text }) => mayCiteSame(one.text, text)) ? { ...one, isRemoved: undefined } : one));
+    const isBack = ({ text }: EntrySource) =>
+      now.some((one) => (one.previous === undefined ? mayCiteSame(text, one.text) : mayHaveAdded(text, old[one.previous]!.source.text, one.text)));
+    const earlier = carryOld(recorded).map((one) => (one.isRemoved && isBack(one) ? { ...one, isRemoved: undefined } : one));
     const pointer = [EARLIER_PROOF, NEW_PROOF].find((words) => old.some(({ content }) => content.prompt === words));
     const isAnyToPlace = [...toPlace, ...earlier].some(hasToBePlaced);
     const prompt = isAnyToPlace ? EDITED_PROOF : (pointer ?? NO_PROOF);
@@ -113,7 +114,7 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
         signOffs: askAgain(own, true),
         content: {
           ...content,
-          marks: [...marksOf(previous), ...wholeMarks],
+          marks: [...marksOf(previous).flatMap((mark) => (mark.field === "BTL part" ? keepMark(mark, source.text, text) : [mark])), ...wholeMarks],
           prompt: content.prompt === EDITED_PROOF && !isAnyToPlace ? NO_PROOF : content.prompt,
           mustCheckProof: hasProof && (isEdited || stillToCheck(content, own)),
         },
