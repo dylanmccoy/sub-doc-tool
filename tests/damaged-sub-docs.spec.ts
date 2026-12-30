@@ -949,6 +949,19 @@ test.describe("finished sign-offs don't go, and don't count for another source, 
       return next(editEntries(second, editRows(([a, b]) => [own(a!), b! + sign(below, DAY)(withoutBookmarks(a!))])), ONE).subDoc;
     };
 
+    for (const at of ["old part's", "current"] as const) {
+      test(`a line in a table that doesn't count, in the ${at} row, doesn't hide that the row of the same person is gone`, () => {
+        const drafts = [SNOW, MOSS, WAX];
+        const second = next(editEntries(createSubDoc({ draft: draftOf(SNOW, OILS, WAX) }).subDoc, editRows(([a, b, c]) => [a!, sign("Ana Lark", "Oct 3, 2026")(b!) + sign("Ana Lark", "Oct 4, 2026")(withoutBookmarks(b!)), sign("Ana Lark", DAY)(c!)])), ...drafts).subDoc;
+        // The rows are FN 1's, FN 2's new one, its old one and the one below it, and FN 3's.
+        const to = at === "current" ? 1 : 2;
+        const third = next(editEntries(second, editRows((rows) => rows.map((row, i) => (i === to ? row.replace(SIGN_OFFS, (own) => (at === "current" ? `${own}<w:p/>${SIGN_OFFS.exec(rows[4]!)![0]}` : `${SIGN_OFFS.exec(rows[4]!)![0]}<w:p/>${own}`)) : row)))), ...drafts);
+        expect(third.warnings.join()).toContain("isn't their own");
+        const { warnings } = next(editEntries(third.subDoc, nth(3, () => "")), ...drafts);
+        expect(Object.values(said(warnings)).join()).toContain("CC of round 1 by Ana Lark and QC of round 1 by Ana Lark");
+      });
+    }
+
     test("a date that someone corrected in the source's own row isn't taken for a line of the deleted row", () => {
       const third = makeBase(sign("Ana Lark", DAY), "Ana Lark");
       const { subDoc, warnings } = next(editEntries(third, editRows(([a, b]) => [a!.replace(DAY, "Oct 7, 2026"), b!, ""])), ONE);
@@ -1024,7 +1037,7 @@ test.describe("finished sign-offs don't go, and don't count for another source, 
           const allowed = [...(before.get(tag)?.people ?? []), ...placeable];
           say(people.filter((who) => /^Signer/.test(who) && !allowed.includes(who) && !isNamed(who)), `${tag} has, without a word, the sign-offs of`);
           // A row inside another one counts for both here, and gets its own place in the new sub doc.
-          if (!done.includes("nest ")) say((now.get(tag)?.people ?? []).filter((who) => /^Filler/.test(who) && !people.includes(who) && !isNamed(who) && !words.includes("isn't their own")), `${tag} has lost`);
+          if (!now.get(tag)?.hasRowInside) say((now.get(tag)?.people ?? []).filter((who) => /^Filler/.test(who) && !people.includes(who) && !isNamed(who) && !words.includes("isn't their own")), `${tag} has lost`);
         }
       }
       expect(wrong).toEqual([]);

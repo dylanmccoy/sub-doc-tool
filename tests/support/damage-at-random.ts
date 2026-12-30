@@ -201,20 +201,20 @@ export function pasteAtRandom(subDoc: Uint8Array, seed: number, count: number, k
 const PEOPLE = /^(?:Ana Lark|Ben Moss|Cy Fenn|Di Reed|Eli Voss|Flo Hart|Gus Pine|Hal Rowe|Ida Swan)$/;
 
 /** What each source's own row has: its notes, and who finished the sign-offs that count there. */
-export function readOwnRows(subDoc: Uint8Array): Map<string, { notes: string[]; people: string[] }> {
+export function readOwnRows(subDoc: Uint8Array): Map<string, { notes: string[]; people: string[]; hasRowInside: boolean }> {
   /** A table inside one that doesn't count doesn't either. */
   const isExtra = (el: Element): boolean => {
     const above = el.previousSibling as Element | null;
     return (el.localName === "tbl" && above !== null && wordsIn(above).startsWith("These sign-offs don't count")) || (el.localName !== "body" && isExtra(el.parentNode as Element));
   };
   return new Map(
-    rowsIn(open(subDoc)).flatMap((row) => {
+    rowsIn(open(subDoc)).flatMap((row, _, rows) => {
       // Something pasted above the row's own left side has the marker of another row, but not its bookmark.
       const tag = originalOf(row)?.replace(/^_sd_(\w+)_(\w+)$/, "sd:$1.$2") ?? tagOf(row);
       if (!tag) return [];
       const lines = all(row, "tbl").filter((table) => isSignOffTable(table) && !isExtra(table)).flatMap((table) => children(table, "tr").filter(isLine));
       const people = lines.map((line) => children(line, "tc").map(wordsOfCell)).flatMap(([, , name, date]) => (/2026$/.test(date ?? "") ? [name!] : []));
-      return [[tag, { notes: wordsIn(row).match(/note \d+/g) ?? [], people }] as const];
+      return [[tag, { notes: wordsIn(row).match(/note \d+/g) ?? [], people, hasRowInside: all(row, "tr").some((one) => rows.includes(one)) }] as const];
     }),
   );
 }

@@ -148,7 +148,7 @@ export function findGoneSignOffs(lines: SignOffLine[], { footnotes, writtenIn, o
   for (const { source, signOffs } of emptied) left.set(source!.id, left.get(source!.id)!.filter((one) => !isDone(one) || signOffs.includes(one)));
   claimChanged(isDone);
   // These can be for the same round as the lines of the source's own row, so a correction there goes first.
-  claimFor(belowOldParts, isDone, isPlaced, isTypedAgain);
+  claimFor(belowOldParts, isDone, (group, line) => isPlaced(group, line) && !line.isExtra, isTypedAgain);
   // Someone can place one over a line that was still blank.
   for (const group of belowOldParts) {
     group.signOffs = group.signOffs.filter((one) => {
