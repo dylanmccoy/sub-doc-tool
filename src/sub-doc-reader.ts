@@ -534,10 +534,17 @@ class BodyReader {
     };
     /** Whether a row that isn't a copy of this one has the same finished sign-off. */
     const isInAnother = (one: SignOff) => [...(this.finished.get(keyOf(one)) ?? [])].some((other) => other !== row && !isCopy(other));
-    // Someone can delete a table that doesn't count, and leave the line that says so. It is then above the row's own.
-    const named = this.namedIn(own?.sourceId);
-    const isUnderLeftLine = ({ table, signOffs }: (typeof tables)[number]) =>
-      named.length > 0 && tables.every((one) => isMarked(one.table, row)) && named.every((key) => signOffs.some((one) => keyOf(one) === key)) && isMarked(table, row);
+    /** Someone can delete a table that doesn't count, and leave the line that says so. It is then above the row's own. */
+    const isUnderLeftLine = ({ signOffs }: (typeof tables)[number]) => {
+      if (!own || !tables.every((one) => isMarked(one.table, row))) return false;
+      const [named, keys] = [this.namedIn(own.sourceId), signOffs.map(keyOf)];
+      if (named.length > 0 && named.every((key) => keys.includes(key))) return true;
+      const namedOnes = (some: SignOff[]) => some.filter(({ name }) => name).map(keyOf);
+      const notCounted = this.sourceOf(own.sourceId)?.notCounted?.map(namedOnes);
+      const isAsked = signOffs.some((one) => this.writtenIn(own.sourceId).some(({ round, job }) => one.round === round && one.job === job));
+      // A table that nobody had filled in can have any names now, so nothing tells it from the row's own.
+      return isAsked && notCounted !== undefined && !notCounted.some((some) => some.length === 0 || some.some((key) => keys.includes(key)));
+    };
     const isInSignOff = (table: Element) => tables.some((other) => other.table !== table && elements(other.table, "tbl").includes(table));
     const movable = own ? this.finishedForOldParts(own.sourceId) : new Set<string>();
     const ranked = tables
@@ -618,9 +625,10 @@ class BodyReader {
     );
   }
 
+  private sourceOf = (sourceId: string | undefined) => this.record.footnotes.flatMap(({ sources }) => sources).find(({ id }) => id === sourceId);
   /** The sign-offs that the tool wrote in a source's row. */
   private writtenIn(sourceId: string | undefined): SignOff[] {
-    const source = this.record.footnotes.flatMap(({ sources }) => sources).find(({ id }) => id === sourceId);
+    const source = this.sourceOf(sourceId);
     return source ? writtenSignOffs(source, this.record.round) : [];
   }
   private namedIn = (sourceId: string | undefined) => this.writtenIn(sourceId).filter(({ name }) => name).map(keyOf);

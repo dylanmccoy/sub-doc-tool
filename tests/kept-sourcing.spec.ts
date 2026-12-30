@@ -288,6 +288,18 @@ test.describe("one person signed several rows on one day, and only some of the o
     });
   }
 
+  test("the lines of a deleted row can be placed with their proof in another footnote, and the lead is told about that footnote's own", () => {
+    const drafts = [[WAX(7), ICES(9)], [WAX(9), ICES(12)]];
+    const second = next(editRows(round1(...drafts[0]!), (row, i) => sign("Ana", "Oct 6, 2026")(prove(`P${i + 1}`)(row))), ...drafts[1]!).subDoc;
+    const lines = linesIn([...entryXmlOf(second).matchAll(ROW)][1]![0]);
+    const placed = editRows(second, (row, i) => (i === 1 || i === 3 ? "" : i === 2 ? prove("P1")(row).replace(/(?=<\/w:tbl>)/, () => lines) : row));
+    const [told, ...more] = lostOnes(drafts[1]!, placed);
+    expect(told).toContain(`FN 2 (Old BTL part 1 of 1, round 1): `);
+    expect(told).toContain("CC of round 1 by Ana and QC of round 1 by Ana");
+    expect(told).not.toMatch(/FN 1 \([^)]*\): (?:notes, )?CC/);
+    expect(more).toEqual([]);
+  });
+
   test("the right row is named when two footnotes have the same proof, and one was placed whole", () => {
     const drafts = [[WAX(7), ICES(9)], [WAX(9), ICES(12)]];
     const second = next(editRows(round1(...drafts[0]!), sign2("PP")), ...drafts[1]!).subDoc;

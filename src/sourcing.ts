@@ -12,6 +12,7 @@ import { attr, childElements, elements, findW, isW, RELATIONSHIPS, W } from "./w
 /** Things that people put in a paragraph besides words. */
 const hasObject = (block: Element) => /^(?:drawing|pict|object|AlternateContent|altChunk)$/.test(block.localName!) || elements(block, "*").some((el) => /^(?:drawing|pict|object)$/.test(el.localName!)) || isW(block, "tbl");
 
+/** What the tool wrote above a table that doesn't count. */
 const NOT_COUNTED_LINE = new RegExp(`^${NOT_COUNTED}, because in round \\d+ they were in a table that isn't this row's own:`);
 
 /**
@@ -37,6 +38,7 @@ export function takeContent(element: Element, stored: StoredRow, round: number, 
     widths: cells.length === 2 ? widthsOf(cells) : undefined,
     marks: edited.marks,
     parts: [],
+    notCounted: extraTables.map(({ signOffs }) => signOffs),
   };
   let prompt: string | undefined;
   const notAsked = [...OLD_PROMPTS, CHECK_PROOF];

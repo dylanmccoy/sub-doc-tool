@@ -263,6 +263,7 @@ const sourceRecord = ({ cc, qc }: Entry, { id, oldPart, isRemoved, meant, text, 
   qc: signOffs ? namesIn(signOffs, "QC").filter(Boolean) : qc,
   ...(signOffs && { signOffs }),
   ...(oldPart && { notes: content ? notesOf(content) : [] }),
+  ...(content?.notCounted?.length && { notCounted: content.notCounted }),
   screenshots: [...screenshots.map(({ bytes }) => fingerprint(bytes)), ...(content?.screenshots ?? [])],
 });
 

@@ -99,14 +99,15 @@ export function findGoneSignOffs(lines: SignOffLine[], { footnotes, writtenIn, o
   const isInAddedRow: IsPlace = (group, line) => isInItsEntry(group, line) && !ownRows.has(line.row!);
   /** While the old row is there, only a line that counts in another one shows that someone moved it. */
   const isPlaced: IsPlace = (group, line) => isInItsEntry(group, line) && line.row !== group.own && !(group.own && line.isExtra);
-  /** Someone who places a line usually brings the proof too. Two footnotes can have the same proof, so it only shows something in its own entry. */
-  const isBesideItsProof: IsPlace = (group, line) => {
-    const { row } = line;
-    const { source } = group;
-    return row !== undefined && source !== undefined && isInItsEntry(group, line) && (row.screenshots.some(({ fingerprint }) => source.screenshots.includes(fingerprint)) || (source.notes ?? []).some((note) => linesOfRow(row).includes(note)));
-  };
+  /** Someone who places a line usually brings the proof too. */
+  const isBesideItsProof: IsPlace = ({ source }, { row }) =>
+    row !== undefined && source !== undefined && (row.screenshots.some(({ fingerprint }) => source.screenshots.includes(fingerprint)) || (source.notes ?? []).some((note) => linesOfRow(row).includes(note)));
+  /** Two footnotes can have the same proof, so what is in the entry goes first. */
+  const isBesideItsProofInEntry: IsPlace = (group, line) => isInItsEntry(group, line) && isBesideItsProof(group, line);
 
   const wasFinished = new Set(footnotes.flatMap((one) => [...one.sources.flatMap(writtenIn), ...addedSignOffs(one)]).filter(isDone).map(keyOf));
+  /** The lines that stand for one that wasn't finished. */
+  const filledIn = new Set<SignOffLine>();
   /** Someone filled in an unfinished line of a row, took it over, or corrected a finished one. The surest go first. */
   const claimChanged = (isAbout: (one: SignOff) => boolean) => {
     for (const { source, row } of sources) {
@@ -119,7 +120,9 @@ export function findGoneSignOffs(lines: SignOffLine[], { footnotes, writtenIn, o
           const canBeIt = (line: SignOffLine) => isOwn(line, row) && isSameJob(line.signOff, one) && isFor(one, line.signOff) && !(isDone(one) && isElsewhere(line));
           // Someone can have placed or pasted another row's line next to it.
           const isNew = (line: SignOffLine) => canBeIt(line) && !wasFinished.has(keyOf(line.signOff));
-          return !(claim((line) => isNew(line) && !isElsewhere(line)) ?? claim(isNew) ?? claim(canBeIt));
+          const line = claim((other) => isNew(other) && !isElsewhere(other)) ?? claim(isNew) ?? claim(canBeIt);
+          if (line && !isDone(one)) filledIn.add(line);
+          return !line;
         }));
       }
     }
@@ -129,18 +132,29 @@ export function findGoneSignOffs(lines: SignOffLine[], { footnotes, writtenIn, o
   // all the rows together: the row that it is in, then one whose proof is beside it, one of the same entry, and at last any other.
   claimChanged((one) => !isDone(one));
   claimFor(emptied, isDone, (group, line) => isPlaced(group, line) && isBesideItsProof(group, line));
-  claimFor(deleted, isNamed, isBesideItsProof);
+  claimFor(deleted, isNamed, isBesideItsProofInEntry);
   claimFor(added, isNamed, isInAddedRow);
   // Nobody empties a row that stays, except to place what was in it. A deleted one can be gone with all that it had.
   claimFor(emptied, isDone, isPlaced);
+  // A source can be in another footnote now, and people place what it had there.
+  claimFor(deleted, isNamed, isBesideItsProof);
   claimFor(deleted, isNamed, isInItsEntry);
   claimFor(added, isNamed, isInItsEntry);
   claimFor(renewed, isNamed, isInItsEntry);
   /** With another date, such as when someone typed it again. */
   const isTypedAgain = (now: SignOff, one: SignOff) => isSameJob(now, one) && now.name === one.name && isDone(now);
-  claimFor([...emptied, ...deleted, ...belowOldParts], isDone, isPlaced, isTypedAgain);
+  claimFor([...emptied, ...deleted], isDone, isPlaced, isTypedAgain);
   for (const { source, signOffs } of emptied) left.set(source!.id, left.get(source!.id)!.filter((one) => !isDone(one) || signOffs.includes(one)));
   claimChanged(isDone);
+  // These can be for the same round as the lines of the source's own row, so a correction there goes first.
+  claimFor(belowOldParts, isDone, isPlaced, isTypedAgain);
+  // Someone can place one over a line that was still blank.
+  for (const group of belowOldParts) {
+    group.signOffs = group.signOffs.filter((one) => {
+      const line = [...filledIn].find((other) => isInItsEntry(group, other) && isSameLine(other.signOff, one));
+      return !(line && filledIn.delete(line));
+    });
+  }
   for (const groups of [added, deleted, renewed]) claimFor(groups, isNamed, () => true);
 
   /** Whether a row may have been the own row of a source, before it lost what shows that. */

@@ -77,6 +77,8 @@ export interface RecordedSource extends FormattedText {
   signOffs?: SignOff[];
   /** The lines that people wrote in the row of an old part, so that the lead is told when someone deletes it. Versions before 0.16.0 don't store them. */
   notes?: string[];
+  /** The sign-offs of each table in its row that doesn't count, so that a later round can tell them from the row's own. Versions before 0.17.1 don't store them. */
+  notCounted?: SignOff[][];
   /** The fingerprint of each screenshot the tool put in the source's row, in order. */
   screenshots: string[];
 }

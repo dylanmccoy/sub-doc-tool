@@ -55,6 +55,8 @@ export interface RowContent {
   marks: Mark[];
   /** What it says of each part of the BTL that people left only some of. */
   parts: PartOfBtl[];
+  /** The sign-offs of each table in it that doesn't count. */
+  notCounted?: SignOff[][];
   /** Whether a screenshot or something like it is on the left side, such as in the notes. */
   hasObjectOnLeft?: boolean;
   /** Whether the citation changed after the proof was added, and someone has to check that the proof still fits. */

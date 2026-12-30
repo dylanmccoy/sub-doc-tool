@@ -941,6 +941,31 @@ test.describe("finished sign-offs don't go, and don't count for another source, 
     });
   });
 
+  test.describe("in a row below an old part, when the source's own row has the same round", () => {
+    const TWO = "Lamps glow. | Doe, Oils 5 (1803); Roe, Wicks 6 (1804).";
+    const ONE = "Lamps glow. | Doe, Oils 5 (1803).";
+    const makeBase = (own: (row: string) => string, below: string) => {
+      const second = next(editEntries(createSubDoc({ draft: draftOf(TWO) }).subDoc, editRows((rows) => rows.map(sign("Ana Lark", "Oct 1, 2026")))), ONE).subDoc;
+      return next(editEntries(second, editRows(([a, b]) => [own(a!), b! + sign(below, DAY)(withoutBookmarks(a!))])), ONE).subDoc;
+    };
+
+    test("a date that someone corrected in the source's own row isn't taken for a line of the deleted row", () => {
+      const third = makeBase(sign("Ana Lark", DAY), "Ana Lark");
+      const { subDoc, warnings } = next(editEntries(third, editRows(([a, b]) => [a!.replace(DAY, "Oct 7, 2026"), b!, ""])), ONE);
+      expect(said(warnings).restored).toBeUndefined();
+      expect(said(warnings)).toEqual({ lostSignOffs: "FN 1: CC of round 2 by Ana Lark", lostCopies: "FN 1: QC of round 2 by Ana Lark" });
+      expect(readFinished(subDoc).filter((line) => line.includes("Oct 7, 2026"))).toHaveLength(1);
+      expect(readFinished(subDoc).filter((line) => line.includes(DAY))).toHaveLength(1);
+    });
+
+    test("nothing is said when they are placed over the blank lines of the source's own row", () => {
+      const third = makeBase((row) => row, "Cy Fenn");
+      const { subDoc, warnings } = next(editEntries(third, editRows(([a, b, c]) => [a!.replace(SIGN_OFFS, () => SIGN_OFFS.exec(c!)![0]), b!, ""])), ONE);
+      expect(said(warnings)).toEqual({});
+      expect(readFinished(subDoc).filter((line) => line.startsWith("Cy Fenn"))).toHaveLength(2);
+    });
+  });
+
   test.describe("in random sub docs with rows that someone added", () => {
     const drafts = [PLUMS, MOSS, WAX, ICE];
     const added = (who: string, note: string) => (row: string) => sign(who, "Oct 1, 2026")(type("Notes", t(note))(withoutBookmarks(row).replace(/<w:tag [^>]*>/, "")));
@@ -1080,6 +1105,36 @@ test.describe("finished sign-offs don't go, and don't count for another source, 
           expect(findDamage(later.subDoc)).toEqual([]);
           subDoc = later.subDoc;
         }
+      });
+    }
+
+    test("the row's own sign-offs also count when someone corrected one of them", () => {
+      const damaged = editEntries(labeled, nth(1, (row) => row.replace(`${SIGN_OFFS.exec(row)![0]}<w:p/>`, "").replace(DAY, "Oct 5, 2026")));
+      const { subDoc, warnings } = next(damaged, SNOW, OILS);
+      expect(said(warnings)).toEqual({});
+      expect(isLabeled(subDoc)).toBe(false);
+      expect(peopleIn(subDoc)).toEqual(["Ida Swan", "Ida Swan"]);
+      expect(readFinished(subDoc).filter((line) => line.includes("Oct 5, 2026"))).toHaveLength(1);
+    });
+
+    for (const isSigned of [true, false]) {
+      test(`the row's own sign-offs count when they were blank, and someone ${isSigned ? "filled them in" : "fills them in later"}`, () => {
+        const withoutQc = (table: string) => table.replace(/<w:tr>(?:(?!<w:tr>).)*?>QC<.*?<\/w:tr>/s, "");
+        const pasted = editEntries(first, editRows(([a, b]) => {
+          const signed = sign("Gus Pine", DAY)(a!);
+          return [signed, b!.replace(SIGN_OFFS, (own) => `${withoutQc(SIGN_OFFS.exec(signed)![0])}<w:p/>${own}`)];
+        }));
+        const second = next(pasted, SNOW, OILS).subDoc;
+        expect(isLabeled(second)).toBe(true);
+        const cut = (row: string) => row.replace(`${SIGN_OFFS.exec(row)![0]}<w:p/>`, "");
+        const { subDoc, warnings } = next(editEntries(second, nth(1, (row) => (isSigned ? sign("Ida Swan", "Oct 8, 2026") : (one: string) => one)(cut(row)))), SNOW, OILS);
+        expect(said(warnings)).toEqual({});
+        expect(isLabeled(subDoc)).toBe(false);
+        expect(peopleIn(subDoc)).toEqual(isSigned ? ["Ida Swan", "Ida Swan"] : []);
+        // When the row's own table is what someone deleted, the other one still doesn't count.
+        const other = next(editEntries(second, nth(1, (row) => { const [table] = SIGN_OFFS.exec(row)!; const at = row.indexOf(table) + table.length; return row.slice(0, at) + row.slice(at).replace(SIGN_OFFS, ""); })), SNOW, OILS);
+        expect(isLabeled(other.subDoc)).toBe(true);
+        expect(peopleIn(other.subDoc)).toEqual([]);
       });
     }
 
