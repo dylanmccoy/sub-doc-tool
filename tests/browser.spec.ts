@@ -8,6 +8,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { version } from "../package.json";
 import { readSubDoc } from "../src/sub-doc-reader";
 import { NOBODY, readBack, whoDoes } from "./support/read-back";
+import { findDamage, readPictures, readWords } from "./support/sourcing";
 
 const builtFile = resolve("dist/sub-doc-tool.html");
 const draftFile = resolve("tests/fixtures/saved-by-word.docx");
@@ -56,6 +57,19 @@ test("open from disk, select a draft, download the sub doc, with no network requ
   expect(readdirSync("dist")).toEqual(["sub-doc-tool.html"]);
 });
 
+test("screenshots and notes are in the next round that the page makes", async ({ page }) => {
+  const current = readFileSync("tests/fixtures/worked-in.docx");
+  await page.getByLabel("The next round").check();
+  await page.getByLabel("Current sub doc (.docx)").setInputFiles("tests/fixtures/worked-in.docx");
+  await page.getByLabel("Article draft").setInputFiles(draftFile);
+  const downloading = page.waitForEvent("download");
+  await createButton(page).click();
+  const subDoc = readFileSync(await (await downloading).path());
+  expect(readPictures(subDoc)).toEqual(readPictures(current));
+  expect(readWords(subDoc)).toContain("Notes See p. 4.");
+  expect(findDamage(subDoc)).toEqual([]);
+});
+
 test("the next round is made from the current sub doc and a new draft, after a reminder that everyone should stop editing", async ({ page }) => {
   const reminder = page.getByText("Before you start, ask everyone to stop editing the current sub doc.");
   const notReady = page.getByText("The next round isn't ready for real use yet.");
@@ -70,6 +84,7 @@ test("the next round is made from the current sub doc and a new draft, after a r
   await page.getByLabel("The next round").check();
   await expect(reminder).toBeVisible();
   await expect(notReady).toBeVisible();
+  await expect(page.getByText("It carries over the sourcing, but not the sub doc comments.")).toBeVisible();
   // The people and settings come from the current sub doc.
   await expect(page.getByLabel("CC person")).toBeHidden();
   await expect(page.getByLabel("Custom fields")).toBeHidden();

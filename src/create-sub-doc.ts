@@ -1,4 +1,5 @@
 import { Assignments, type AssignmentInput } from "./assignments";
+import type { Previous } from "./carry-over";
 import { readCustomFields } from "./custom-fields";
 import { readDraft, type Footnote } from "./draft-reader";
 import type { Entry } from "./entry";
@@ -54,12 +55,12 @@ export interface CreateSubDocResult {
  * should see first, belongs in prepare, so that checkSettings shows it too.
  */
 export function createSubDoc(input: CreateSubDocInput): CreateSubDocResult {
-  const { entries, deletedEarlier, round, settings, warnings, problems, assignmentWarnings } = prepare(input);
+  const { entries, deletedEarlier, round, settings, warnings, problems, assignmentWarnings, previous } = prepare(input);
   if (problems.length > 0) throw new LeadError(problems.join("\n"));
   const labels: CreateSubDocResult["labels"] = {};
   // The ones deleted earlier come last.
   for (const { change } of entries.slice(0, entries.length - deletedEarlier)) if (change) labels[change.label] = (labels[change.label] ?? 0) + 1;
-  const subDoc = writeSubDoc(entries, settings, round);
+  const subDoc = writeSubDoc(entries, settings, round, previous);
   return { subDoc, round, entryCount: entries.length, deletedEarlier, labels, warnings, assignmentWarnings };
 }
 
@@ -75,6 +76,7 @@ interface Prepared extends SettingsCheck {
   round: number;
   settings: SubDocSettings;
   warnings: string[];
+  previous?: Previous;
 }
 
 function prepare({ draft, previousSubDoc, ...settings }: CreateSubDocInput): Prepared {

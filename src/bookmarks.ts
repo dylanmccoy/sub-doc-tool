@@ -6,6 +6,8 @@ import { bookmark, formattedRuns, link } from "./markup";
 
 /** The name of the bookmark on the index's heading. */
 export const INDEX = "Index";
+/** The name of the bookmark on an entry's heading, with the entry's position in the sub doc. */
+export const ENTRY_BOOKMARK = /^Entry_(\d+)$/;
 
 /**
  * Makes every bookmark in a sub doc, since each needs its own ID. Links go to the ones on the index and on the heading of
@@ -28,6 +30,13 @@ export class Bookmarks {
   /** Marks a place that no link goes to. */
   mark = (name: string, runs: string) => bookmark(++this.lastId, name, runs);
   linkToEntry = (entry: Entry, runs: string) => link(this.nameOf(entry), runs);
+  /** The bookmark on the heading of a footnote's entry. */
+  nameFor = (footnoteId: string) => {
+    const entry = this.entries.find(({ id }) => id === footnoteId);
+    return entry && this.nameOf(entry);
+  };
+  /** Gives a bookmark that people made its own ID. */
+  newId = () => ++this.lastId;
   private nameOf = (entry: Entry) => `Entry_${this.ids.get(entry)}`;
 
   /**

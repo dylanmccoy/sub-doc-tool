@@ -1,6 +1,6 @@
 import type { Job } from "./assignments";
 import type { Bookmarks } from "./bookmarks";
-import { atlOrWhyNot, signOffsOf, type Entry } from "./entry";
+import { addedRowsOf, atlOrWhyNot, signOffsOf, type Entry } from "./entry";
 import { NAME_STYLE } from "./entry-fields";
 import { isDeleted, LABEL_COLORS } from "./labels";
 import { cell, formattedRuns, inches, labelRun, paragraph, run, styledRun, table } from "./markup";
@@ -11,11 +11,11 @@ const about = (round: number) =>
   `This index is a snapshot. It shows round ${round} as it was when the round was created. It doesn't update as people work, so ` +
   "a sign-off listed here may already be done.";
 const NOT_READY =
-  "Don't use this sub doc for real work yet. This version of the tool doesn't carry over screenshots, notes or sub doc comments from " +
-  "earlier rounds, so keep the earlier sub docs. It also can't recognize a footnote that was edited: its old version is " +
-  "labeled Deleted and its new version is labeled New.";
+  "Don't use this sub doc for real work yet, and keep the earlier sub docs. This version of the tool can't recognize a footnote that " +
+  "was edited: its old version is labeled Deleted and has the sourcing, and its new version is labeled New. It also doesn't carry over " +
+  "sub doc comments.";
 /** Shown where there is nothing to say, so that a cell never looks forgotten. */
-const NONE = "–";
+export const NONE = "–";
 
 /** The front of a sub doc: who has work to do in this round, then every footnote with what changed. */
 export const writeIndex = (entries: Entry[], bookmarks: Bookmarks, round: number) =>
@@ -45,7 +45,10 @@ function indexTable(columns: { name: string; width: number }[], rows: { content:
 
 const linkedNumber = (entry: Entry, bookmarks: Bookmarks) => bookmarks.linkToEntry(entry, styledRun(String(entry.number), "Hyperlink"));
 
-const allSignOffs = (entry: Entry, round: number) => entry.sources.flatMap((source) => signOffsOf(entry, source, round));
+const allSignOffs = (entry: Entry, round: number) => [
+  ...entry.sources.flatMap((source) => signOffsOf(entry, source, round)),
+  ...addedRowsOf(entry).flatMap(({ signOffs }) => signOffs),
+];
 
 function needsAttention(entries: Entry[], bookmarks: Bookmarks, round: number): string {
   const groups = new Map<string, { person: string; job: Job; entries: Set<Entry> }>();

@@ -41,6 +41,9 @@ export interface SeenEntry {
   sources: SeenSource[];
   /** The fields of the first source. */
   fields: Record<string, string[]>;
+  /** What people put between the heading and the rows, and below them. */
+  above: string[];
+  below: string[];
 }
 
 const all = (node: Document | Element, name: string) => Array.from(node.getElementsByTagNameNS(W, name));
@@ -63,6 +66,8 @@ interface Show {
   showFormatting?: boolean;
   /** Links look like "[note 3 → FN 3]", with the paragraph they go to. */
   showLinks?: boolean;
+  /** People can put anything between entries, or in a row without any field. The tool itself never does. */
+  hasSourcing?: boolean;
 }
 
 function seenText(runs: Element[], { showFormatting, showLinks }: Show): string {
@@ -116,12 +121,14 @@ function readSource(row: Element, show: Show): SeenSource {
       // A gap separates the name from the text.
       field = fields[name] = [seenText(runs, show).replace(/^ {2}/, "")];
     } else if (field) field.push(seenText(all(par, "r"), show));
+    else if (show.hasSourcing) field = fields[""] = [seenText(all(par, "r"), show)];
     else throw new Error(`Text before the first field: ${plainText(par)}`);
   }
-  const signOffs = children(left, "tbl").flatMap((table) => {
+  const isSignOffs = (table: Element) => !show.hasSourcing || plainText(children(table, "tr")[0]!).startsWith("RoundJob");
+  const signOffs = children(left, "tbl").filter(isSignOffs).flatMap((table) => {
     const [header, ...rows] = children(table, "tr").map((tr) => children(tr, "tc").map(seenCell));
     if (header?.join() !== "Round,Job,Who,Date done") throw new Error(`Not a sign-off table: ${header?.join()}`);
-    return rows.map(([round, job, who, date]) => ({ round: round!, job: job!, who: who!, date: date! }));
+    return rows.filter((cells) => !show.hasSourcing || cells.length === 4).map(([round, job, who, date]) => ({ round: round!, job: job!, who: who!, date: date! }));
   });
   return { footnote, fields, signOffs, proof: children(right, "p").map((par) => seenText(all(par, "r"), show)) };
 }
@@ -136,11 +143,14 @@ export function readBack(subDoc: Uint8Array, show: Show = {}): SeenEntry[] {
   const blocks = blocksOf(subDoc);
   let section: string | undefined;
   const first = blocks.findIndex((block) => isEntryHeading(block) || plainText(block) === "Deleted footnotes");
+  const isSection = (block: Element) => ["Deleted footnotes", "Unplaced"].includes(plainText(block));
   for (const [i, block] of blocks.slice(first).entries()) {
     const entry = entries.at(-1);
-    if (plainText(block) === "Deleted footnotes") section = plainText(block);
+    if (isSection(block)) section = plainText(block);
     // One paragraph below the title says what the section is.
-    else if (section && plainText(blocks[first + i - 1]!) === section) continue;
+    else if (section && isSection(blocks[first + i - 1]!)) continue;
+    else if (section === "Unplaced") continue;
+    else if (show.hasSourcing && entry && !isEntryHeading(block) && !(block.localName === "tbl" && entry.sources.length === 0)) (entry.sources.length > 0 ? entry.below : entry.above).push(plainText(block));
     else if (block.localName === "p") {
       const style = styles.get(styleOf(block, "pStyle"));
       if (!style || !val(all(style, "name")[0])?.startsWith("heading")) throw new Error(`Text outside an entry: ${plainText(block)}`);
@@ -154,6 +164,8 @@ export function readBack(subDoc: Uint8Array, show: Show = {}): SeenEntry[] {
         startsNewPage: has("pageBreakBefore"),
         sources: [],
         fields: {},
+        above: [],
+        below: [],
       });
     } else if (block.localName === "tbl") {
       if (!entry || entry.sources.length > 0) throw new Error("A table that doesn't follow a heading");

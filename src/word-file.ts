@@ -1,9 +1,10 @@
 import { DOMParser, onErrorStopParsing, type Document, type Element } from "@xmldom/xmldom";
-import { strFromU8, unzipSync } from "fflate";
+import { strFromU8, strToU8, unzipSync } from "fflate";
 import { LeadError } from "./lead-error";
 
 export const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-const STRICT_W = "http://purl.oclc.org/ooxml/wordprocessingml/main";
+/** Word's "Strict Open XML" format has the same contents under other names. */
+const withUsualNames = (xml: string) => xml.replace(/http:\/\/purl\.oclc\.org\/ooxml\/(\w+)\/(\w+)/g, "http://schemas.openxmlformats.org/$1/2006/$2");
 
 const notWord = (wanted: string) => new LeadError(`This isn't a Word document. Select the ${wanted}, saved as a Word Document (.docx).`);
 
@@ -13,7 +14,7 @@ export const damaged = () =>
       "(.docx), then select that copy.",
   );
 
-interface Link {
+export interface Link {
   id: string;
   type: string;
   target: string;
@@ -25,6 +26,7 @@ export class WordFile {
   readonly document: Document;
   private readonly documentPath: string;
   private documentLinks?: Map<string, Link>;
+  private contentTypes?: Element[];
 
   private constructor(private readonly files: Record<string, Uint8Array>, wanted: string) {
     const path = files["_rels/.rels"] && this.targets("", "officeDocument")[0];
@@ -61,6 +63,9 @@ export class WordFile {
     return path === undefined ? undefined : this.parse(path);
   }
 
+  /** Every part of a kind, such as each "header". */
+  allRelated = (kind: string): Document[] => this.targets(this.documentPath, kind).filter((path) => this.files[path]).map((path) => this.parse(path));
+
   /** The part of a kind that has these words in it. The others aren't read, because Word files can hold anyone's data. */
   relatedWith(kind: string, words: string): Document | undefined {
     const path = this.targets(this.documentPath, kind).find((one) => this.files[one] && strFromU8(this.files[one]).includes(words));
@@ -72,6 +77,23 @@ export class WordFile {
     this.documentLinks ??= new Map(this.links(this.documentPath).map((link) => [link.id, link]));
     const link = this.documentLinks.get(id);
     return link && { target: link.target, bytes: link.isExternal ? undefined : this.files[link.target] };
+  }
+
+  /** Every link of the main document, or of another part. */
+  linksOf = (path = this.documentPath): Link[] => this.links(path);
+
+  /** A part as it is stored, with its type. Only one in the "Strict" format changes, because the names in it have to fit the new file. */
+  partAt(path: string): { bytes: Uint8Array; type?: string } | undefined {
+    const stored = this.files[path];
+    if (!stored) return undefined;
+    const xml = /\.xml$/i.test(path) ? strFromU8(stored) : "";
+    const bytes = xml.includes("http://purl.oclc.org/ooxml/") ? strToU8(withUsualNames(xml)) : stored;
+    this.contentTypes ??= this.files["[Content_Types].xml"] ? childElements(this.parse("[Content_Types].xml").documentElement!) : [];
+    const types = this.contentTypes;
+    const own = types.find((el) => el.getAttribute("PartName")?.toLowerCase() === `/${path}`.toLowerCase());
+    const extension = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+    const type = own ?? types.find((el) => el.getAttribute("Extension")?.toLowerCase() === extension);
+    return { bytes, type: type?.getAttribute("ContentType") ?? undefined };
   }
 
   private targets(source: string, kind: string): string[] {
@@ -101,8 +123,7 @@ export class WordFile {
   private parse(path: string): Document {
     const bytes = this.files[path];
     if (!bytes) throw damaged();
-    // Word's "Strict Open XML" format has the same contents under another name.
-    const xml = strFromU8(bytes).replaceAll(STRICT_W, W);
+    const xml = withUsualNames(strFromU8(bytes));
     try {
       return new DOMParser({ onError: onErrorStopParsing }).parseFromString(xml, "text/xml");
     } catch {
@@ -120,6 +141,7 @@ const resolvePath = (path: string) =>
 
 export const isW = (el: Element, name: string) => el.namespaceURI === W && el.localName === name;
 export const attr = (el: Element, name: string) => el.getAttributeNS(W, name);
+export const RELATIONSHIPS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 export const childElements = (el: Element | undefined) =>
   Array.from(el?.childNodes ?? []).filter((node): node is Element => node.nodeType === 1);
 export const findW = (el: Element | undefined, name: string) => childElements(el).find((child) => isW(child, name));
