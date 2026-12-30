@@ -1,6 +1,6 @@
 import type { Document, Element } from "@xmldom/xmldom";
 import { readThreads } from "./article-comments";
-import { placeComments, type CitedParagraph, type PlacedThread, type UnplacedThread } from "./comment-places";
+import { placeComments, type CitedParagraph, type NoteText, type PlacedThread, type UnplacedThread } from "./comment-places";
 import { LeadError } from "./lead-error";
 import { joinLines, slice, trim, type FormatSpan, type FormattedText } from "./formatted-text";
 import { hasTrackedChanges, readParagraphs, type Paragraph } from "./paragraphs";
@@ -39,7 +39,7 @@ export function readDraft(bytes: Uint8Array): Draft {
 
   const footnotes: Footnote[] = [];
   const cited: CitedParagraph[] = [];
-  const noteParagraphs = new Map<string | null, { paragraphs: Paragraph[]; footnote?: number }>();
+  const noteParagraphs = new Map<string | null, NoteText>();
   let customMarks = 0;
   let hasHiddenText = false;
   let hasEndnotes = false;
@@ -70,7 +70,7 @@ export function readDraft(bytes: Uint8Array): Draft {
       if (!stored) throw damaged();
       const note = readParagraphs(stored, styles);
       lookForWarnings(note);
-      noteParagraphs.set(id, { paragraphs: note, footnote: footnotes.length });
+      noteParagraphs.set(id, { id, paragraphs: note, footnote: footnotes.length });
       const btl = trim(joinLines(note));
       footnotes.push({
         number: firstNumber + i,
@@ -92,7 +92,7 @@ export function readDraft(bytes: Uint8Array): Draft {
   }
 
   // A comment can also be on a footnote that isn't in the sub doc, such as a deleted one.
-  for (const [id, stored] of notes) if (!noteParagraphs.has(id)) noteParagraphs.set(id, { paragraphs: readParagraphs(stored, styles) });
+  for (const [id, stored] of notes) if (!noteParagraphs.has(id)) noteParagraphs.set(id, { id: id ?? "", paragraphs: readParagraphs(stored, styles) });
   const { placed, unplaced } = placeComments(readThreads(file, styles), cited, [...noteParagraphs.values()]);
   for (const [i, comments] of placed) footnotes[i]!.comments = comments;
 
@@ -119,7 +119,7 @@ function aboutUnplaced(unplaced: UnplacedThread[]): string {
   const count = unplaced.reduce((total, { thread }) => total + thread.length, 0);
   const each = unplaced.map(({ thread: [{ author }], words }) => {
     const quote = words.length > 60 ? `${words.slice(0, 60).trimEnd()}…` : words;
-    return `${author || "someone"} on ${quote ? `“${quote}”` : "a place without words"}`;
+    return `${author || "someone"} on ${quote ? `“${quote}”` : "a place where the tool found no words"}`;
   });
   return (
     `${count === 1 ? "1 article comment isn't" : `${count} article comments, counting replies, aren't`} in the sub doc, because this version of the ` +

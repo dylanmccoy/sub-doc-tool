@@ -5,11 +5,10 @@ import type { ToolField } from "./entry-fields";
 import { slice } from "./formatted-text";
 import { escape, formattedRuns, run } from "./markup";
 import type { RecordedComment } from "./record";
-import { W } from "./word-file";
+import { RELATIONSHIPS, W } from "./word-file";
 
 const MICROSOFT = "http://schemas.microsoft.com/office";
 const W14 = `${MICROSOFT}/word/2010/wordml`;
-const RELATIONSHIPS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
 /** Who the tool's own notes are from. */
 export const TOOL_AUTHOR = "sub-doc-tool";
@@ -26,7 +25,7 @@ interface Written {
 }
 
 /** Writes article comments as Word comments, with the tool's notes beside them. */
-export class Comments {
+export class WrittenComments {
   readonly record: RecordedComment[] = [];
   /** The addresses that comments link to. */
   readonly links: { id: string; address: string }[] = [];

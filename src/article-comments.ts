@@ -1,6 +1,6 @@
 import type { Element } from "@xmldom/xmldom";
 import type { FormattedText } from "./formatted-text";
-import { readParagraphs, type Symbol } from "./paragraphs";
+import { readParagraphs, type FontSymbol } from "./paragraphs";
 import type { Styles } from "./styles";
 import { anyAttr, attr, elements, type WordFile } from "./word-file";
 
@@ -26,7 +26,7 @@ export interface CommentParagraph extends FormattedText {
   /** Web and email addresses, and the words that link to them. */
   links: { start: number; end: number; address: string }[];
   /** The symbols that its text has something else in place of. */
-  symbols: { start: number; end: number; symbol: Symbol }[];
+  symbols: { start: number; end: number; symbol: FontSymbol }[];
 }
 
 /** An article comment, then its replies in order. */

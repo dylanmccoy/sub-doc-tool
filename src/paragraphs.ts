@@ -17,7 +17,7 @@ export interface Mark {
 export type Edit = "inserted" | "deleted" | "movedAway" | "movedHere";
 
 /** A character that is stored by its number in a font. */
-export interface Symbol {
+export interface FontSymbol {
   font: string;
   char: string;
   /** The number means the same in any font, as for an emoji. */
@@ -43,9 +43,9 @@ export interface Place {
 export type Step = Place &
   (
     /** With the ID of the link it is in. A symbol's text only stands for it. */
-    | { kind: "text"; text: string; link?: string; symbol?: Symbol }
-    /** Text that is formatted as hidden. */
-    | { kind: "hidden"; text: string }
+    | { kind: "text"; text: string; link?: string; symbol?: FontSymbol }
+    /** Something that the sub doc leaves out: hidden text, or an endnote mark or a floating picture, which have no text. */
+    | { kind: "unshown"; text: string }
     | { kind: "mark"; id: string; custom: boolean }
     | { kind: "commentStart" | "commentEnd" | "comment"; id: string }
     /** The end of a paragraph that was joined with the next one. */
@@ -146,8 +146,9 @@ const deletedSteps = (el: Element): Step[] => {
   return childElements(el).flatMap((child): Step[] => {
     if (isRepeat(child)) return [];
     if (isCommentAnchor(child)) return [anchorStep(child, place)];
-    if (isW(child, "t") || isW(child, "delText")) return [{ kind: "text", text: child.textContent ?? "", ...place }];
     if (isW(child, "footnoteReference")) return [{ kind: "mark", id: attr(child, "id") ?? "", custom: isOn(attr(child, "customMarkFollows"), false), ...place }];
+    if (isW(child, "t") || isW(child, "delText")) return [{ kind: "text", text: child.textContent ?? "", ...place }];
+    if (isW(child, "tab") || isW(child, "br")) return [{ kind: "text", text: " ", ...place }];
     return [...deletedSteps(child), ...(isW(child, "p") ? [{ kind: "break", ...place } as const] : [])];
   });
 };
@@ -203,7 +204,7 @@ function readParagraph(joined: Element[], styles: Styles, picture: string, moves
   let around: Omit<Place, "at"> = { isGone: false };
   let link: string | undefined;
   const place = (): Place => ({ at: result.text.length, ...around });
-  const show = (text: string, format?: Format, symbol?: Symbol) => {
+  const show = (text: string, format?: Format, symbol?: FontSymbol) => {
     if (inInstruction.includes(true) || text === "") return;
     result.steps.push({ kind: "text", text, ...place(), ...(link && { link }), ...(symbol && { symbol }) });
     if (!around.isGone) append(result, text, format);
@@ -237,9 +238,9 @@ function readParagraph(joined: Element[], styles: Styles, picture: string, moves
   const readRun = (run: Element) => {
     const { hidden, format } = styles.read(run, last);
     let typedMarkFollows = false;
-    const showUnlessHidden = (text: string, symbol?: Symbol) => {
+    const showUnlessHidden = (text: string, symbol?: FontSymbol) => {
       if (!hidden || !text) return show(text, format, symbol);
-      result.steps.push({ kind: "hidden", text, ...place() });
+      result.steps.push({ kind: "unshown", text, ...place() });
       if (!around.isGone) result.hasHiddenText = true;
     };
     const visitPart = (el: Element) => {
@@ -257,6 +258,7 @@ function readParagraph(joined: Element[], styles: Styles, picture: string, moves
       } else if (isCommentAnchor(el)) {
         result.steps.push(anchorStep(el, place()));
       } else if (name === "endnoteReference") {
+        result.steps.push({ kind: "unshown", text: "", ...place() });
         result.hasEndnotes ||= !around.isGone;
       } else {
         let text = name === "delText" && around.isGone ? (el.textContent ?? "") : shownText(el, picture);
@@ -264,6 +266,7 @@ function readParagraph(joined: Element[], styles: Styles, picture: string, moves
           text = name === "t" ? text.replace(/^([^\p{L}\p{N}\s.,;:?!]+|\S+$)/u, "") : "";
           typedMarkFollows = false;
         }
+        if (text === "" && (name === "drawing" || name === "pict")) result.steps.push({ kind: "unshown", text, ...place() });
         showUnlessHidden(text, name === "sym" ? readSymbol(el) : undefined);
       }
     };
@@ -278,7 +281,7 @@ function readParagraph(joined: Element[], styles: Styles, picture: string, moves
   return result;
 }
 
-const readSymbol = (el: Element): Symbol => ({ font: anyAttr(el, "font") ?? "", char: anyAttr(el, "char") ?? "", isUnicode: el.localName === "symEx" });
+const readSymbol = (el: Element): FontSymbol => ({ font: anyAttr(el, "font") ?? "", char: anyAttr(el, "char") ?? "", isUnicode: el.localName === "symEx" });
 
 /** Whether anything is left of an equation. */
 const hasRuns = (equation: Element): boolean =>

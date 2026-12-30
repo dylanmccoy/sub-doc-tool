@@ -192,6 +192,56 @@ test("a comment that Word stored in both places of a move keeps every reply once
   ]);
 });
 
+const cite = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => comment(from + i, "Cite?"));
+
+test("a comment whose words were moved to two places is in both", () => {
+  const body =
+    p(on(1, move("moveFrom", "a", t("Oil ")), move("moveFrom", "bb", t("burns"))), t(" Lamps glow."), fn(1)) + p(move("moveTo", "a", t("Oil ")), t("lasts."), fn(2)) + p(t("Wax "), move("moveTo", "bb", t("burns")), t("."), fn(3));
+  expect(brief(make(draftWith(body)).shown)).toEqual([
+    ["FN 2 ATL: Oil", "Comment 1"],
+    ["FN 2 ATL: Oil", 'In the article, this comment was on "==Oil ==~~burns~~"', 'Tracked changes moved "Oil" here and moved "burns" somewhere else.'],
+    ["FN 3 ATL: burns", "Comment 1"],
+    ["FN 3 ATL: burns", 'In the article, this comment was on "~~Oil ~~==burns=="', 'Tracked changes moved "burns" here and moved "Oil" somewhere else.'],
+  ]);
+});
+
+test("the note tells what was deleted before and after a move, and what was moved within the commented words", () => {
+  const after = p(move("moveFrom", "a", on(1, t("very dark"))), t(" Lamps glow."), fn(1)) + p(t("Oil is "), move("moveTo", "a", t("very"), tracked("del", gone(" dark"))), t(" thick."), fn(2));
+  expect(brief(make(draftWith(after)).shown)).toEqual([
+    ["FN 2 ATL: very", "Comment 1"],
+    ["FN 2 ATL: very", 'In the article, this comment was on "==very==~~ dark~~"', 'Tracked changes moved "very" here and moved and then deleted "dark".'],
+  ]);
+  const all = p(move("moveFrom", "a", on(1, t("burns"))), t(" Lamps glow."), fn(1)) + p(t("Oil "), move("moveTo", "a", tracked("del", gone("burns "))).replace("burns ", "burns"), t(" lasts."), fn(2));
+  expect(brief(make(draftWith(all)).shown)).toEqual([
+    ["FN 2 ATL: lasts", "Comment 1"],
+    ["FN 2 ATL: lasts", 'In the article, this comment was on "~~burns~~"', 'Tracked changes moved and then deleted "burns".'],
+  ]);
+  const before = p(on(1, tracked("del", gone("never ")), move("moveFrom", "a", t("burns"))), t(" Lamps glow."), fn(1)) + p(t("Oil "), move("moveTo", "a", on(2, t("burns"))), t("."), fn(2));
+  expect(brief(make(draftWith(before, undefined, cite(1, 2))).shown)).toEqual([
+    ["FN 2 ATL: burns", "Cite?"],
+    ["FN 2 ATL: burns", 'In the article, this comment was on "~~never ~~==burns=="', 'Tracked changes deleted "never" and moved "burns" here.'],
+  ]);
+  const within = p(on(1, move("moveFrom", "a", t("often ")), t("Lamps glow "), move("moveTo", "a", t("often "))), t("now."), fn(1));
+  expect(brief(make(draftWith(within)).shown)[1]).toEqual(["FN 1 ATL: Lamps glow often", 'In the article, this comment was on "~~often ~~Lamps glow ==often=="', 'Tracked changes moved "often" within these words.']);
+});
+
+test("only a comment on the same words is taken for the copy of a moved one", () => {
+  const body = p(move("moveFrom", "a", on(1, t("Oil")), t(" and "), on(2, t("wick"))), t(" Lamps glow."), fn(1)) + p(move("moveTo", "a", t("Oil"), t(" and "), on(3, t("wick"))), t(" burn."), fn(2));
+  const { subDoc, shown } = make(draftWith(body, undefined, cite(1, 3)));
+  expect(brief(shown).filter(([, text]) => text === "Cite?")).toEqual([["FN 2 ATL: Oil", "Cite?"], ["FN 2 ATL: wick", "Cite?"]]);
+  expect(readSubDoc(subDoc).record.comments!.flatMap(({ articleIds }) => (articleIds ? [articleIds] : []))).toEqual([["10000001"], ["10000003", "10000002"]]);
+});
+
+test("a comment on a mark that was moved with its sentence is there once, without a warning", () => {
+  const footnotes = { 1: "See Oil 5.", 2: "Two.", 3: "See Oil 5." };
+  for (const [away, here] of [[(...xml: string[]) => move("moveFrom", "a", ...xml), (...xml: string[]) => move("moveTo", "a", ...xml)], [(...xml: string[]) => tracked("del", ...xml), (...xml: string[]) => tracked("ins", ...xml)]] as const) {
+    const body = p(away(t("Oil burns."), on(1, fn(1))), t(" Lamps glow."), fn(2)) + p(here(t("Oil burns."), on(2, fn(3))));
+    const { shown, warnings } = make(draftWith(body, footnotes, cite(1, 2)));
+    expect(brief(shown)).toEqual([["FN 2 ATL: Oil burns.", "Cite?"]]);
+    expect(warnings.join()).not.toContain("article comment");
+  }
+});
+
 test("a comment stays on the words that weren't moved, and follows words that were changed after the move", () => {
   const body =
     p(t("Lamps "), on(1, t("glow"), move("moveFrom", "a", t(" at night"))), t("."), fn(1), move("moveFrom", "bb", t(" It is "), on(2, t("very")), t(" dark."))) +
@@ -232,10 +282,16 @@ test("a commented range that starts or ends in a deleted row is on the words tha
   expect(warnings.join()).toContain("Editor A on “Gone”");
 });
 
-test("a comment on hidden text isn't put on other words", () => {
-  const { shown, warnings } = make(draftWith(p(t("Lamps "), on(1, "<w:r><w:rPr><w:vanish/></w:rPr><w:t>check this</w:t></w:r>"), t("glow."), fn(1))));
-  expect(shown).toEqual([]);
-  expect(warnings.join()).toContain("Editor A on “check this”");
+test("a comment on something the sub doc doesn't show is on the whole ATL or BTL", () => {
+  const hidden = "<w:r><w:rPr><w:vanish/></w:rPr><w:t>check this</w:t></w:r>";
+  const endnote = '<w:r><w:endnoteReference w:id="1"/></w:r>';
+  const floating = '<w:r><w:drawing><wp:anchor/></w:drawing></w:r>';
+  for (const unshown of [hidden, endnote, floating, customFn(9)]) {
+    const { shown, warnings } = make(draftWith(p(t("Oil."), fn(2), t(" Lamps "), on(1, unshown), t("glow."), fn(1), t(" Uncited."), on(2, unshown))));
+    expect(brief(shown)).toEqual([["FN 2 ATL: Lamps glow.", "Comment 1"]]);
+    expect(warnings.join()).toContain(`Editor A on ${unshown === hidden ? "“check this”" : "a place where the tool found no words"}`);
+  }
+  expect(brief(make(draftWith(p(t("Oil."), fn(1)), { 1: p(NOTE, t(" See "), on(1, hidden), t("Lamp 9.")) })).shown)).toEqual([["FN 1 BTL: See Lamp 9.", "Comment 1"]]);
 });
 
 test("symbols in a comment are kept", () => {
@@ -305,7 +361,7 @@ test("the lead is told about every comment that isn't on one ATL or BTL", () => 
   expect(shown).toEqual([]);
   expect(warnings).toContain(
     `6 article comments, counting replies, aren't ${NO_ROOM} Read them in the article: Editor 1 on “glow at”; Editor 2 on “town”; Editor 3 on “Nobody cites this.”; ` +
-      "Editor 4 on a place without words; Editor 5 on “Deleted.”.",
+      "Editor 4 on a place where the tool found no words; Editor 5 on “Deleted.”.",
   );
 });
 

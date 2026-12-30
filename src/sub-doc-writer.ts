@@ -4,7 +4,7 @@ import { version } from "../package.json";
 import { Bookmarks } from "./bookmarks";
 import { CarriedFile } from "./carried-file";
 import type { Previous } from "./carry-over";
-import { Comments } from "./comment-writer";
+import { WrittenComments } from "./comment-writer";
 import { addedRowsOf, NO_CONTENT, signOffsOf, type AddedRow, type Entry, type EntrySource, type PartOfBtl, type RowContent } from "./entry";
 import { BACK_TO_INDEX, DELETED, deletedPrompt, GAP, HEADING_GAP, headingParts, NAME_STYLE, NEW_PROOF, NO_PROOF, NOTES, PROMPTS, SIGN_OFF_HEADER, toolFields, UNPLACED, type ToolField } from "./entry-fields";
 import { slice, type FormattedText } from "./formatted-text";
@@ -137,7 +137,7 @@ interface Makers {
   controls: Controls;
   pictures: Pictures;
   bookmarks: Bookmarks;
-  comments: Comments;
+  comments: WrittenComments;
   /** There is nothing to carry over in round 1. */
   carried?: CarriedFile;
   entries: Entry[];
@@ -285,7 +285,7 @@ export function writeSubDoc(entries: Entry[], settings: SubDocSettings = {}, rou
   const bookmarks = new Bookmarks(entries);
   const controls = new Controls(bookmarks);
   const pictures = new Pictures();
-  const comments = new Comments(entries);
+  const comments = new WrittenComments(entries);
   const carried = previous && new CarriedFile(previous, bookmarks, controls.newId, styles, ROOT);
   const write = (some: Entry[]) => some.map((one) => entry(one, round, settings, { controls, pictures, bookmarks, comments, carried, entries })).join("");
   const section = ({ title, about }: { title: string; about: string }) => paragraph(run(title, {}), "Heading2") + paragraph(run(about, {}));
