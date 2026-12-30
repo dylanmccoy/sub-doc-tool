@@ -10,7 +10,16 @@ const EVERYTHING: Key = ({ btl, fullSentence, atl }) => JSON.stringify([btl, ful
 
 const hasWords = (text: string) => /\p{L}/u.test(text);
 /** "Id." and "See Doe, supra note 5" can be the text of any footnote. A full citation nearly always has a number. */
-const standsAlone = ({ btl }: Footnote) => /\d/.test(btl) && !PREVIOUS_SOURCE.test(btl) && !/\b(?:supra|infra)\b/i.test(btl) && mentionedFootnotes(btl).length === 0;
+const standsAlone = (btl: string) => /\d/.test(btl) && !PREVIOUS_SOURCE.test(btl) && !/\b(?:supra|infra)\b/i.test(btl) && mentionedFootnotes(btl).length === 0;
+
+/**
+ * Whether two BTLs have a whole citation in common, word for word, between semicolons. The sources aren't used, because BTLs that
+ * can't be cut up with certainty are a single one.
+ */
+function shareCitation(a: string, b: string): boolean {
+  const [some, others] = [a, b].map((btl) => btl.split(";").map((part) => part.trim().replace(/\.$/, ""))) as [string[], string[]];
+  return some.some((part) => wordCount(part) >= 4 && standsAlone(part) && others.includes(part));
+}
 
 export interface Matches {
   /** The place in the new round of each place in the previous one, for the footnotes that are certainly the same. */
@@ -22,15 +31,15 @@ export interface Matches {
 /** Finds the footnotes that are the same in both rounds, by their places in each. A wrong match is worse than a missed one. */
 export const matchFootnotes = (before: Footnote[], now: Footnote[]): Matches => new Matcher(before, now).run();
 
-/** How alike two footnotes are. Each part goes from 0 to 1. */
+/** How alike two footnotes are. Each part goes from 0 to 1, and their sum from 0 to 2. */
 interface Likeness {
   btl: number;
   /** The sentence and the ATL. Only the ATL tells footnotes in the same sentence apart. */
   text: number;
-  both: number;
+  sum: number;
 }
 
-/** Another footnote that is nearly as alike as this one makes a match uncertain. */
+/** Another footnote whose sum is within this of a pair's makes that pair uncertain. */
 const MARGIN = 0.3;
 /** Enough words for a sentence that is there once to be the same one, wherever it is now. */
 const LONG_SENTENCE = 5;
@@ -47,11 +56,11 @@ class Matcher {
   run(): Matches {
     // The surest comes first. Each match can make others sure, so it starts over after any that finds something.
     const rules = [
-      () => this.matchUnique(EVERYTHING, (footnote) => hasWords(footnote.fullSentence) || standsAlone(footnote)),
+      () => this.matchUnique(EVERYTHING, (footnote) => hasWords(footnote.fullSentence) || standsAlone(footnote.btl)),
       () => this.matchByPosition(),
       () => this.matchUnique(BTL_AND_SENTENCE, ({ fullSentence }) => hasWords(fullSentence)),
       // A mark that moved, unless its old or new sentence shows that another footnote was rewritten.
-      () => this.matchUnique(BTL, (footnote) => standsAlone(footnote) && !this.isRepeated(footnote), true),
+      () => this.matchUnique(BTL, (footnote) => standsAlone(footnote.btl) && !this.isRepeated(footnote), true),
       () => this.matchEdited(),
     ];
     while (rules.some((rule) => rule()));
@@ -123,18 +132,20 @@ class Matcher {
   private hasRival(b: number, n: number): boolean {
     const pair = this.likeness(b, n);
     // A footnote on exactly the same words can always be a rewritten one.
-    const isRival = (other: Likeness) => other.both > pair.both - MARGIN || (other.text === 1 && pair.text < 1);
+    const isRival = (other: Likeness) => other.sum > pair.sum - MARGIN || (other.text === 1 && pair.text < 1);
     return this.freeNow().some((other) => other !== n && isRival(this.likeness(b, other))) || this.freeBefore().some((other) => other !== b && isRival(this.likeness(other, n)));
   }
 
   /** Whether two footnotes would certainly be the same one if no other footnote were like either of them. */
   private isSureEdit(b: number, n: number): boolean {
-    const { btl, text, both } = this.likeness(b, n);
+    const { btl, text, sum } = this.likeness(b, n);
     const { fullSentence, btl: oldBtl } = this.before[b]!;
-    if (this.isInSamePlace(b, n)) return text === 1 || (btl === 1 && text >= 0.5) || (Math.min(btl, text) >= 0.5 && both >= 1.4 && sourceLikeness(oldBtl, this.now[n]!.btl) >= 0.6);
-    if (text === 1) return btl >= 0.5 || (wordCount(fullSentence) >= LONG_SENTENCE && this.isOnlyOneThere(b, n));
-    // "Id." or "See supra note 5" can be the text of any footnote.
-    return btl === 1 && text >= 0.8 && citesItself(oldBtl);
+    // "Id." and "See supra note 5" can be the text of any footnote, and "The court agreed." the sentence of any.
+    const namesSource = citesItself(oldBtl);
+    const hasSameNames = sourceLikeness(oldBtl, this.now[n]!.btl) >= 0.6;
+    if (this.isInSamePlace(b, n)) return text === 1 || (btl === 1 && text >= (namesSource ? 0.5 : 0.8)) || (Math.min(btl, text) >= 0.5 && sum >= 1.4 && hasSameNames);
+    if (text === 1) return (btl >= 0.5 && ((namesSource && hasSameNames) || shareCitation(oldBtl, this.now[n]!.btl))) || (wordCount(fullSentence) >= LONG_SENTENCE && this.isOnlyOneThere(b, n));
+    return namesSource && btl === 1 && text >= 0.8;
   }
 
   /** Whether the nearest footnotes with a match before these two match each other, and the nearest ones after them too. */
@@ -161,7 +172,7 @@ class Matcher {
     const btl = btlLikeness(before.btl, now.btl);
     const sentence = sentenceLikeness(before.fullSentence, now.fullSentence);
     const text = sentence && (sentence + sentenceLikeness(before.atl, now.atl)) / 2;
-    const likeness = { btl, text, both: btl + text };
+    const likeness = { btl, text, sum: btl + text };
     this.likenesses.set(`${b} ${n}`, likeness);
     return likeness;
   }
@@ -172,7 +183,7 @@ class Matcher {
     const pairs = this.freeBefore().flatMap((b) => now.map((n) => ({ b, n, ...this.likeness(b, n) })));
     const possible = new Map<number, number>();
     const used = new Set<number>();
-    for (const { b, n, btl, text } of pairs.sort((one, other) => other.both - one.both)) {
+    for (const { b, n, btl, text } of pairs.sort((one, other) => other.sum - one.sum)) {
       if (possible.has(b) || used.has(n)) continue;
       if (text < 0.5 && !(btl >= 0.6 && (citesItself(this.before[b]!.btl) || this.isInSamePlace(b, n)))) continue;
       possible.set(b, n);

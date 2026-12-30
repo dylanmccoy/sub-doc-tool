@@ -33,15 +33,16 @@ For the next round, the lead selects the current sub doc and a new draft, and ge
 the current one first. The new index and headings give each footnote a label, its old number if it changed, and a short reason:
 
 - **Unchanged** and **Renumbered**: the same text, on the same words of the same sentence.
-- **Changed**: the same text, but its sentence or ATL changed, a cross-reference or "Id." in it may point to something else now, or
-  it has something the tool can't compare, such as an equation or a picture.
+- **Changed**: the same footnote, but its BTL, sentence or ATL changed, a cross-reference or "Id." in it may point to something else
+  now, or it has something the tool can't compare, such as an equation or a picture. The reason says which.
 - **Minor**: only formatting changed.
 - **New**: no match in the previous round. Its sign-offs are blank.
 - **Deleted**: no match in the new draft. Its entry goes in a section at the end, and stays there in later rounds.
 
-The comparison uses the text stored in the previous sub doc, so typing over the visible text doesn't matter. Repeated footnotes
-such as "Id." are matched by their sentence and by the footnotes around them. When that isn't enough to be certain, they
-aren't matched. A Changed footnote asks again for each job that someone has
+The comparison uses the text stored in the previous sub doc, so typing over the visible text doesn't matter. An edited
+footnote is matched by its BTL, its sentence and ATL, and the footnotes around it. A new BTL on the same sentence is still the same
+footnote. Repeated ones such as "Id." are matched by their sentence and the footnotes around them. When that isn't enough to be
+certain, they aren't matched, and the reasons name the footnote that it may be. A Changed footnote asks again for each job that someone has
 already dated. Work counts as done when it has a name and nothing but a date, so "by Oct 15" still needs attention.
 
 Everything people added follows its source, as Word stored it: screenshots with their size and quality, notes, custom fields,
@@ -125,7 +126,8 @@ pwsh -File tests/worked-in/edit-in-word.ps1
 `tests/carry-over.spec.ts` checks that every image and note is still there two rounds later. It also does that for each sub doc
 in `private/worked-in/`, which Git ignores. Without any, those tests are skipped.
 
-`tests/fixtures/round-2-from-0.9.0.docx` is an invented sub doc from the version that left sourcing out.
+`tests/fixtures/round-2-from-0.9.0.docx` is an invented sub doc from the version that left sourcing out, and
+`round-2-from-0.10.0.docx` is one from the version that didn't recognize edited footnotes.
 
 ## Where things are
 

@@ -239,10 +239,7 @@ class BodyReader {
   private indexLines(): string[] {
     const entries = this.record.footnotes.map((footnote): Entry => {
       const [{ cc, qc } = { cc: [], qc: [] }] = footnote.sources;
-      const emptyRow = (signOffs: SignOff[] = []) => [{ signOffs, shown: [], content: NO_CONTENT }];
-      const oldAt = footnote.sources.findIndex(({ oldPart }) => oldPart);
-      const sources = footnote.sources.map((source, i) => ({ ...source, screenshots: undefined, ...(i === oldAt && { added: emptyRow(footnote.added?.oldSignOffs) }) }));
-      return { ...footnote, cc, qc, sources, added: footnote.added && emptyRow(footnote.added.signOffs) };
+      return { ...footnote, cc, qc, sources: footnote.sources.map((source) => ({ ...source, screenshots: undefined })), added: footnote.added && [{ signOffs: footnote.added.signOffs, shown: [], content: NO_CONTENT }] };
     });
     const xml = `<w:body xmlns:w="${W}">${writeIndex(entries, new Bookmarks(entries), this.record.round)}</w:body>`;
     return this.paragraphs(new DOMParser().parseFromString(xml, "text/xml").documentElement!).map(({ text }) => oneLine(text));

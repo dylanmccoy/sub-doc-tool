@@ -36,15 +36,17 @@ const COMMON = new Set(["see", "also", "but", "accord", "and", "the", "for", "su
 /** The same for only the words that can tell sources apart. It is 0 when there are none. */
 export const sourceLikeness = (a: string, b: string) => btlLikeness(tellingWords(a).join(" "), tellingWords(b).join(" "));
 
-/** Whether a BTL has nearly everything that it cited before. One word can be a signal, and a number a page. */
+/**
+ * Whether a BTL still has every word and number that it had before, whatever was added. Nothing less is certain: a name or a
+ * number can be all that tells two sources apart.
+ */
 export function stillCites(before: string, now: string): boolean {
-  const left = wordsOf(now);
-  const lost = wordsOf(numberless(before)).filter((word) => {
+  const left = wordsOf(numberless(now));
+  return wordsOf(numberless(before)).every((word) => {
     const at = left.indexOf(word);
     if (at >= 0) left.splice(at, 1);
-    return at < 0 && /\p{L}/u.test(word);
+    return at >= 0;
   });
-  return lost.length < 2 && btlLikeness(before, now) >= 0.5;
 }
 
 /** How much of two sentences is the same, from 0 to 1. Only words in the same order count. */

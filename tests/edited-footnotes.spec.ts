@@ -203,11 +203,19 @@ test("an uncertain match keeps the old sourcing under the deleted footnotes, and
   expect(readSubDoc(subDoc).outsideRows).toEqual([]);
 });
 
+test("the words that version 0.10.0 wrote aren't taken for something people typed", () => {
+  const before = readFileSync("tests/fixtures/round-2-from-0.10.0.docx");
+  const { rows, outsideRows } = readSubDoc(before);
+  expect([outsideRows, rows.flatMap(({ otherText }) => otherText)]).toEqual([[], []]);
+  expect(next(before, LAMPS, OILS, ICE).warnings).toEqual([]);
+});
+
 test("nobody is asked to check a part of the BTL that is gone", () => {
   let subDoc = editRow(round1(), 0, sign("Di Reed", "Oct 6, 2026"));
   for (let round = 2; round < 4; round++) {
     subDoc = next(subDoc, EDITED).subDoc;
     expect(readIndexTable(subDoc, "Needs attention this round").map((cells) => cells.slice(0, 2).join())).toEqual(["Unassigned,CC", "Unassigned,QC"]);
+    expect(readIndexTable(subDoc, "All footnotes")[0]!.slice(5)).toEqual([["Unassigned"], ["Unassigned"]]);
     expect(sourcesOf(subDoc, "FN 1").map(seen)[3]!.slice(1, 2)).toEqual(["1 CC Ana Lark, 1 QC Ben Moss"]);
     expect(readSubDoc(subDoc).outsideRows).toEqual([]);
   }
@@ -221,7 +229,7 @@ test("a copied entry keeps its rows when an old part above it was placed and del
     return xml.slice(0, end) + type("Notes", "Ask Bo")(copy) + xml.slice(end);
   });
   const { subDoc } = next(copied, EDITED, OILS, ICE);
-  expect(readWords(subDoc).join("\n")).toContain("Ask Bo");
+  expect(sourcesOf(subDoc, "FN 1").map(({ fields }) => fields.Notes!.join())).toContain("Ask Bo");
   expect(findDamage(subDoc)).toEqual([]);
 });
 

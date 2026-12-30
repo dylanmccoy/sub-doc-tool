@@ -1,5 +1,6 @@
 import { mentionedFootnotes, mentionedNeighbors } from "./cross-references";
 import type { Footnote } from "./draft-reader";
+import { DELETED } from "./entry-fields";
 import { sameFormats } from "./formatted-text";
 import type { Change } from "./labels";
 import { stillCites } from "./likeness";
@@ -42,7 +43,7 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
       if (previous !== undefined) return { previous, change: changes.describe(previous, n) };
       const maybe = possiblePreviousOf.get(n);
       if (maybe !== undefined) {
-        const reason = `Added, moved or edited in ${current}. It may be old footnote ${before[maybe]!.number}, under “Deleted footnotes”`;
+        const reason = `Added, moved or edited in ${current}. It may be old footnote ${before[maybe]!.number}, under “${DELETED.title}”`;
         return { possible: maybe, change: { label: "New", reason } };
       }
       const reason = {
@@ -102,20 +103,20 @@ class Differences {
   }
 
   /** Whether two footnotes are the same one, and it still has the source that a reference to it can mean. */
-  private isSame = (b: number, n: number) => this.matches.get(b) === n && (this.before[b]!.btl === this.now[n]!.btl || stillCites(this.before[b]!.btl, this.now[n]!.btl));
+  private isSameTarget = (b: number, n: number) => this.matches.get(b) === n && (this.before[b]!.btl === this.now[n]!.btl || stillCites(this.before[b]!.btl, this.now[n]!.btl));
 
   /** Whether a number belongs to the same footnote in both rounds, or to none. */
   private isSameNote(number: number): boolean {
     const [b, ...moreBefore] = this.before.flatMap((one, i) => (one.number === number ? [i] : []));
     const [n, ...moreNow] = this.now.flatMap((one, i) => (one.number === number ? [i] : []));
     if (moreBefore.length + moreNow.length > 0) return false;
-    return b === undefined ? n === undefined : n !== undefined && this.isSame(b, n);
+    return b === undefined ? n === undefined : n !== undefined && this.isSameTarget(b, n);
   }
 
   /** Whether the footnote so many steps from a matched one is the same in both rounds, or there is none in either. */
   private isSameNeighbor(b: number, n: number, steps: number): boolean {
     const isInBoth = this.before[b + steps] !== undefined && this.now[n + steps] !== undefined;
-    return isInBoth ? this.isSame(b + steps, n + steps) : this.before[b + steps] === this.now[n + steps];
+    return isInBoth ? this.isSameTarget(b + steps, n + steps) : this.before[b + steps] === this.now[n + steps];
   }
 
   describe(b: number, n: number): Change {

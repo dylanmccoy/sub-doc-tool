@@ -1,13 +1,13 @@
 import { compare } from "./comparer";
 import type { Footnote } from "./draft-reader";
 import { hasSourcing, NO_CONTENT, type AddedRow, type Entry, type EntrySource, type RowContent } from "./entry";
-import { EARLIER_PROOF, EDITED_PROOF, headingParts, NEW_PROOF, NO_PROOF } from "./entry-fields";
+import { EARLIER_PROOF, EDITED_PROOF, headingParts, NEW_PROOF, NO_PROOF, oldPartName } from "./entry-fields";
 import { CarryOver, type Previous } from "./carry-over";
 import { addMarks, type Mark } from "./marks";
 import { slice, type FormattedText } from "./formatted-text";
 import { isDeleted, type Change } from "./labels";
 import { footnoteId, sourceId } from "./markers";
-import type { RecordedFootnote, RecordedSource, SubDocRecord } from "./record";
+import { currentSources, type RecordedFootnote, type RecordedSource, type SubDocRecord } from "./record";
 import { isWorkedOn, JOBS, toSignOff, type SignOff } from "./sign-offs";
 import type { SubDoc } from "./sub-doc-reader";
 
@@ -20,7 +20,7 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
   const { record } = subDoc;
   const round = record.round + 1;
   const before = record.footnotes.filter((one) => !isDeleted(one));
-  const { footnotes: compared, deleted } = compare(before.map((one) => ({ ...one, sources: one.sources.filter(({ oldPart }) => !oldPart) })), footnotes, record.round);
+  const { footnotes: compared, deleted } = compare(before.map((one) => ({ ...one, sources: currentSources(one.sources) })), footnotes, record.round);
   const carryOver = new CarryOver(subDoc);
   const newIds = idsAfter(record);
 
@@ -29,7 +29,7 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
     ...signOffs,
     ...(isChanged ? JOBS.filter((job) => isWorkedOn(signOffs, job)) : []).flatMap((job) => toSignOff(round, job, [])),
   ];
-  const changedSources = new Set(compared.flatMap(({ change, previous }) => (previous !== undefined && change.label === "Changed" ? before[previous]!.sources.filter(({ oldPart }) => !oldPart).map(({ id }) => id) : [])));
+  const changedSources = new Set(compared.flatMap(({ change, previous }) => (previous !== undefined && change.label === "Changed" ? currentSources(before[previous]!.sources).map(({ id }) => id) : [])));
   /** A row that was copied to another entry can be for that one, or still for the footnote whose text it shows. */
   const carryRows = (rows: AddedRow[], isEntryChanged: boolean) =>
     rows.map((row) => ({ ...row, signOffs: askAgain(row.signOffs, isEntryChanged || row.shown.some(({ sourceId }) => changedSources.has(sourceId))) }));
@@ -50,7 +50,7 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
     });
   /** Gives a BTL that changed new rows, and keeps the old ones that have anything in them. */
   const replace = (old: RecordedSource[], { btl, formats, sources: now }: Footnote): EntrySource[] => {
-    const replaced = old.filter(({ oldPart }) => !oldPart).map((source) => ({ source, ...carryOver.contentOf(source) }));
+    const replaced = currentSources(old).map((source) => ({ source, ...carryOver.contentOf(source) }));
     // Work that nobody has started moves to the new rows, if everyone who has it has it for the whole footnote.
     const moved = JOBS.filter((job) => {
       const [first, ...others] = replaced.map(({ signOffs }) => JSON.stringify(signOffs.filter((one) => one.job === job)));
@@ -66,7 +66,7 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
         id,
         text,
         formats,
-        oldPart: `Old BTL part ${i + 1} of ${replaced.length}, round ${record.round}`,
+        oldPart: oldPartName(i + 1, replaced.length, record.round),
         signOffs: signOffs.filter(({ job }) => !moved.includes(job)),
         content: { ...content, marks: [...content.marks.filter(({ field }) => field !== "BTL"), ...marksInPart(marks.filter((mark) => !fits(mark)), parts, i)] },
         added: carryRows(added, false),
@@ -80,7 +80,7 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
   };
   const carryAll = (sources: RecordedSource[], texts: FormattedText[], isChanged: boolean): EntrySource[] => {
     const old = carryOld(sources);
-    const current = sources.filter(({ oldPart }) => !oldPart).map((source, i) => carry(source, texts[i]!, isChanged));
+    const current = currentSources(sources).map((source, i) => carry(source, texts[i]!, isChanged));
     // Nothing is left to look at once someone placed all of it.
     if (!old.some(hasSourcing)) for (const { content } of current) if (content?.prompt === EDITED_PROOF) content.prompt = NO_PROOF;
     return [...current, ...old];
@@ -142,7 +142,7 @@ function marksInPart(marks: Mark[], parts: string[], i: number): Mark[] {
 /** Cuts a BTL where the previous round did, so that every row keeps its source. The words are the same in both. */
 function divideLike(sources: RecordedSource[], btl: FormattedText): FormattedText[] {
   let at = 0;
-  return sources.filter(({ oldPart }) => !oldPart).map(({ text }) => slice(btl, at, (at += text.length)));
+  return currentSources(sources).map(({ text }) => slice(btl, at, (at += text.length)));
 }
 
 /** Makes IDs that no footnote or source has had in any round. The record keeps the deleted ones, so none is used again. */

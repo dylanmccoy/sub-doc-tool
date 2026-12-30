@@ -4,6 +4,7 @@ import { addedRowsOf, atlOrWhyNot, signOffsOf, type Entry } from "./entry";
 import { NAME_STYLE } from "./entry-fields";
 import { isDeleted, LABEL_COLORS } from "./labels";
 import { cell, formattedRuns, inches, labelRun, paragraph, run, styledRun, table } from "./markup";
+import { currentSources } from "./record";
 import { isDone, namesIn } from "./sign-offs";
 
 const about = (round: number) =>
@@ -45,17 +46,16 @@ function indexTable(columns: { name: string; width: number }[], rows: { content:
 
 const linkedNumber = (entry: Entry, bookmarks: Bookmarks) => bookmarks.linkToEntry(entry, styledRun(String(entry.number), "Hyperlink"));
 
-const allSignOffs = (entry: Entry, round: number, sources = entry.sources) => [
-  ...sources.flatMap((source) => signOffsOf(entry, source, round)),
-  ...addedRowsOf({ added: entry.added, sources }).flatMap(({ signOffs }) => signOffs),
-];
-/** The new rows ask for the work again, so nobody has to do it for an old part of the BTL. */
-const currentSignOffs = (entry: Entry, round: number) => allSignOffs(entry, round, entry.sources.filter(({ oldPart }) => !oldPart));
+/** Without the ones for old parts of the BTL. The new rows ask for that work again, so nobody has to do it there. */
+const allSignOffs = (entry: Entry, round: number) => {
+  const sources = currentSources(entry.sources);
+  return [...sources.flatMap((source) => signOffsOf(entry, source, round)), ...addedRowsOf({ added: entry.added, sources }).flatMap(({ signOffs }) => signOffs)];
+};
 
 function needsAttention(entries: Entry[], bookmarks: Bookmarks, round: number): string {
   const groups = new Map<string, { person: string; job: Job; entries: Set<Entry> }>();
   for (const entry of entries.filter((one) => !isDeleted(one))) {
-    for (const { name: person, job } of currentSignOffs(entry, round).filter((one) => !isDone(one))) {
+    for (const { name: person, job } of allSignOffs(entry, round).filter((one) => !isDone(one))) {
       const key = `${job} ${person}`;
       const group = groups.get(key) ?? { person, job, entries: new Set() };
       group.entries.add(entry);

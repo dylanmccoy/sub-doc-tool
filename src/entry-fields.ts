@@ -1,7 +1,7 @@
 import { atlOrWhyNot } from "./entry";
 import { lines, trim, type FormattedText } from "./formatted-text";
 import { isDeleted } from "./labels";
-import type { RecordedFootnote, RecordedSource } from "./record";
+import { currentSources, type RecordedFootnote, type RecordedSource } from "./record";
 
 /** What the tool writes in a source's row. The reader uses the same words to tell them from what people add. */
 
@@ -79,6 +79,10 @@ export const BACK_TO_INDEX = "Back to index";
 /** A footnote's name in its entry. A deleted one can have the same number as another footnote has now. */
 const nameOf = (footnote: Pick<RecordedFootnote, "number" | "change">) => `${isDeleted(footnote) ? "Old FN" : "FN"} ${footnote.number}`;
 
+/** The name of a part of a BTL that changed after a round. */
+export const oldPartName = (part: number, partCount: number, round: number) => `${OLD_PART} ${part} of ${partCount}, round ${round}`;
+export const OLD_PART = "Old BTL part";
+
 /** The name of the ATL in each of its rows. */
 export const atlName = (footnote: Pick<RecordedFootnote, "number" | "change">) => `${nameOf(footnote)} ATL`;
 
@@ -103,7 +107,7 @@ export interface ToolField {
 export function toolFields(footnote: Omit<RecordedFootnote, "id" | "sources" | "added">, sources: (FormattedText & Pick<RecordedSource, "oldPart">)[], index: number, showFullSentence: boolean): ToolField[] {
   const { atl, fullSentence, btl, formats } = footnote;
   const { oldPart } = sources[index]!;
-  const partCount = sources.filter((source) => !source.oldPart).length;
+  const partCount = currentSources(sources).length;
   const orWhyNot = (content: FormattedText) => (content.text ? content : { text: "(This footnote has no visible text.)", formats: [] });
   return [
     // The number is on every row, because a tall screenshot can push a row to a page without the heading.

@@ -12,7 +12,7 @@ import { isDeleted, LABEL_COLORS } from "./labels";
 import { addMarks } from "./marks";
 import { headingBookmark, markerNames, type SourceIds } from "./markers";
 import { cell, escape, inches, labelRun, paragraph, run, styledRun, table } from "./markup";
-import { newRecord, RECORD_NAMESPACE, recordToXml, type RecordedFootnote, type RecordedSource } from "./record";
+import { currentSources, newRecord, RECORD_NAMESPACE, recordToXml, type RecordedFootnote, type RecordedSource } from "./record";
 import { fingerprint, type Screenshot } from "./screenshots";
 import { DONE, isDone, NOT_DONE, namesIn, type SignOff } from "./sign-offs";
 import { W } from "./word-file";
@@ -262,9 +262,8 @@ const sourceRecord = ({ cc, qc }: Entry, { id, oldPart, text, formats, signOffs,
 const footnoteRecord = (entry: Entry): RecordedFootnote => {
   const { id, number, atl, fullSentence, btl, formats, change, sources, screenshotsAround = [] } = entry;
   const rows = addedRowsOf(entry);
-  const below = addedRowsOf({ sources: sources.filter(({ oldPart }) => oldPart) });
-  const signOffsIn = (some: AddedRow[]) => some.flatMap(({ signOffs }) => signOffs);
-  const added = { signOffs: signOffsIn(rows.filter((row) => !below.includes(row))), ...(below.length > 0 && { oldSignOffs: signOffsIn(below) }), screenshots: [...rows.flatMap(({ content }) => content.screenshots), ...screenshotsAround] };
+  const currentRows = addedRowsOf({ added: entry.added, sources: currentSources(sources) });
+  const added = { signOffs: currentRows.flatMap(({ signOffs }) => signOffs), screenshots: [...rows.flatMap(({ content }) => content.screenshots), ...screenshotsAround] };
   return {
     id,
     number,
@@ -274,7 +273,7 @@ const footnoteRecord = (entry: Entry): RecordedFootnote => {
     formats,
     ...(change && { change }),
     sources: sources.map((source) => sourceRecord(entry, source)),
-    ...(rows.length + screenshotsAround.length > 0 && { added }),
+    ...(added.signOffs.length + added.screenshots.length > 0 && { added }),
   };
 };
 

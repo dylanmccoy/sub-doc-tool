@@ -30,8 +30,8 @@ export interface RecordedFootnote extends Omit<Footnote, "sources"> {
   /** What this round's heading says about it. Round 1 has none. */
   change?: Change;
   sources: RecordedSource[];
-  /** The sign-offs and the fingerprints of the screenshots that the tool put in its entry outside the rows of its sources. */
-  added?: { signOffs: SignOff[]; /** The ones below an old part of the BTL. */ oldSignOffs?: SignOff[]; screenshots: string[] };
+  /** The sign-offs and the fingerprints of the screenshots that the tool put in its entry outside the rows of its sources. The sign-offs below an old part aren't here. */
+  added?: { signOffs: SignOff[]; screenshots: string[] };
 }
 
 export interface RecordedSource extends FormattedText {
@@ -59,6 +59,9 @@ export const newRecord = (content: Omit<SubDocRecord, "format" | "toolVersion">)
   toolVersion: version,
   ...content,
 });
+
+/** The sources that the BTL has now, without its old parts. */
+export const currentSources = <T extends Pick<RecordedSource, "oldPart">>(sources: T[]): T[] => sources.filter(({ oldPart }) => !oldPart);
 
 /** Reads what recordToXml wrote. The lead sees the message if it can't be used. */
 export function readRecord(json: string): SubDocRecord {

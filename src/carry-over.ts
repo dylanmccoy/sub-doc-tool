@@ -4,7 +4,7 @@ import { cutWords, explain, isBlank, trimWords, wordsOf } from "./edit-paragraph
 import { NO_CONTENT, type AddedRow, type Entry, type EntrySource, type PartOfBtl } from "./entry";
 import { BACK_TO_INDEX, HEADING_GAP, headingParts, MISSING_PROOF, NOTES } from "./entry-fields";
 import { NONE } from "./index-page";
-import type { RecordedFootnote, RecordedSource } from "./record";
+import { currentSources, type RecordedFootnote, type RecordedSource } from "./record";
 import { JOBS, toSignOff } from "./sign-offs";
 import { takeContent, trimBlanks } from "./sourcing";
 import { DRAWING, type Content, type StoredRow, type SubDoc } from "./sub-doc-reader";
@@ -122,7 +122,7 @@ export class CarryOver {
     const own = new Set(withSources.length > 0 || !footnoteId ? withSources : tables.slice(0, 1));
 
     let current = footnoteId;
-    let sourceAbove = isCopy ? this.subDoc.record.footnotes.find(({ id }) => id === footnoteId)?.sources.filter(({ oldPart }) => !oldPart).at(-1)?.id : undefined;
+    let sourceAbove = isCopy ? currentSources(this.subDoc.record.footnotes.find(({ id }) => id === footnoteId)?.sources ?? []).at(-1)?.id : undefined;
     let isBelow = isCopy ?? false;
     if (start && added.has(start)) this.place([this.headingWords(start)], current, isBelow, [start]);
     for (const block of blocks) {
