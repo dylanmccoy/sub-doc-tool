@@ -68,7 +68,10 @@ export function readRecord(json: string): SubDocRecord | undefined {
       `This sub doc was made with a newer version of the tool (${record.toolVersion}). Use that version or a later one.`,
     );
   }
-  const isWhole = Array.isArray(record.footnotes) && record.footnotes.every((one) => one?.id && one.formats && Array.isArray(one.sources));
+  const isSource = (one?: Partial<RecordedSource>) => one?.id && typeof one.text === "string" && [one.formats, one.cc, one.qc, one.screenshots].every(Array.isArray);
+  const isFootnote = (one?: Partial<RecordedFootnote>) =>
+    one?.id && typeof one.atl === "string" && typeof one.btl === "string" && one.formats && Array.isArray(one.sources) && one.sources.every(isSource);
+  const isWhole = Array.isArray(record.footnotes) && record.footnotes.every(isFootnote);
   return isWhole && Array.isArray(record.settings?.customFields) && typeof record.round === "number" ? (record as SubDocRecord) : undefined;
 }
 

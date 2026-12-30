@@ -6,7 +6,7 @@ import { isBlank } from "./edit-paragraph";
 import { NO_CONTENT, type Entry } from "./entry";
 import { atlName, BACK_TO_INDEX, EARLIER_WORDS, HEADING_GAP, headingParts, NAME_STYLE, NOTES, plainLines, PROMPTS, PROOF_PROMPTS, SECTIONS, SIGN_OFF_HEADER, toolFields, UNPLACED, type ToolField } from "./entry-fields";
 import type { FormattedText } from "./formatted-text";
-import { writeIndex } from "./index-page";
+import { ROUND_SHOWN, writeIndex } from "./index-page";
 import { LeadError } from "./lead-error";
 import { readHeadingBookmark, readMarkerName, type SourceIds } from "./markers";
 import { isGone, readParagraphs, type Paragraph } from "./paragraphs";
@@ -129,7 +129,7 @@ function looksLikeSubDoc(body: Element): boolean {
 /** The round and the custom fields, as far as the pages still show them. */
 function guessRecord(body: Element): SubDocRecord {
   const paragraphs = elements(body, "p");
-  const shown = paragraphs.map((p) => /It shows round (\d+) as it was/.exec(p.textContent ?? "")?.[1]).find(Boolean);
+  const shown = paragraphs.map((p) => ROUND_SHOWN.exec(p.textContent ?? "")?.[1]).find(Boolean);
   const inSignOffs = elements(body, "tr").flatMap((line) => {
     const [round, job] = childElements(line).filter((el) => isW(el, "tc")).map((cell) => cell.textContent?.trim() ?? "");
     return /^(?:CC|QC)$/i.test(job ?? "") && /^\d+$/.test(round!) ? [Number(round)] : [];

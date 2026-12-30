@@ -92,6 +92,8 @@ const WARNINGS = {
   text: /^Someone changed the ATL, BTL or other text from the draft in these entries: (.*?)\. That/,
   dates: /^These sign-offs have a date but count as unfinished: (.*)\. They are kept as they are\.$/,
   signOffTables: /^Rows in these entries have more than one table of sign-offs: (.*?)\. The new/,
+  restored: /^Lines in the sign-offs of these sources are gone\. (.*)\. The new/,
+  lostSignOffs: /^These sign-offs were in rows that someone added, and are gone\. (.*)\. They won't/,
   signOffs: /^The tool wasn't certain about every sign-off .* out of date: (.*)\.$/,
   unplaced: /^The tool can't tell where some things belong\. (They)/,
   lost: /^The information that this tool stores in a sub doc is (missing or damaged)/,
@@ -204,7 +206,7 @@ const CASES: Record<string, Case> = {
   "an entry was deleted": { edit: (xml) => xml.replace(entryOf(xml, "FN 2"), ""), told: { entries: "FN 2", screenshots: "FN 2" }, entries: { "FN 1": ["note 1", "note 2"], "FN 2": [""] } },
   "two entries were merged into one table row": {
     edit: steps(editRows(([a, b, c, ...rest]) => [a!, b!.replace(/<\/w:tc><\/w:tr>$/, () => `${[...c!.matchAll(/<w:tc><w:tcPr>.*?<\/w:tcPr>(.*?)<\/w:tc>(?=<w:tc><w:tcPr><w:tcW w:w="11952"|<\/w:tr>$)/gs)].map(([, blocks]) => blocks).join("")}</w:tc></w:tr>`), "", ...rest]), without("FN 2")),
-    told: { headings: "FN 2", unclear: "FN 1 (BTL part 2 of 2), FN 2" },
+    told: { headings: "FN 2", unclear: "FN 1 (BTL part 2 of 2), FN 2 (now in FN 1)" },
   },
   "a row was deleted": { edit: nth(1, () => ""), told: { missing: "FN 1 (BTL part 2 of 2)", screenshots: "FN 1 (BTL part 2 of 2)" }, entries: { "FN 1": ["note 1", ""] } },
   "the left side of a row was emptied": { edit: nth(3, clear("Extra")), told: { unclear: "FN 3" }, entries: { "FN 3": ["Extra", ""] } },
@@ -217,7 +219,7 @@ const CASES: Record<string, Case> = {
   },
   "a row was copied to another entry, and the original deleted": {
     edit: editRows(([a, b, c, ...rest]) => ["", b!, c! + withoutBookmarks(a!), ...rest]),
-    told: { unclear: "FN 1 (BTL part 1 of 2)" },
+    told: { unclear: "FN 1 (BTL part 1 of 2) (now in FN 2)" },
     entries: { "FN 1": ["", "note 2"], "FN 2": ["note 3", "note 1"] },
   },
   "a row was moved to another entry": { edit: editRows(([a, b, c, ...rest]) => [b! + c!, "", a!, ...rest]), told: { moved: "FN 2, FN 1" }, entries: { "FN 1": ["note 1", "note 2"], "FN 2": ["note 3"] } },
@@ -229,10 +231,10 @@ const CASES: Record<string, Case> = {
   },
   "the right side of a row was deleted": { edit: nth(2, (row) => row.replace(/<w:tc><w:tcPr>(?:(?!<w:tcPr>).)*<\/w:tc><\/w:tr>$/s, "</w:tr>")), told: { screenshots: "FN 2" }, entries: { "FN 2": ["note 3"] } },
   "both sides of a row were joined": { edit: nth(2, (row) => row.replace(/<\/w:tc><w:tc><w:tcPr>(?:(?!<w:tcPr>).)*?<\/w:tcPr>(?=(?:(?!<w:tcPr>).)*$)/s, "")), told: {}, entries: { "FN 2": ["note 3"] } },
-  "a table of sign-offs was deleted": { edit: nth(2, (row) => row.replace(SIGN_OFFS, "")), told: { signOffs: "FN 2" } },
-  "a finished sign-off was deleted": { edit: nth(2, (row) => row.replace(/<w:tr>(?:(?!<w:tr>).)*?>QC<.*?<\/w:tr>/s, "")), told: { signOffs: "FN 2" } },
+  "a table of sign-offs was deleted": { edit: nth(2, (row) => row.replace(SIGN_OFFS, "")), told: { restored: "FN 2: CC of round 1 by Cy Fenn and QC of round 1 by Cy Fenn" } },
+  "a finished sign-off was deleted": { edit: nth(2, (row) => row.replace(/<w:tr>(?:(?!<w:tr>).)*?>QC<.*?<\/w:tr>/s, "")), told: { restored: "FN 2: QC of round 1 by Cy Fenn" } },
   "the names of the sign-offs' columns were deleted": { edit: nth(2, (row) => row.replace(/<w:tr>(?:(?!<w:tr>).)*?>Round<.*?<\/w:tr>/s, "")), told: {} },
-  "a column of the sign-offs was deleted": { edit: nth(2, (row) => row.replace(SIGN_OFFS, (table) => table.replace(/<w:tr><w:tc>.*?<\/w:tc>/gs, "<w:tr>"))), told: { signOffs: "FN 2" } },
+  "a column of the sign-offs was deleted": { edit: nth(2, (row) => row.replace(SIGN_OFFS, (table) => table.replace(/<w:tr><w:tc>.*?<\/w:tc>/gs, "<w:tr>"))), told: { restored: "FN 2: CC of round 1 by Cy Fenn and QC of round 1 by Cy Fenn" } },
   "the sign-offs were copied in their row": { edit: nth(2, (row) => row.replace(SIGN_OFFS, (table) => table + p() + table)), told: { signOffTables: "FN 2" } },
   "the sign-offs were copied to another row": {
     edit: editRows((rows) => rows.map((row, i) => (i === 3 ? row.replace(SIGN_OFFS, (table) => table + p() + SIGN_OFFS.exec(rows[2]!)![0]) : row))),
@@ -244,7 +246,7 @@ const CASES: Record<string, Case> = {
       const table = SIGN_OFFS.exec(row)![0];
       return xml.replace(row, () => row.replace(table, "")).replace(headingOf(xml, "FN 3"), (one) => p() + table + one);
     },
-    told: { signOffs: "FN 2" },
+    told: { restored: "FN 2: CC of round 1 by Cy Fenn and QC of round 1 by Cy Fenn" },
   },
   "the title above the deleted footnotes is gone": { edit: (xml) => xml.replace(headingOf(xml, "Deleted footnotes"), ""), told: {}, entries: { "FN 4": ["note 6"], "Old FN 4": ["note 5"] } },
 };
@@ -291,6 +293,8 @@ test.describe("a sub doc whose hidden record is missing or damaged can still sta
     "it was cut short": () => editPart(WORKED, RECORD, (xml) => xml.replace(/"footnotes".*(?=<)/, "")),
     "it isn't a record": () => editPart(WORKED, RECORD, (xml) => xml.replace(/\{.*\}/, "[]")),
     "a part of it is missing": () => editPart(WORKED, RECORD, (xml) => xml.replace(/"sources":/, '"gone":')),
+    "a source has lost its ID": () => editPart(WORKED, RECORD, (xml) => xml.replace(/("sources":\[\{(?:(?!\}).)*?)"id":"s1",?/, "$1")),
+    "a source has lost its text": () => editPart(WORKED, RECORD, (xml) => xml.replace(/("sources":\[\{(?:(?!\}).)*?)"text":/, '$1"gone":')),
     "it can't be read as XML": () => editPart(WORKED, RECORD, (xml) => xml.replace("</record>", "")),
   };
   for (const [name, make] of Object.entries(files)) {
@@ -411,6 +415,57 @@ test("words in the index are kept when its last table was joined to the first en
   expect(readWords(subDoc).join()).toContain("Ask Cy");
   expect(missing(seen(joined), seen(subDoc))).toEqual([]);
   expect(notesOf(subDoc, "FN 1")).toEqual(["note 1", "note 2"]);
+});
+
+test("a line that is gone from the sign-offs comes back as it was, and the lead is told which", () => {
+  const LINE = (round: number, job: string, more = "") => new RegExp(`<w:tr>(?:(?!<w:tr>).)*?>${round}<(?:(?!<w:tr>).)*?>${job}<(?:(?!<w:tr>).)*?${more}(?:(?!<w:tr>).)*?</w:tr>`, "s");
+  const drop = (...lines: RegExp[]) => nth(2, (row) => lines.reduce((left, line) => { expect(left).toMatch(line); return left.replace(line, ""); }, row));
+  const signOffsOf = (subDoc: Uint8Array) => readBack(subDoc).find(({ heading }) => heading.startsWith("FN 2"))!.sources[0]!.signOffs.map(({ round, job, who, date }) => [round, job, who, date].join());
+  const BEN = "Cy Fenn,Oct 3, 2026";
+  const DONE_1 = [`1,CC,${BEN}`, `1,QC,${BEN}`];
+  const BLANK = `${NOBODY},[pick a date]`;
+
+  // The sentence changed, so round 3 asks for both again.
+  const { subDoc: third } = createSubDoc({ draft: draftOf(LAMPS, "Oils burn! | Moss, Tar 7 (1805).", WAX, TAR), previousSubDoc: WORKED });
+  const changed = readBack(third).find(({ heading }) => heading.startsWith("FN 2"))!;
+  expect(changed.heading).toContain("Changed");
+  expect(signOffsOf(third)).toEqual([...DONE_1, `3,CC,${BLANK}`, `3,QC,${BLANK}`]);
+  const same = [LAMPS, "Oils burn! | Moss, Tar 7 (1805).", WAX, TAR];
+  const signed = editEntries(third, nth(2, (row) => row.replace(LINE(3, "CC"), (line) => sign("Di Reed", "Oct 9, 2026")(line))));
+  for (const [from, lines, expected, names] of [
+    [third, [LINE(3, "CC")], [...DONE_1, `3,QC,${BLANK}`, `3,CC,${BLANK}`], "CC of round 3 by nobody yet"],
+    [third, [LINE(3, "CC"), LINE(3, "QC")], [...DONE_1, `3,CC,${BLANK}`, `3,QC,${BLANK}`], "CC of round 3 by nobody yet and QC of round 3 by nobody yet"],
+    [signed, [LINE(3, "CC")], [...DONE_1, `3,QC,${BLANK}`, `3,CC,${BLANK}`], "CC of round 3 by nobody yet"],
+    [third, [LINE(1, "QC")], [`1,QC,${BEN}`, `1,CC,${BEN}`, `3,CC,${BLANK}`, `3,QC,${BLANK}`], "QC of round 1 by Cy Fenn"],
+  ] as const) {
+    const { subDoc, warnings } = next(editEntries(from, drop(...lines)), ...same);
+    expect(told(warnings)).toMatchObject({ restored: `FN 2: ${names}` });
+    expect(signOffsOf(subDoc)).toEqual(expected);
+    expect(readIndexTable(subDoc, "Needs attention this round").flatMap(([who]) => who)).toContain("Unassigned");
+  }
+});
+
+test("one of two people's lines that is gone comes back, and someone who takes over a line replaces its name", () => {
+  const first = createSubDoc({ draft: draftOf(OILS, WAX), cc: [{ person: "Ana Lark", footnotes: "1-2" }, { person: "Ben Moss", footnotes: "1-2" }] }).subDoc;
+  const names = (subDoc: Uint8Array) => readBack(subDoc)[0]!.sources[0]!.signOffs.map(({ job, who }) => `${job} ${who}`);
+  expect(names(first)).toEqual(["CC Ana Lark", "CC Ben Moss", `QC ${NOBODY}`]);
+  const gone = next(editEntries(first, nth(0, (row) => row.replace(/<w:tr>(?:(?!<w:tr>).)*?>Ben Moss<.*?<\/w:tr>/s, ""))), OILS, WAX, ICE);
+  expect(told(gone.warnings)).toEqual({ restored: "FN 1: CC of round 1 by Ben Moss" });
+  expect(names(gone.subDoc).sort()).toEqual(["CC Ana Lark", "CC Ben Moss", `QC ${NOBODY}`]);
+  const taken = next(editEntries(first, nth(0, (row) => row.replace(">Ben Moss<", ">Cy Fenn<"))), OILS, WAX, ICE);
+  expect(taken.warnings).toEqual([]);
+  expect(names(taken.subDoc)).toEqual(["CC Ana Lark", "CC Cy Fenn", `QC ${NOBODY}`]);
+});
+
+test("the lead is told which sign-offs are gone with a row that someone added", () => {
+  const added = (row: string) => row + withoutBookmarks(row).replace(/<w:tag [^>]*>/, "").replaceAll("Di Reed", "Flo Hart");
+  const copied = (row: string) => row + withoutBookmarks(row);
+  const drop = (xml: string) => xml.replace(rowsOf(xml)[4]!, "");
+  const withAdded = next(editEntries(WORKED, nth(3, added)), ...DRAFTS[0]!).subDoc;
+  expect(told(next(editEntries(withAdded, drop), ...DRAFTS[1]!).warnings)).toMatchObject({ lostSignOffs: "FN 3: CC of round 1 by Flo Hart and QC of round 1 by Flo Hart" });
+  // The original of a copy still has them.
+  const withCopy = next(editEntries(WORKED, nth(3, copied)), ...DRAFTS[0]!).subDoc;
+  expect(told(next(editEntries(withCopy, drop), ...DRAFTS[1]!).warnings)).toEqual({ screenshots: "FN 3" });
 });
 
 test("a sub doc from a newer version of the tool gives a clear warning", () => {

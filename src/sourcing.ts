@@ -129,12 +129,14 @@ const pasteInSignOffs = (table: Element, oddLines: Element[]): Element[] =>
       return copy;
     });
 
-/** The links that people put on the tool's words. The tool's own go to the index and the entries. */
-const peoplesLinks = (paragraph: Element) =>
-  elements(paragraph, "hyperlink").filter((link) => {
-    const anchor = attr(link, "anchor");
-    return !anchor || (anchor !== INDEX && !ENTRY_BOOKMARK.test(anchor));
-  });
+/** The tool's own links go to the index and the entries. */
+export function isToolLink(link: Element): boolean {
+  const anchor = attr(link, "anchor") ?? "";
+  return anchor === INDEX || ENTRY_BOOKMARK.test(anchor);
+}
+
+/** The links that people put on the tool's words. */
+const peoplesLinks = (paragraph: Element) => elements(paragraph, "hyperlink").filter((link) => !isToolLink(link));
 
 /** What fits in the right side of a row, unless someone changed its width. Word counts 1440 to the inch. */
 const RIGHT_SIDE_WIDTH = 11700;

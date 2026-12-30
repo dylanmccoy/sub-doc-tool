@@ -80,6 +80,13 @@ export function headingParts(footnote: Pick<RecordedFootnote, "number" | "change
   return [`${nameOf(footnote)}${previousNumber === number ? "" : ` (was ${previousNumber})`}`, label, reason];
 }
 
+/** What the lead knows a source by, such as "FN 4 (BTL part 1 of 2)". */
+export function sourceName(footnote: Pick<RecordedFootnote, "change" | "number" | "sources">, at: number): string {
+  const [name] = headingParts(footnote);
+  const { length } = footnote.sources;
+  return length > 1 ? `${name} (BTL part ${at + 1} of ${length})` : name;
+}
+
 /** The name of the entry in a heading, such as "FN 4 (was 3)", also when someone changed its spaces. */
 export const nameInHeading = (heading: string) => /^(?:Old )?FN \d+(?: \(was \d+\))?(?=\s|$)/.exec(heading)?.[0] ?? heading.split(HEADING_GAP)[0]!;
 

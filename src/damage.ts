@@ -1,11 +1,11 @@
-import { headingParts } from "./entry-fields";
+import { headingParts, sourceName } from "./entry-fields";
 import { isDeleted } from "./labels";
 import { isFromNewerVersion } from "./record";
 import { whyNotDone } from "./sign-offs";
 import type { SubDoc, SubDocRow } from "./sub-doc-reader";
 
 /** What is wrong with a sub doc, each with the names of the entries where it is. */
-export type Damage = Partial<Record<"entries" | "headings" | "missingRows" | "unclearRows" | "unplacedRows" | "movedRows" | "copies" | "edits", string[]>>;
+export type Damage = Partial<Record<"entries" | "headings" | "missingRows" | "unclearRows" | "unplacedRows" | "movedRows" | "copies" | "edits" | "restored" | "lostSignOffs", string[]>>;
 
 /** Names each entry once. */
 export function addDamage(damage: Damage, kind: keyof Damage, name: string): void {
@@ -26,7 +26,7 @@ export function describeDamage(subDoc: SubDoc, damage: Damage, nameOf: (row: Sub
     messages.push(
       "The information that this tool stores in a sub doc is missing or damaged, so it can't match anything to the new draft. If you have an " +
         "earlier copy of this round, use that one. Without it, every footnote is labeled Unsure, with blank sign-offs, and everything from the " +
-        `current sub doc goes under “Unplaced” at the end. The new one is round ${round + 1}, because this one looks like round ${round}.`,
+        `current sub doc goes under “Unplaced” at the end. Full sentences are shown, even if you had turned them off. The new one is round ${round + 1}, because this one looks like round ${round}.`,
     );
   }
   if (isFromNewerVersion(record)) {
@@ -46,6 +46,8 @@ export function describeDamage(subDoc: SubDoc, damage: Damage, nameOf: (row: Sub
   say(damage.copies, (names) => `Someone copied these entries: ${names}. The rows of the copy are below the entry's own rows.`);
   say(missingScreenshots(subDoc), (names) => `Screenshots that were in the sub doc at the start of round ${round} are missing or were replaced: ${names}. Look for them in an earlier sub doc.`);
   say(damage.edits, (names) => `Someone changed the ATL, BTL or other text from the draft in these entries: ${names}. That doesn't affect the comparison. The new sub doc shows the draft's text, with anything they typed below it.`);
+  say(damage.restored, (names) => `Lines in the sign-offs of these sources are gone. ${names}. The new sub doc has them again, as they were at the start of round ${round}.`);
+  say(damage.lostSignOffs, (names) => `These sign-offs were in rows that someone added, and are gone. ${names}. They won't be in the new sub doc.`);
   say(datesToCheck(subDoc, nameOf), (names) => `These sign-offs have a date but count as unfinished: ${names}. They are kept as they are.`);
   say(doubledSignOffs(subDoc, nameOf), (names) => `Rows in these entries have more than one table of sign-offs: ${names}. The new sub doc has them in one table. Check that each one belongs there.`);
   return messages;
@@ -60,7 +62,7 @@ function missingScreenshots({ record, rows, outsideRows }: SubDoc): string[] {
     const name = headingParts(footnote)[0];
     const { sources, added } = footnote;
     return [
-      ...sources.map(({ id, screenshots }, i) => ({ name: sources.length > 1 ? `${name} (BTL part ${i + 1} of ${sources.length})` : name, screenshots, own: rows.find(({ markers }) => markers.some((one) => one.sourceId === id && !one.isCopy)) })),
+      ...sources.map(({ id, screenshots }, i) => ({ name: sourceName(footnote, i), screenshots, own: rows.find(({ markers }) => markers.some((one) => one.sourceId === id && !one.isCopy)) })),
       { name, screenshots: added?.screenshots ?? [], own: undefined },
     ];
   });
