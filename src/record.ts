@@ -3,6 +3,7 @@ import type { Footnote } from "./draft-reader";
 import type { FormattedText } from "./formatted-text";
 import type { Change } from "./labels";
 import { LeadError } from "./lead-error";
+import type { Span } from "./sentences";
 import type { SignOff } from "./sign-offs";
 import type { NewComment } from "./sub-doc-comments";
 
@@ -47,8 +48,8 @@ export interface RecordedComment {
   date?: string;
   dateUtc?: string;
   text?: string;
-  /** It has symbols, which can become other characters in the sub doc. */
-  hasSymbols?: true;
+  /** Where its text has symbols, which can become other characters in the sub doc. */
+  symbols?: Span[];
   /** The ID here of the article comment that it is below, for a reply, or beside, for a note of the tool's. Versions before 0.18.0 left this out. */
   about?: string;
   /** Tells it from others that look the same when the draft has no IDs. Versions before 0.18.0 left it out. */

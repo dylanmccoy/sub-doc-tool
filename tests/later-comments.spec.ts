@@ -130,6 +130,12 @@ test("times are compared in UTC, because Word in a browser can write the local o
   file.copy(file.find("tr", "FN 1 ATL", "FN 1"));
   const saved = file.save((name, xml) => (name === "word/comments.xml" ? xml.replaceAll('"2026-01-05T10:00:00Z"', '"2026-01-05T15:00:00.000"') : xml));
   expect(brief(next(saved, withUtc(DRAFT, "2026-01-05T10:00:00Z", "2026-01-05T15:00:00Z")).subDoc)).toEqual(["FN 1 ATL: glow | Editor A: Why?"]);
+  // Another program may leave out IDs and dateUtc, and put the UTC time in w:date.
+  const answered = sayIn(one, { text: "Because", replyTo: "Why?" });
+  const withoutIdsOrUtc = editPart(editPart(pasted, "word/commentsIds.xml", (xml) => xml.replace(/<w16cid:commentId .*?\/>/g, "")), "word/comments.xml", (xml) => xml.replace('"2026-01-05T10:00:00Z"', '"2026-01-05T15:00:00Z"'));
+  const mixed = next(answered, withoutIdsOrUtc).subDoc;
+  expect(listed(mixed)).toEqual(NONE_NEW(1));
+  expect(brief(mixed)).toEqual(["FN 1 ATL: glow | Editor A: Why?", "FN 1 ATL: -> Ana Lark: Because"]);
 });
 
 test("comments never change a label", () => {
@@ -206,11 +212,13 @@ test.describe("a comment that someone starts in the sub doc", () => {
     }
   });
 
-  test("goes on the whole ATL when its words changed", () => {
+  test("goes on the whole ATL when its words changed, and keeps only one explanation", () => {
     const said = sayIn(one, { text: "Hm", on: "burns", after: "FN 2 ATL" });
     const draft = draftWith(LAMPS + p(t("Oil often smokes."), fn(2)) + WAX, NOTES, WHY);
     const { subDoc } = next(said, draft);
     expect(ofPeople(subDoc)).toEqual(["FN 2 ATL: Oil often smokes. | Ana Lark: Hm", "FN 2 ATL: -> sub-doc-tool: In round 1, this sub doc comment was on “burns”."]);
+    const third = draftWith(LAMPS + p(t("Water flows."), fn(2)) + WAX, NOTES, WHY);
+    expect(ofPeople(next(subDoc, third).subDoc)).toEqual(["FN 2 ATL: Water flows. | Ana Lark: Hm", "FN 2 ATL: -> sub-doc-tool: In round 1, this sub doc comment was on “burns”."]);
     stays(subDoc, draft);
   });
 
@@ -462,11 +470,53 @@ test.describe("an answer in the sub doc to an article comment", () => {
     stays(subDoc, accepted);
   });
 
-  test("an article comment that someone edited in the sub doc is there both ways", () => {
+  test("keeps both of two identical answers when the note beside a comment goes away", () => {
+    const [draft, accepted] = [draftWith(p(on(1, tracked("del", gone("Dim ")), t("lamps")), t(" glow."), fn(1)), NOTES, WHY), draftWith(p(on(1, t("lamps")), t(" glow."), fn(1)), NOTES, WHY)];
+    const file = new CommentedFile(createSubDoc({ draft }).subDoc);
+    const [commentMark, noteMark] = Array.from(file.document.getElementsByTagNameNS("*", "commentReference"));
+    const at = { date: "2026-02-01T09:00:00Z", dateUtc: "2026-02-01T14:00:00Z" };
+    file.answer(commentMark!, { text: "Done", ...at });
+    file.answer(noteMark!, { text: "Done", ...at });
+    const { subDoc } = next(file.save(), accepted);
+    expect(brief(subDoc)).toEqual([
+      "FN 1 ATL: lamps | Editor A: Why?",
+      "FN 1 ATL: -> Ana Lark: Done",
+      "FN 1 ATL: -> sub-doc-tool: In round 1, someone answered this tool's note beside this comment, which then said: / sub-doc-tool: In the article, this comment was on \"Dim lamps\" / Tracked changes deleted \"Dim\".",
+      "FN 1 ATL: -> Ana Lark: Done",
+    ]);
+    stays(subDoc, accepted);
+  });
+
+  test("words typed into a tool's note are kept in a reply", () => {
+    const [draft, accepted] = [draftWith(p(on(1, tracked("del", gone("Dim ")), t("lamps")), t(" glow."), fn(1)), NOTES, WHY), draftWith(p(on(1, t("lamps")), t(" glow."), fn(1)), NOTES, WHY)];
+    const typed = editPart(createSubDoc({ draft }).subDoc, "word/comments.xml", (xml) => xml.replace(/(sub-doc-tool.*?<w:t[^>]*>)/s, "$1Page 12 is wrong. "));
+    const same = next(typed, draft).subDoc;
+    expect(brief(same)).toEqual([
+      "FN 1 ATL: lamps | Editor A: Why?",
+      "FN 1 ATL: lamps | sub-doc-tool: In the article, this comment was on \"~~Dim ~~lamps\" / Tracked changes deleted \"Dim\".",
+      "FN 1 ATL: -> sub-doc-tool: Edited in the sub doc in round 1: Page 12 is wrong. In the article, this comment was on \"~~Dim ~~lamps\" / Tracked changes deleted \"Dim\".",
+    ]);
+    stays(same, draft);
+    expect(brief(next(typed, accepted).subDoc)).toEqual([
+      "FN 1 ATL: lamps | Editor A: Why?",
+      "FN 1 ATL: -> sub-doc-tool: In round 1, someone edited this tool's note beside this comment, which then said: / sub-doc-tool: In the article, this comment was on \"Dim lamps\" / Tracked changes deleted \"Dim\".",
+      "FN 1 ATL: -> sub-doc-tool: Edited in the sub doc in round 1: Page 12 is wrong. In the article, this comment was on \"~~Dim ~~lamps\" / Tracked changes deleted \"Dim\".",
+    ]);
+  });
+
+  test("an article comment that someone edited in the sub doc is there both ways, also with a symbol", () => {
     const edited = editPart(one, "word/comments.xml", (xml) => xml.replace(">Why?<", ">Why now?<"));
     const { subDoc } = next(edited);
     expect(brief(subDoc)).toEqual(["FN 1 ATL: glow | Editor A: Why?", "FN 1 ATL: -> Editor A: Edited in the sub doc in round 1: Why now?"]);
     stays(subDoc);
+    // A symbol can change to another character without being an edit, but changed words are kept.
+    const withSym = editPart(DRAFT, "word/comments.xml", (xml) => xml.replace(">Why?<", '>Why </w:t></w:r><w:r><w:sym w:font="Wingdings" w:char="F0E0"/></w:r><w:r><w:t xml:space="preserve">?<'));
+    const symMade = createSubDoc({ draft: withSym }).subDoc;
+    expect(strFromU8(unzipSync(symMade)["word/comments.xml"]!)).toContain("<w:sym");
+    const swapped = editPart(symMade, "word/comments.xml", (xml) => xml.replace(/<w:sym [^>]*\/>/, '<w:t xml:space="preserve">→</w:t>'));
+    expect(readShownComments(next(swapped, withSym).subDoc)).toHaveLength(1);
+    const symEdited = editPart(symMade, "word/comments.xml", (xml) => xml.replace(">Why <", ">Why not <"));
+    expect(readShownComments(next(symEdited, withSym).subDoc).map(({ text }) => text.join(""))).toEqual(["Why ?", "Edited in the sub doc in round 1: Why not ?"]);
   });
 });
 

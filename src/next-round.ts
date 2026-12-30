@@ -142,7 +142,7 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
     ...deletedEarlier,
   ];
   const placed = placeAll(entries, otherComments);
-  if (subDoc.isRecordLost) carryOver.leaveOutArticleComments(placed);
+  carryOver.sortCommentsBy(placed);
   const { comments } = carryOver.previous;
   const found = matchComments(comments, placed);
   placeAnswers(comments, found, record);

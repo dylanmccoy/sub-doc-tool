@@ -7,7 +7,7 @@ import { slice } from "./formatted-text";
 import { escape, formattedRuns, run } from "./markup";
 import type { CarriedComment, CommentedPlace, RecordedComment } from "./record";
 import type { Span } from "./sentences";
-import { explanation, normalId, placeIn, shorten, shownWithoutSentence, type StartedThread, type SubDocComments, textOf } from "./sub-doc-comments";
+import { explanation, normalId, placeIn, shorten, shownWithoutSentence, type StartedThread, type SubDocComments, symbolsIn, textOf } from "./sub-doc-comments";
 import { RELATIONSHIPS, W } from "./word-file";
 import { cutsWord } from "./words";
 
@@ -94,8 +94,10 @@ export class WrittenComments {
     if (!started || !this.waiting.delete(id)) return undefined;
     const [first, ...replies] = started.thread;
     const isOnOther = isMoved(started.words);
+    // Where the tool put it after that says nothing more.
+    const isNoted = replies.some(({ author, paragraphs }) => author === TOOL_AUTHOR && /^In round \d+, this sub doc comment was /.test(textOf(paragraphs)));
     const top = this.add(first, undefined, undefined, isOnOther ? undefined : started.words);
-    const note = !started.isExplained && isOnOther ? [{ ...this.wasOn(started), isResolved: first.isResolved }] : [];
+    const note = !started.isExplained && isOnOther && !isNoted ? [{ ...this.wasOn(started), isResolved: first.isResolved }] : [];
     return rangeOf([top, ...[...replies, ...note].map((reply) => this.add(reply, undefined, top.paraId))]);
   }
 
@@ -150,7 +152,6 @@ export class WrittenComments {
     const one: Written = { id, paraId: hex(0x20000000 + id), durableId: own, parent, comment };
     this.written.push(one);
     const { author, date, dateUtc, paragraphs } = comment;
-    const hasSymbols = paragraphs.some(({ symbols }) => symbols.length > 0);
     const looks = { author, ...(date && { date }), ...(dateUtc && { dateUtc }), text: textOf(paragraphs) };
     if (source) {
       this.record.push({
@@ -158,7 +159,7 @@ export class WrittenComments {
         ...source,
         ...(source.from === "article" && { articleIds: comment.durableIds, number: this.numberOf(comment) }),
         ...looks,
-        ...(hasSymbols && { hasSymbols }),
+        ...symbolsIn(paragraphs),
       });
     } else this.carried.push({ id: own, ...looks, ...(words && { words }) });
     return one;

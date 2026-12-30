@@ -137,9 +137,11 @@ export class CarryOver {
     }
   }
 
-  /** Without the record, only the new draft shows which comments came from the article. */
-  leaveOutArticleComments(placed: PlacedComment[]): void {
-    this.previous.comments = { ...this.subDoc.stored.commentsByDraft(placed), entryOf: new Map() };
+  /** Without the record, only the new draft shows which comments came from the article. It also says more about the ones that an older version recorded. */
+  sortCommentsBy(placed: PlacedComment[]): void {
+    const { isOlder, entryOf } = this.previous.comments;
+    if (!isOlder && !this.subDoc.isRecordLost) return;
+    this.previous.comments = { ...this.subDoc.stored.commentsByDraft({ placed, entryOf }), entryOf: this.subDoc.isRecordLost ? new Map() : entryOf };
   }
 
   private findDamage(): void {

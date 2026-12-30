@@ -16,7 +16,8 @@ import { newRecord, readRecord, RECORD_NAMESPACE, type SubDocRecord } from "./re
 import { fingerprint } from "./screenshots";
 import { DONE, isDone, NOT_COUNTED, NOT_DONE, STRUCK_OUT, UPDATED, writtenSignOffs, type SignOff } from "./sign-offs";
 import { Styles } from "./styles";
-import { commentMarks, readCommentedWords, sortByDraft, sortComments, type Commented, type PlacedComment, type SubDocComments } from "./sub-doc-comments";
+import type { NewDraft } from "./older-comments";
+import { commentMarks, readCommentedWords, sortByDraft, sortComments, type Commented, type SubDocComments } from "./sub-doc-comments";
 import { attr, childElements, damaged, elements, findW, isW, valOf, W, WordFile } from "./word-file";
 import { cutsWord, findWords } from "./words";
 
@@ -44,8 +45,8 @@ export interface Stored {
   added: Map<Element, Content>;
   /** What people wrote in comments. */
   comments: SubDocComments;
-  /** The same without the record, going by the article comments of the new draft. */
-  commentsByDraft: (placed: PlacedComment[]) => SubDocComments;
+  /** The same, when only the article comments of the new draft can show what an older version didn't record, or what is lost. */
+  commentsByDraft: (now: NewDraft) => SubDocComments;
   /** The rows that were inside another row. They are below it now. */
   nestedRows: Element[];
   /** The sign-offs in tables that people moved out of the rows. */
@@ -118,7 +119,7 @@ export function readSubDoc(bytes: Uint8Array): SubDoc {
     );
   }
   const record = stored ?? guessRecord(body);
-  return { record, isRecordLost: !stored, ...new BodyReader(file, record, commented).read(body) };
+  return { record, isRecordLost: !stored, ...new BodyReader(file, record, !stored, commented).read(body) };
 }
 
 /** Accepts every tracked change. A comment on words that someone deleted still says something, so its mark stays where they were. */
@@ -262,11 +263,11 @@ class BodyReader {
   private readonly comments: SubDocComments;
   private readonly commentsByDraft: Stored["commentsByDraft"];
 
-  constructor(private readonly file: WordFile, private readonly record: SubDocRecord, commented: Commented) {
+  constructor(private readonly file: WordFile, private readonly record: SubDocRecord, isRecordLost: boolean, commented: Commented) {
     this.styles = new Styles(file.related("styles"), true);
     const threads = readThreads(file, this.styles);
     this.comments = sortComments(threads, record, commented);
-    this.commentsByDraft = (placed) => sortByDraft(threads, placed, record.round, commented);
+    this.commentsByDraft = (now) => (isRecordLost ? sortByDraft(threads, now.placed, record.round, commented) : sortComments(threads, record, commented, now));
     this.headings = new Map(record.footnotes.map((one) => [one.id, headingParts(one).filter(Boolean).join(HEADING_GAP)]));
     this.headingBookmarks = new Map(
       elements(file.document, "bookmarkStart").flatMap((el) => {
