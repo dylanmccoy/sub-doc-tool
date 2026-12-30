@@ -5,7 +5,7 @@ import { strFromU8, unzipSync } from "fflate";
 const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
 export interface ShownComment {
-  /** The heading it is under, such as "FN 1", and the name of the field it is in, such as "ATL". */
+  /** The heading it is under, such as "FN 1", and the name of the field it is in, such as "ATL". A part without entries has no fields. */
   entry: string;
   field: string;
   /** The words it is on. */
@@ -21,6 +21,16 @@ export interface ShownComment {
   durableId: string;
   /** Addresses that it links to. */
   links: string[];
+}
+
+/** The lines in a part of the sub doc without entries, below its title. */
+export function readLinesUnder(subDoc: Uint8Array, title: string): string[] {
+  const document = new DOMParser().parseFromString(strFromU8(unzipSync(subDoc)["word/document.xml"]!), "text/xml").documentElement!;
+  const lines = all(document, "p").map((p) => ({ isHeading: all(p, "pStyle").some((style) => get(style, "val") === "Heading2"), text: all(p, "t").map((t) => t.textContent).join("") }));
+  const start = lines.findIndex(({ isHeading, text }) => isHeading && text === title);
+  if (start < 0) return [];
+  const end = lines.findIndex(({ isHeading }, i) => i > start && isHeading);
+  return lines.slice(start + 1, end < 0 ? undefined : end).map(({ text }) => text);
 }
 
 const all = (node: Element, name: string) => Array.from(node.getElementsByTagNameNS("*", name));
@@ -44,7 +54,7 @@ export function readShownComments(subDoc: Uint8Array): ShownComment[] {
     const id = get(el, "id");
     if (el.localName === "p") {
       const text = all(el, "t").map((t) => t.textContent).join("");
-      if (all(el, "pStyle").some((style) => get(style, "val") === "Heading2")) entry = /^(?:Old )?FN \d+/.exec(text)?.[0] ?? "";
+      if (all(el, "pStyle").some((style) => get(style, "val") === "Heading2")) [entry, field] = [/^(?:Old )?FN \d+/.exec(text)?.[0] ?? text, ""];
       const label = all(el, "r").find((run) => get(all(run, "rStyle")[0], "val") === "FieldLabel");
       if (label) field = all(label, "t").map((t) => t.textContent).join("").replace(/^(?:Old )?FN \d+ /, "");
       isNewLine = true;

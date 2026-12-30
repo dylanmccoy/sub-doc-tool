@@ -332,11 +332,12 @@ test.describe("the instruction inside a field is not the article's text", () => 
   });
 });
 
-test("article comments are read with the footnote they are on, and one that isn't on an ATL or BTL is a warning", () => {
+test("article comments are read with the footnote they are on, and one that isn't tied to a footnote is read on its own", () => {
   const body = p(t("Lamps "), commentStart(1), t("glow"), commentEnd(1), t(" at night."), fn(1)) + p(commentStart(2), t("Uncited."), commentEnd(2));
   const comment = { author: "Editor A", date: "2026-01-05T10:00:00Z", resolved: false };
   const comments = [{ ...comment, id: 1, durableId: "10000001", text: "Why?" }, { ...comment, id: 2, durableId: "10000002", text: "Cite?" }];
-  const { footnotes, warnings } = readDraft(addComments(buildDraft({ body, footnotes: { 1: "One." } }), comments));
+  const { footnotes, otherComments, warnings } = readDraft(addComments(buildDraft({ body, footnotes: { 1: "One." } }), comments));
   expect(footnotes[0]!.comments).toMatchObject([{ on: "ATL", start: 6, end: 10, thread: [{ durableIds: ["10000001"], author: "Editor A", paragraphs: [{ text: "Why?" }] }] }]);
-  expect(warnings).toEqual([expect.stringContaining("1 article comment isn't in the sub doc")]);
+  expect(otherComments).toMatchObject([{ thread: [{ durableIds: ["10000002"] }] }]);
+  expect(warnings).toEqual([expect.stringContaining("1 article comment isn't tied to a footnote")]);
 });

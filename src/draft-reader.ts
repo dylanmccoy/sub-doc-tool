@@ -1,9 +1,10 @@
 import type { Document, Element } from "@xmldom/xmldom";
 import { readThreads } from "./article-comments";
-import { placeComments, type CitedParagraph, type NoteText, type PlacedThread, type UnplacedThread } from "./comment-places";
+import { placeComments, type CitedParagraph, type NoteText, type OtherThread, type PlacedThread } from "./comment-places";
+import { OTHER_COMMENTS } from "./entry-fields";
 import { LeadError } from "./lead-error";
 import { joinLines, slice, trim, type FormatSpan, type FormattedText } from "./formatted-text";
-import { hasTrackedChanges, readParagraphs, type Paragraph } from "./paragraphs";
+import { hasTrackedChanges, readParagraphs, readTextBoxes, type Paragraph } from "./paragraphs";
 import { attachedText } from "./sentences";
 import { splitSources } from "./sources";
 import { Styles } from "./styles";
@@ -21,12 +22,14 @@ export interface Footnote {
   formats: Record<"atl" | "fullSentence" | "btl", FormatSpan[]>;
   /** The BTL cut into the sources it cites. There is always at least one. Put back together, they are exactly the BTL. */
   sources: FormattedText[];
-  /** The article comments on its ATL or BTL. */
+  /** The article comments on its BTL, its mark or its sentence. */
   comments?: PlacedThread[];
 }
 
 export interface Draft {
   footnotes: Footnote[];
+  /** The article comments that aren't on any of those, in the order of the article, and then those in footnotes, text boxes and endnotes. */
+  otherComments: OtherThread[];
   warnings: string[];
 }
 
@@ -56,7 +59,7 @@ export function readDraft(bytes: Uint8Array): Draft {
       customMarks += marks.length - inParagraph.length;
       const onOneLine = { text: paragraph.text.replaceAll("\n", " "), formats: paragraph.formats };
       const attached = attachedText(onOneLine.text, inParagraph.map((mark) => mark.offset));
-      cited.push({ paragraph, atls: attached.map(({ atl }) => ({ footnote: count++, atl })) });
+      cited.push({ paragraph, cited: attached.map(({ atl, fullSentence }) => ({ footnote: count++, atl, sentence: fullSentence })) });
       return inParagraph.map(({ id }, i) => {
         const { atl, fullSentence } = attached[i]!;
         return { id, atl: slice(onOneLine, atl.start, atl.end), fullSentence: slice(onOneLine, fullSentence.start, fullSentence.end) };
@@ -70,7 +73,7 @@ export function readDraft(bytes: Uint8Array): Draft {
       if (!stored) throw damaged();
       const note = readParagraphs(stored, styles);
       lookForWarnings(note);
-      noteParagraphs.set(id, { id, paragraphs: note, footnote: footnotes.length });
+      noteParagraphs.set(id, { id, kind: "footnote", paragraphs: note, footnote: footnotes.length });
       const btl = trim(joinLines(note));
       footnotes.push({
         number: firstNumber + i,
@@ -92,8 +95,15 @@ export function readDraft(bytes: Uint8Array): Draft {
   }
 
   // A comment can also be on a footnote that isn't in the sub doc, such as a deleted one.
-  for (const [id, stored] of notes) if (!noteParagraphs.has(id)) noteParagraphs.set(id, { id: id ?? "", paragraphs: readParagraphs(stored, styles) });
-  const { placed, unplaced } = placeComments(readThreads(file, styles), cited, [...noteParagraphs.values()]);
+  for (const [id, stored] of notes) if (!noteParagraphs.has(id)) noteParagraphs.set(id, { id: id ?? "", kind: "footnote", paragraphs: readParagraphs(stored, styles) });
+  // The sub doc has nothing from text boxes and endnotes, but a comment can be on their words.
+  const endnotesPart = file.related("endnotes");
+  const boxes = [file.document, notesPart, endnotesPart].flatMap((part) => (part ? readTextBoxes(part, styles) : []));
+  const outside = [
+    ...boxes.map((paragraphs, i): NoteText => ({ id: `text box ${i}`, kind: "text box", paragraphs })),
+    ...(endnotesPart ? elements(endnotesPart, "endnote") : []).map((el, i): NoteText => ({ id: `endnote ${i}`, kind: "endnote", paragraphs: readParagraphs(el, styles) })),
+  ];
+  const { placed, others } = placeComments(readThreads(file, styles), cited, [...noteParagraphs.values(), ...outside]);
   for (const [i, comments] of placed) footnotes[i]!.comments = comments;
 
   const warnings: string[] = [];
@@ -111,20 +121,14 @@ export function readDraft(bytes: Uint8Array): Draft {
   if (hasEndnotes) {
     warnings.push("This draft also has endnotes. They are not in the sub doc.");
   }
-  if (unplaced.length > 0) warnings.push(aboutUnplaced(unplaced));
-  return { footnotes, warnings };
+  if (others.length > 0) warnings.push(aboutOthers(others));
+  return { footnotes, otherComments: others, warnings };
 }
 
-function aboutUnplaced(unplaced: UnplacedThread[]): string {
-  const count = unplaced.reduce((total, { thread }) => total + thread.length, 0);
-  const each = unplaced.map(({ thread: [{ author }], words }) => {
-    const quote = words.length > 60 ? `${words.slice(0, 60).trimEnd()}…` : words;
-    return `${author || "someone"} on ${quote ? `“${quote}”` : "a place where the tool found no words"}`;
-  });
-  return (
-    `${count === 1 ? "1 article comment isn't" : `${count} article comments, counting replies, aren't`} in the sub doc, because this version of the ` +
-    `tool can only copy a comment on the ATL or BTL of one footnote. Read ${count === 1 ? "it" : "them"} in the article: ${each.join("; ")}.`
-  );
+function aboutOthers(others: OtherThread[]): string {
+  const count = others.reduce((total, { thread }) => total + thread.length, 0);
+  const [comments, them] = count === 1 ? ["1 article comment isn't", "It is"] : [`${count} article comments, counting replies, aren't`, "They are"];
+  return `${comments} tied to a footnote in the sub doc. ${them} under “${OTHER_COMMENTS.title}” near the end of it.`;
 }
 
 function whyNoFootnotes(hasCustomMarks: boolean, hasEndnotes: boolean, allDeleted: boolean): string {
