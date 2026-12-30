@@ -1,7 +1,7 @@
 import { compare } from "./comparer";
 import type { Draft, Footnote } from "./draft-reader";
 import { hasSourcing, NO_CONTENT, type AddedRow, type CommentPlace, type Entry, type EntrySource, type RowContent } from "./entry";
-import { EARLIER_PROOF, EDITED_PROOF, headingParts, NEW_PROOF, NO_PROOF, oldPartName } from "./entry-fields";
+import { EARLIER_PROOF, EDITED_PROOF, headingParts, LOST_PROOF, NEW_PROOF, NO_PROOF, oldPartName } from "./entry-fields";
 import { CarryOver, type Previous } from "./carry-over";
 import { addMarks, type Mark } from "./marks";
 import { slice, type FormattedText } from "./formatted-text";
@@ -9,7 +9,7 @@ import { isDeleted, type Change } from "./labels";
 import { footnoteId, sourceId } from "./markers";
 import { currentSources, type RecordedFootnote, type RecordedSource, type SubDocRecord } from "./record";
 import { isWorkedOn, JOBS, toSignOff, type SignOff } from "./sign-offs";
-import { findNewComments, matchComments, placeAnswers, type NewComment } from "./sub-doc-comments";
+import { findNewComments, matchComments, placeAll, placeAnswers, type NewComment } from "./sub-doc-comments";
 import type { SubDoc } from "./sub-doc-reader";
 
 export interface NextRound {
@@ -17,6 +17,7 @@ export interface NextRound {
   deletedEarlier: number;
   round: number;
   warnings: string[];
+  previousWarnings: string[];
   previous: Previous;
   /** Nothing if the previous sub doc doesn't say which article comments it had. */
   newComments?: NewComment[];
@@ -53,7 +54,7 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
   /** The sourcing for old parts of the BTL is for nobody to check again, and it is gone once someone placed all of it. */
   const carryOld = (sources: RecordedSource[]): EntrySource[] =>
     sources.flatMap((source) => {
-      if (!source.oldPart || !(carryOver.hasRow(source.id) || carryOver.isUsed(source.id))) return [];
+      if (!source.oldPart || !(carryOver.keepsRow(source.id) || carryOver.isUsed(source.id))) return [];
       const { signOffs, content, added } = carryOver.contentOf(source);
       const { id, oldPart, text, formats } = source;
       const old = { id, oldPart, text, formats, signOffs, content, added: carryRows(added, false) };
@@ -87,7 +88,7 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
       }))
       .filter(isNeeded);
     const earlier = carryOld(old);
-    const pointer = [EARLIER_PROOF, NEW_PROOF].find((words) => replaced.some(({ content }) => content.prompt === words));
+    const pointer = [LOST_PROOF, EARLIER_PROOF, NEW_PROOF].find((words) => replaced.some(({ content }) => content.prompt === words));
     const prompt = [...toPlace, ...earlier].some(hasSourcing) ? EDITED_PROOF : (pointer ?? NO_PROOF);
     const rows = now.map((text, i) => {
       const id = newIds.source();
@@ -121,7 +122,11 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
     const { change, previous, citesAnother } = compared[i]!;
     const people = { cc: [], qc: [] };
     if (previous === undefined) {
-      const sources = footnote.sources.map((source) => ({ ...source, id: newIds.source() }));
+      const sources = footnote.sources.map((source) => ({ ...source, id: newIds.source(), ...(subDoc.isRecordLost && { content: { ...NO_CONTENT, prompt: LOST_PROOF } }) }));
+      if (subDoc.isRecordLost) {
+        const reason = `The tool couldn't read what round ${record.round} had, so it can't tell if this is new or changed`;
+        return { ...footnote, id: newIds.footnote(), change: { label: "Unsure", reason }, ...people, sources };
+      }
       return { ...footnote, id: newIds.footnote(), change, ...people, sources };
     }
     const old = before[previous]!;
@@ -136,8 +141,10 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
     ...deleted.map(({ previous, change }) => carryDeleted(before[previous]!, change)),
     ...deletedEarlier,
   ];
+  const placed = placeAll(entries, otherComments);
+  if (subDoc.isRecordLost) carryOver.leaveOutArticleComments(placed);
   const { comments } = carryOver.previous;
-  const found = matchComments(comments, entries, otherComments);
+  const found = matchComments(comments, placed);
   placeAnswers(comments, found, record);
   const toPlace = current.filter(({ sources }) => sources.some((source) => source.oldPart && hasSourcing(source))).map((one) => headingParts(one)[0]);
   const newComments = record.comments ? findNewComments(found) : found.placed.length === 0 ? [] : undefined;
@@ -145,9 +152,8 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
     ...wrongFileWarnings(compared.map(({ change }) => change), deleted.length, record.round),
     ...(toPlace.length > 0 ? [`The BTL of these footnotes changed or may mean another source now, so someone has to move their earlier sourcing to the right source: ${toPlace.join(", ")}.`] : []),
     ...(newComments ? [] : [`The tool can't tell which article comments are new, because the round ${record.round} sub doc doesn't say which ones it had. Look at all of them.`]),
-    ...carryOver.warnings(),
   ];
-  return { entries, deletedEarlier: deletedEarlier.length, round, warnings, previous: carryOver.previous, newComments };
+  return { entries, deletedEarlier: deletedEarlier.length, round, warnings, previousWarnings: carryOver.warnings(), previous: carryOver.previous, newComments };
 }
 
 /** Moves marks on a whole BTL to one of its parts. */

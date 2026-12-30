@@ -1,12 +1,13 @@
 import type { Element } from "@xmldom/xmldom";
 import type { Footnote } from "./draft-reader";
-import { isBlank } from "./edit-paragraph";
-import { EARLIER_PROOF, EDITED_PROOF, NEW_PROOF, NO_PROOF, type ToolField } from "./entry-fields";
+import { isBlank, wordsOf } from "./edit-paragraph";
+import { EARLIER_PROOF, EDITED_PROOF, LOST_PROOF, NEW_PROOF, NO_PROOF, type ToolField } from "./entry-fields";
 import type { FormattedText } from "./formatted-text";
 import type { Mark } from "./marks";
 import type { RecordedFootnote, RecordedSource } from "./record";
 import type { Screenshot } from "./screenshots";
-import { toSignOff, type SignOff } from "./sign-offs";
+import { writtenSignOffs, type SignOff } from "./sign-offs";
+import { elements, isW } from "./word-file";
 
 export interface Entry extends Omit<Footnote, "sources">, Pick<RecordedFootnote, "id" | "change"> {
   sources: EntrySource[];
@@ -87,10 +88,18 @@ export const NO_CONTENT: RowContent = { aboveSignOffs: [], oddLines: [], belowSi
 export function hasSourcing({ added = [], content }: EntrySource): boolean {
   if (!content) return added.length > 0;
   const { aboveSignOffs, oddLines, belowSignOffs, fields, rightSide, backgrounds, marks, parts, prompt } = content;
-  const saysNothing = [undefined, NO_PROOF, EDITED_PROOF, NEW_PROOF, EARLIER_PROOF].includes(prompt);
+  const saysNothing = [undefined, NO_PROOF, EDITED_PROOF, NEW_PROOF, EARLIER_PROOF, LOST_PROOF].includes(prompt);
   const blocks = [...aboveSignOffs, ...belowSignOffs, ...[...fields.values()].flat(), ...rightSide];
   return !saysNothing || !blocks.every(isBlank) || added.length + oddLines.length + backgrounds.filter(Boolean).length + marks.length + parts.length > 0;
 }
+
+/** The lines that people wrote in a row, each once, without what the tool says about where they were. */
+export function notesOf({ aboveSignOffs, oddLines, belowSignOffs, fields, rightSide }: RowContent): string[] {
+  const blocks = [...aboveSignOffs, ...oddLines, ...belowSignOffs, ...[...fields.values()].flat(), ...rightSide];
+  const lines = blocks.flatMap((block) => (isW(block, "p") ? [block] : elements(block, "p"))).map((p) => oneSpace(wordsOf(p)).replace(/^Someone [^:]* in round \d+: /, ""));
+  return [...new Set(lines.filter(Boolean))];
+}
+export const oneSpace = (words: string) => words.replace(/\s+/g, " ").trim();
 
 /** What a row had in the previous sub doc. Unless it is a source's own, people added, copied or split it off. */
 export interface AddedRow {
@@ -105,7 +114,7 @@ export const addedRowsOf = ({ added = [], sources }: Pick<Entry, "added" | "sour
 
 /** The sign-offs in a source's row: its own, or a blank one for each person assigned to the entry. */
 export const signOffsOf = ({ cc, qc }: Pick<Entry, "cc" | "qc">, { signOffs }: Pick<EntrySource, "signOffs">, round: number): SignOff[] =>
-  signOffs ?? [...toSignOff(round, "CC", cc), ...toSignOff(round, "QC", qc)];
+  writtenSignOffs({ cc, qc, signOffs }, round);
 
 export function atlOrWhyNot({ atl, fullSentence, formats }: Pick<Entry, "atl" | "fullSentence" | "formats">): FormattedText {
   if (atl) return { text: atl, formats: formats.atl };

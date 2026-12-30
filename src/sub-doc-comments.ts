@@ -74,7 +74,7 @@ const isDated = ({ date, dateUtc }: Dated) => Boolean(date || dateUtc);
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 /** An article comment of the new draft, with everything that it is on. */
-interface Placed {
+export interface PlacedComment {
   place: PlacedThread | OtherThread;
   at: CommentedPlace;
 }
@@ -86,9 +86,36 @@ export function placeIn({ id, atl, btl, fullSentence }: Pick<Entry, "id" | "atl"
 /** The same for a comment that no entry has. */
 export const placeInLine = ({ line, on: { start, end } }: OtherThread): CommentedPlace => ({ words: oneLine(line.slice(start, end)) });
 
+/** Every article comment of the new draft, once for each entry that it is in. */
+export const placeAll = (entries: Entry[], others: OtherThread[]): PlacedComment[] => [
+  ...others.map((place) => ({ place, at: placeInLine(place) })),
+  ...entries.flatMap((entry) => (entry.comments ?? []).map((place) => ({ place, at: placeIn(entry, place) }))),
+];
+
+/**
+ * The new draft's comments as if the previous round had recorded them. Their IDs match nothing, because the article can have other
+ * words for one now, and only comments that say the same are certainly the article's.
+ */
+export function recordedIn(placed: PlacedComment[]): RecordedComment[] {
+  const numbers = new Map([...new Set(placed.flatMap(({ place: { thread } }) => thread))].map((comment, i) => [comment, i + 1]));
+  return placed.flatMap(({ place: { thread }, at }, i) =>
+    thread.map((comment, k): RecordedComment => ({
+      id: `new ${i} ${k}`,
+      from: "article",
+      articleIds: comment.durableIds,
+      number: numbers.get(comment)!,
+      ...asWritten(comment),
+      ...(comment.paragraphs.some(({ symbols }) => symbols.length > 0) && { hasSymbols: true }),
+      ...(k > 0 && { about: `new ${i} 0` }),
+      // Nothing shows which entry a comment was in.
+      place: { ...at, footnoteId: at.footnoteId ?? "" },
+    })),
+  );
+}
+
 /** What the tool knows of the new draft's article comments from the previous round. */
 export interface FoundComments {
-  placed: Placed[];
+  placed: PlacedComment[];
   /** The recorded comment that each of them certainly is, with its copies in other entries. */
   same: Map<ArticleComment, RecordedComment[]>;
   /** The ones that could be new or not. */
@@ -116,11 +143,7 @@ const SIGNS = [
  * Finds which article comments the new draft still has. The ID decides. Other comments have to look the same, and if several do, where they
  * are has to show which is which. What that doesn't settle stays open: nothing may go by the order of the draft.
  */
-export function matchComments({ recorded, idOf, entryOf }: SubDocComments, entries: Entry[], others: OtherThread[]): FoundComments {
-  const placed: Placed[] = [
-    ...others.map((place) => ({ place, at: placeInLine(place) })),
-    ...entries.flatMap((entry) => (entry.comments ?? []).map((place) => ({ place, at: placeIn(entry, place) }))),
-  ];
+export function matchComments({ recorded, idOf, entryOf }: SubDocComments, placed: PlacedComment[]): FoundComments {
   const placesOf = new Map<ArticleComment, CommentedPlace[]>();
   const firstOf = new Map<ArticleComment, ArticleComment>();
   const repliesBelow = new Map<ArticleComment, ArticleComment[]>();

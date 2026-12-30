@@ -6,6 +6,8 @@ import { NO_PROOF, OLD_PROMPTS, PROOF_PROMPTS } from "./entry-fields";
 import type { RowContent } from "./entry";
 import { readCommentedWords } from "./sub-doc-comments";
 import { fieldStart, type StoredRow } from "./sub-doc-reader";
+import { cellsIn, closest, isEmpty } from "./nested-rows";
+import { NOT_COUNTED } from "./sign-offs";
 import { attr, childElements, elements, findW, isW, RELATIONSHIPS, W } from "./word-file";
 import { cutsWord } from "./words";
 
@@ -17,10 +19,10 @@ const hasObject = (block: Element) => /^(?:drawing|pict|object|AlternateContent|
  * It also gives the fields from the draft that someone changed.
  */
 export function takeContent(element: Element, stored: StoredRow, round: number, isOwnRow: boolean): { content: RowContent; changedFields: EditedLines["fields"] } {
-  const { row, roles, signOffTables, oddLines } = stored;
+  const { row, roles, signOffTable, extraTables, oddLines } = stored;
   const edited = new EditedLines(stored, round);
   const cells = childElements(element).flatMap(cellsIn);
-  const isLeft = (cell: Element) => elements(cell, "*").some((el) => signOffTables.includes(el) || roles.has(el));
+  const isLeft = (cell: Element) => elements(cell, "*").some((el) => el === signOffTable || roles.has(el));
   const leftCount = Math.max(cells.map(isLeft).lastIndexOf(true), 0) + 1;
   const [left, right] = [cells.slice(0, leftCount), cells.slice(leftCount)];
 
@@ -51,6 +53,13 @@ export function takeContent(element: Element, stored: StoredRow, round: number, 
     return copy;
   };
 
+  /** Says above a table of sign-offs that someone pasted in the row that they don't count. */
+  const notCounted = (): Element => explain(element.ownerDocument!.createElementNS(W, "w:p"), `${NOT_COUNTED}, because in round ${round} they were in a table that isn't this row's own:`);
+  const labeled = (block: Element, copy: Element): Element[] => {
+    const isExtra = extraTables.some(({ table, isNew }) => isNew && (table === block || elements(block, "tbl").includes(table)));
+    return isExtra ? [notCounted(), copy] : [copy];
+  };
+
   let place = content.aboveSignOffs;
   /** The links that were on words of the tool's, which are gone from what is left of the paragraph. */
   const takeLinks = (block: Element, left: Element[], field = "text"): Element[] => {
@@ -77,9 +86,9 @@ export function takeContent(element: Element, stored: StoredRow, round: number, 
     }
   };
   for (const block of left.flatMap(blocksIn)) {
-    if (signOffTables.includes(block) || elements(block, "tbl").some((table) => signOffTables.includes(table))) {
+    if (signOffTable && (block === signOffTable || elements(block, "tbl").includes(signOffTable))) {
       if (place === content.aboveSignOffs) place = content.belowSignOffs;
-      place.push(...pasteInSignOffs(block, oddLines));
+      place.push(...around(block, signOffTable, extraTables.filter(({ isNew }) => isNew).map(({ table }) => table), notCounted), ...pasteInSignOffs(signOffTable, oddLines).flatMap((pasted) => labeled(pasted, withoutWords(pasted))));
       continue;
     }
     const role = roles.get(block);
@@ -97,13 +106,13 @@ export function takeContent(element: Element, stored: StoredRow, round: number, 
       takeComments(block, left);
       const field = edited.fieldOf(block);
       place.push(...left, ...(field ? takeLinks(block, left, field) : []));
-    } else place.push(copy);
+    } else place.push(...labeled(block, copy));
   }
   const { parts, otherLines } = edited.parts();
   content.parts = parts;
   content.aboveSignOffs.unshift(...otherLines);
 
-  const sides = right.map((cell) => blocksIn(cell).map(cleaned)).filter((blocks) => !blocks.every(isBlank));
+  const sides = right.map((cell) => blocksIn(cell).flatMap((block) => labeled(block, cleaned(block)))).filter((blocks) => !blocks.every(isBlank));
   content.rightSide = sides.length > 1 ? [sideBySide(element.ownerDocument!, sides)] : (sides[0] ?? []);
   content.aboveSignOffs = trimBlanks(content.aboveSignOffs);
   content.belowSignOffs = trimBlanks(content.belowSignOffs);
@@ -129,30 +138,51 @@ function widthsOf(cells: Element[]): [number, number] | undefined {
   return left > 0 && right > 0 ? [left, right] : undefined;
 }
 
-const cellsIn = (el: Element): Element[] => (isW(el, "tc") ? [el] : /^(?:sdt|sdtContent|customXml)$/.test(el.localName!) ? childElements(el).flatMap(cellsIn) : []);
-const blocksIn = (cell: Element) => childElements(cell).filter((el) => !isW(el, "tcPr"));
+export const blocksIn = (cell: Element) => childElements(cell).filter((el) => !isW(el, "tcPr"));
 
 export function trimBlanks(blocks: Element[]): Element[] {
   const first = blocks.findIndex((block) => !isBlank(block));
   return first < 0 ? [] : blocks.slice(first, blocks.map(isBlank).lastIndexOf(false) + 1);
 }
 
-/** Pictures and other things that people put in a sign-off. Its words are read, not copied. */
-const pasteInSignOffs = (table: Element, oddLines: Element[]): Element[] =>
-  elements(table, "p")
-    .filter((p) => hasObject(p) && !oddLines.some((line) => elements(line, "p").includes(p)))
-    .map((p) => {
-      const copy = p.cloneNode(true) as Element;
-      cutWords(copy, 0, wordsOf(copy).length);
-      return copy;
-    });
+/** Pictures, tables and other things that people put in a sign-off. */
+function pasteInSignOffs(table: Element, oddLines: Element[]): Element[] {
+  const odd = new Set(oddLines.flatMap((line) => elements(line, "*")));
+  const tables = elements(table, "tbl").filter((one) => !closest(one, "p"));
+  const isInTable = (el: Element) => tables.some((one) => elements(one, "*").includes(el));
+  return elements(table, "*").filter((el) => (tables.includes(el) || (isW(el, "p") && hasObject(el))) && !odd.has(el) && !isInTable(el));
+}
 
-/** The links that people put on the tool's words. The tool's own go to the index and the entries. */
-const peoplesLinks = (paragraph: Element) =>
-  elements(paragraph, "hyperlink").filter((link) => {
-    const anchor = attr(link, "anchor");
-    return !anchor || (anchor !== INDEX && !ENTRY_BOOKMARK.test(anchor));
-  });
+/** The words of a sign-off are read, not copied. */
+function withoutWords(pasted: Element): Element {
+  const copy = pasted.cloneNode(true) as Element;
+  if (isW(copy, "p")) cutWords(copy, 0, wordsOf(copy).length);
+  return copy;
+}
+
+/** What is in something that people put around a row's sign-offs, such as a table with a remark. Other sign-offs in it get a line above them. */
+function around(block: Element, signOffTable: Element, extraTables: Element[], notCounted: () => Element): Element[] {
+  if (block === signOffTable) return [];
+  const copy = block.cloneNode(true) as Element;
+  const [tables, copies] = [elements(block, "tbl"), elements(copy, "tbl")];
+  const inside = copies[tables.indexOf(signOffTable)]!;
+  for (const [i, table] of tables.entries()) {
+    const isInAnother = [signOffTable, ...extraTables].some((other) => other !== table && elements(other, "tbl").includes(table));
+    if (extraTables.includes(table) && !isInAnother) copies[i]!.parentNode!.insertBefore(notCounted(), copies[i]!);
+  }
+  const parent = inside.parentNode as Element;
+  parent.replaceChild(copy.ownerDocument!.createElementNS(W, "w:p"), inside);
+  return isEmpty(copy) ? [] : [copy];
+}
+
+/** The tool's own links go to the index and the entries. */
+export function isToolLink(link: Element): boolean {
+  const anchor = attr(link, "anchor") ?? "";
+  return anchor === INDEX || ENTRY_BOOKMARK.test(anchor);
+}
+
+/** The links that people put on the tool's words. */
+const peoplesLinks = (paragraph: Element) => elements(paragraph, "hyperlink").filter((link) => !isToolLink(link));
 
 /** What fits in the right side of a row, unless someone changed its width. Word counts 1440 to the inch. */
 const RIGHT_SIDE_WIDTH = 11700;

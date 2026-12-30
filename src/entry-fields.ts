@@ -19,23 +19,33 @@ export const NEW_PROOF = "No proof yet. If this footnote was edited, look for it
 export const EDITED_PROOF = "No proof yet. The BTL changed or may mean another source now, so look first in the rows below that someone has to place, then in the earlier sub docs. If there is none, paste the screenshot over this line.";
 /** In a row with the sourcing for an old part of the BTL. */
 export const TO_PLACE =
+  "Someone has to place this. It was added for what this footnote cited in an earlier round. Move what still fits to the row of the right source. " +
+  "Leave the rest here, or delete this row if nobody needs the rest.";
+/** Versions 0.13.0 to 0.15.0 wrote this. */
+const EARLIER_TO_PLACE =
   "Someone has to place this. It was added for what this footnote cited in an earlier round. Move what still fits to the row of the right source, and leave the rest here.";
 /** In such a row when it only shows who had the old part, or what a copy of the row is about. */
 export const NOTHING_TO_PLACE = "This row is for what this footnote cited in an earlier round. It has nothing that someone has to place.";
 /** What an old part's row says first. */
-export const OLD_PROMPTS = [TO_PLACE, NOTHING_TO_PLACE];
+export const OLD_PROMPTS = [TO_PLACE, EARLIER_TO_PLACE, NOTHING_TO_PLACE];
 export const DELETED_PROOF = "This row had no screenshot when the footnote was deleted.";
 /** For a source whose row was deleted, or merged with another. */
 export const MISSING_PROOF =
+  "The tool couldn't find this source's own row in the earlier sub doc. Look for its proof there, in the other rows of this sub doc, and under “Unplaced” if that is at the end. If there is none, paste the screenshot over this line.";
+/** Version 0.10.0 wrote this. */
+const EARLIER_MISSING_PROOF =
   "The tool couldn't find this source's own row in the earlier sub doc. Look for its proof there, and in the other rows here. If there is none, paste the screenshot over this line.";
+/** For a footnote of a round whose sub doc had lost what the tool stored in it. */
+export const LOST_PROOF =
+  "The tool couldn't tell which sourcing belongs here. Look for it under “Unplaced” at the end. If there is none, paste the screenshot over this line.";
 /** Version 0.9.0 wrote these where it left out sourcing, and they stay true. */
 export const EARLIER_PROOF = "Screenshots and notes from earlier rounds aren't in this file. Look in the earlier sub docs first. If there is no proof there, paste the screenshot over this line.";
 const EARLIER_DELETED_PROOF = "Screenshots and notes from earlier rounds aren't in this file. If there were any, they are in the earlier sub docs.";
 /** What a source's row says until someone pastes a screenshot. */
-export const PROOF_PROMPTS = [NO_PROOF, NEW_PROOF, EDITED_PROOF, MISSING_PROOF, DELETED_PROOF, EARLIER_PROOF, EARLIER_DELETED_PROOF];
+export const PROOF_PROMPTS = [NO_PROOF, NEW_PROOF, EDITED_PROOF, MISSING_PROOF, EARLIER_MISSING_PROOF, LOST_PROOF, DELETED_PROOF, EARLIER_PROOF, EARLIER_DELETED_PROOF];
 /** What a row says once its footnote is deleted, because nobody has to paste anything there now. A screenshot can be beside its notes. */
 export function deletedPrompt(prompt: string, hasObjectOnLeft = false): string | undefined {
-  if (prompt === MISSING_PROOF) return prompt;
+  if ([MISSING_PROOF, EARLIER_MISSING_PROOF, LOST_PROOF].includes(prompt)) return prompt;
   if (hasObjectOnLeft) return undefined;
   return [EARLIER_PROOF, EARLIER_DELETED_PROOF].includes(prompt) ? EARLIER_DELETED_PROOF : DELETED_PROOF;
 }
@@ -56,8 +66,8 @@ export const DELETED = {
 export const UNPLACED = {
   title: "Unplaced",
   about:
-    "People put these outside the entries of an earlier sub doc, such as in its index, so the tool can't tell which footnote they belong " +
-    "to. Move each one to its entry, or delete it.",
+    "The tool can't tell which footnote these belong to. People put them outside the entries of an earlier sub doc, or part of that " +
+    "sub doc was damaged. Move each one to its entry, or delete it.",
 };
 /** The article comments that aren't in any entry. */
 export const OTHER_COMMENTS = {
@@ -77,6 +87,8 @@ export const EARLIER_WORDS = [
     "labeled Deleted and its new version is labeled New.",
   "The tool found no match for these footnotes in a later draft. Each one has the number it had before. A footnote that was " +
     "edited is here too, because this version of the tool can't recognize it yet. Its new version has an entry of its own.",
+  "People put these outside the entries of an earlier sub doc, such as in its index, so the tool can't tell which footnote they belong " +
+    "to. Move each one to its entry, or delete it.",
   "Don't use this sub doc for real work yet, and keep the earlier sub docs. This version of the tool can't recognize a footnote that " +
     "was edited: its old version is labeled Deleted and has the sourcing, and its new version is labeled New. It also doesn't carry over " +
     "sub doc comments.",
@@ -105,6 +117,18 @@ export function headingParts(footnote: Pick<RecordedFootnote, "number" | "change
   const { previousNumber = number, label, reason } = change;
   return [`${nameOf(footnote)}${previousNumber === number ? "" : ` (was ${previousNumber})`}`, label, reason];
 }
+
+/** What the lead knows a source by, such as "FN 4 (BTL part 1 of 2)" or "FN 4 (Old BTL part 1 of 2, round 1)". */
+export function sourceName(footnote: Pick<RecordedFootnote, "change" | "number" | "sources">, at: number): string {
+  const [name] = headingParts(footnote);
+  const { oldPart } = footnote.sources[at]!;
+  if (oldPart) return `${name} (${oldPart})`;
+  const { length } = currentSources(footnote.sources);
+  return length > 1 ? `${name} (BTL part ${at + 1} of ${length})` : name;
+}
+
+/** The name of the entry in a heading, such as "FN 4 (was 3)", also when someone changed its spaces. */
+export const nameInHeading = (heading: string) => /^(?:Old )?FN \d+(?: \(was \d+\))?(?=\s|$)/.exec(heading)?.[0] ?? heading.split(HEADING_GAP)[0]!;
 
 export interface ToolField {
   /** What kind of field it is, in every round and row. */

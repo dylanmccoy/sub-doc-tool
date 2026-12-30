@@ -14,10 +14,14 @@ const customFields = document.querySelector<HTMLTextAreaElement>("#custom-fields
 const lineTemplate = document.querySelector("template")!;
 const assignmentCheck = document.querySelector("#assignment-check")!;
 const messages = document.querySelector("#messages")!;
+const decision = document.querySelector<HTMLElement>("#decision")!;
+const goOn = document.querySelector<HTMLButtonElement>("#go-on")!;
+const cancel = document.querySelector<HTMLButtonElement>("#cancel")!;
 
 const element = (tag: string, text: string) => Object.assign(document.createElement(tag), { textContent: text });
 
 function show(...lines: string[]) {
+  decision.hidden = true;
   messages.replaceChildren(...lines.map((line) => element("p", line)));
 }
 
@@ -112,12 +116,13 @@ async function check() {
   if (thisCheck === latestCheck) assignmentCheck.replaceChildren(...found);
 }
 
-function describe({ problems, assignmentWarnings }: SettingsCheck): Node[] {
-  const list = (items: string[]) => {
-    const ul = document.createElement("ul");
-    ul.append(...items.map((item) => element("li", item)));
-    return ul;
-  };
+function list(items: string[]): Node {
+  const ul = document.createElement("ul");
+  ul.append(...items.map((item) => element("li", item)));
+  return ul;
+}
+
+function describe({ problems, assignmentWarnings }: Pick<SettingsCheck, "problems" | "assignmentWarnings">): Node[] {
   const found: Node[] = [];
   if (problems.length > 0) found.push(element("h2", "Fix before creating the sub doc"), list(problems));
   if (assignmentWarnings.length > 0) {
@@ -145,10 +150,35 @@ function summarize({ round, entryCount, deletedEarlier, labels, newComments }: C
   return `Round ${round} sub doc created with ${entries}: ${counts.join(", ")}.${listed}`;
 }
 
+const createButton = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
+let wasAsked = false;
+
+/** Asks the lead whether to go on with a current sub doc that has something wrong with it. */
+function ask(found: string[]): Promise<boolean> {
+  messages.replaceChildren(
+    element("h2", "Check the current sub doc first"),
+    list(found),
+    element("p", "No new sub doc has been made yet, and the current one is never changed. You can cancel, fix it in Word, and select it again."),
+  );
+  decision.hidden = false;
+  cancel.focus();
+  wasAsked = true;
+  return new Promise((decide) => {
+    goOn.onclick = () => decide(true);
+    cancel.onclick = () => decide(false);
+  });
+}
+
 async function create(files: { draft: File; subDoc?: File }) {
   latestCheck++; // A check that is still running must not replace what this shows.
   try {
-    const result = createSubDoc(await readInput(files));
+    const input = await readInput(files);
+    const found = files.subDoc ? checkSettings(input).previousWarnings : [];
+    if (found.length > 0) {
+      if (!(await ask(found))) return show("Canceled. No sub doc was made.");
+      await showProgress();
+    }
+    const result = createSubDoc(input);
     assignmentCheck.replaceChildren(...(files.subDoc ? [] : describe({ ...result, problems: [] })));
     const name = `${files.draft.name.replace(/\.[^.]*$/, "")} - sub doc, round ${result.round}.docx`;
     download(result.subDoc, name);
@@ -164,6 +194,11 @@ async function create(files: { draft: File; subDoc?: File }) {
     console.error(error);
     show("Something went wrong in the tool, so no sub doc was made. Your files weren't changed.");
   }
+}
+
+async function showProgress() {
+  show("Creating the sub doc…");
+  await new Promise((painted) => setTimeout(painted, 50));
 }
 
 function settingsChanged() {
@@ -195,8 +230,9 @@ form.addEventListener("submit", async (event) => {
   const files = selectedFiles();
   if ("missing" in files) return show(files.missing);
   setDisabled(true);
-  show("Creating the sub doc…");
-  await new Promise((painted) => setTimeout(painted, 50));
+  wasAsked = false;
+  await showProgress();
   await create(files);
   setDisabled(false);
+  if (wasAsked) createButton.focus(); // The button that had the focus is gone.
 });

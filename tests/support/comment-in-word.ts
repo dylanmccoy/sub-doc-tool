@@ -71,23 +71,15 @@ export class CommentedFile {
   }
 
   say({ text, author = "Ana Lark", date = "2026-02-01T09:00:00Z", dateUtc = "2026-02-01T14:00:00Z", on, replyTo, after }: Said): this {
-    const id = String(++this.count);
     if (replyTo !== undefined) {
       const texts = new Map(all(this.parts.get("comments")!, "comment").map((el) => [get(el, "id"), el]));
       const everything = Array.from(this.document.getElementsByTagName("*"));
       const from = after === undefined ? 0 : everything.indexOf(this.find("p", "", after));
       const mark = everything.find((el, i) => i >= from && el.localName === "commentReference" && wordsOf(texts.get(get(el, "id"))!) === replyTo);
       if (!mark) throw new Error(`There is no comment “${replyTo}”`);
-      const run = mark.parentNode as Element;
-      const start = all(this.document, "commentRangeStart").find((el) => get(el, "id") === get(mark, "id"));
-      if (start) start.parentNode!.insertBefore(this.make("commentRangeStart", id), start.nextSibling);
-      if (start) run.parentNode!.insertBefore(this.make("commentRangeEnd", id), run.nextSibling);
-      const own = this.make("r");
-      own.appendChild(this.make("commentReference", id));
-      run.parentNode!.insertBefore(own, start ? run.nextSibling!.nextSibling : run.nextSibling);
-      this.write(id, { text, author, date, dateUtc }, this.paraIdOf(texts.get(get(mark, "id"))!));
-      return this;
+      return this.answer(mark, { text, author, date, dateUtc });
     }
+    const id = String(++this.count);
     const run = this.find("r", on!, after);
     const [first, ...rest] = wordsOf(run).split(on!);
     const pieces = [first!, on!, rest.join(on!)].map((words) => {
@@ -189,9 +181,13 @@ export class CommentedFile {
   /** Answers the comment that this mark is for. */
   answer(mark: Element, { text, author = "Ana Lark", date = "2026-02-01T09:00:00Z", dateUtc = "2026-02-01T14:00:00Z" }: Said): this {
     const id = String(++this.count);
+    const run = mark.parentNode as Element;
+    const start = all(this.document, "commentRangeStart").find((el) => get(el, "id") === get(mark, "id"));
+    if (start) start.parentNode!.insertBefore(this.make("commentRangeStart", id), start.nextSibling);
+    if (start) run.parentNode!.insertBefore(this.make("commentRangeEnd", id), run.nextSibling);
     const own = this.make("r");
     own.appendChild(this.make("commentReference", id));
-    mark.parentNode!.parentNode!.insertBefore(own, mark.parentNode!.nextSibling);
+    run.parentNode!.insertBefore(own, start ? run.nextSibling!.nextSibling : run.nextSibling);
     const comment = all(this.parts.get("comments")!, "comment").find((el) => get(el, "id") === get(mark, "id"))!;
     this.write(id, { text, author, date, dateUtc }, this.paraIdOf(comment));
     return this;
@@ -202,6 +198,38 @@ export class CommentedFile {
     const ids = all(el, "commentReference").map((mark) => get(mark, "id"));
     for (const comment of all(this.parts.get("comments")!, "comment")) if (ids.includes(get(comment, "id"))) comment.parentNode!.removeChild(comment);
     el.parentNode!.removeChild(el);
+  }
+
+  /** Gives the second mark of a comment one of its own, and deletes the comments without a mark. */
+  tidy(): void {
+    const seen = new Set<string>();
+    const twins = new Map<string, string>();
+    for (const el of Array.from(this.document.getElementsByTagName("*")).filter(({ localName }) => localName === "commentReference")) {
+      const id = get(el, "id")!;
+      if (!seen.has(id)) seen.add(id);
+      else {
+        // The ranges of a copy don't matter here, and a mark alone is a comment too.
+        const run = el.parentNode as Element;
+        const holder = this.make("p");
+        holder.appendChild(run.cloneNode(true));
+        const copy = this.copy(holder, run, run.parentNode as Element);
+        const mark = all(copy, "commentReference")[0]!;
+        twins.set(get(mark, "id")!, id);
+        seen.add(get(mark, "id")!);
+        run.parentNode!.insertBefore(copy.firstChild!, run);
+        copy.parentNode!.removeChild(copy);
+        run.parentNode!.removeChild(run);
+      }
+    }
+    for (const name of ["commentRangeStart", "commentRangeEnd"]) {
+      const ids = new Set<string>();
+      for (const el of all(this.document, name)) {
+        const id = get(el, "id")!;
+        if (ids.has(id) || !seen.has(id)) el.parentNode!.removeChild(el);
+        ids.add(id);
+      }
+    }
+    for (const comment of all(this.parts.get("comments")!, "comment")) if (!seen.has(get(comment, "id")!)) comment.parentNode!.removeChild(comment);
   }
 
   /** The XML of the parts can be changed at the end. */
@@ -215,3 +243,10 @@ export class CommentedFile {
 
 /** Adds comments and answers, one after the other. */
 export const sayIn = (file: Uint8Array, ...said: Said[]) => said.reduce((open, one) => open.say(one), new CommentedFile(file)).save();
+
+/** What Word makes of a file whose text someone moved, copied or deleted: a copied comment gets IDs of its own, and one without a mark is gone. */
+export function tidyComments(file: Uint8Array): Uint8Array {
+  const open = new CommentedFile(file);
+  open.tidy();
+  return open.save();
+}
