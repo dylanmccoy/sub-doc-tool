@@ -3,6 +3,7 @@ import { DOMParser, type Element } from "@xmldom/xmldom";
 import { strFromU8, unzipSync } from "fflate";
 import { compare } from "../src/comparer";
 import { createSubDoc } from "../src/create-sub-doc";
+import { unlinkedMentionedFootnotes } from "../src/cross-references";
 import type { Footnote } from "../src/draft-reader";
 import { CHECK_PROOF, EDITED_PROOF, NOT_CITED, OLD_PART } from "../src/entry-fields";
 import { splitSources } from "../src/sources";
@@ -468,5 +469,59 @@ test.describe("attacker scenarios: cross-reference edge cases", () => {
     expect(lastSib.change.label).toBe("Changed");
     expect(lastSib.change.reason).toContain("Note 4");
     expect(lastSib.needsNewSignOffs).toEqual([true, false]);
+  });
+
+  test("unlinkedMentionedFootnotes preserves interior numbers of unlinked and partially covered ranges (STD-2)", () => {
+    const table: [text: string, expected: number[]][] = [
+      ["See supra notes 1, 2—4–6.", [2, 3, 4, 5, 6]],
+      ["See supra notes 1, 2, 3—5, 6–8.", [3, 4, 5, 6, 7, 8]],
+      ["See supra notes 1, 2, 4—6.", [4, 5, 6]],
+      ["See supra notes 1, 2, 4\u20156.", [4, 5, 6]],
+      ["See supra notes 1, 2, 4–6a.", [4, 5, 6]],
+      ["See supra notes 1, 2, 4–6.5.", [4, 5, 6]],
+      ["See supra notes 1, 2, 4to6.", [4, 5, 6]],
+      ["See supra notes 1, 2, 4through6.", [4, 5, 6]],
+      ["See supra notes 1, 2, 112—15.", [112, 113, 114, 115]],
+      ["See supra notes 1, 2, 3–5—7.", [5, 6, 7]],
+      ["See supra notes 1, 2–3—5–7.", [3, 4, 5, 6, 7]],
+      ["See supra notes 1, 2, and 4—6 discussing lamps.", [4, 5, 6]],
+      ["See supra notes 1, 2, 4—6; supra note 5.", [4, 5, 6]],
+      ["See supra note 1—3.", [1, 2, 3]],
+      ["See supra note 1—1005.", []],
+      ["See supra notes 12–14—3 of which were reversed.", [13]],
+      ["See (nn 1, 2, 4—6).", [4, 5, 6]],
+      ["See (nn 1, 2—4–6).", [2, 3, 4, 5, 6]],
+      // Regression guards:
+      ["See supra notes 1, 2, and 4–6 discussing lamps.", []],
+      ["See supra note 2; fn. 1–3.", [1, 2, 3]],
+      ["See supra notes 1, 2, and 4 discussing lamps.", [4]],
+    ];
+    for (const [text, expected] of table) {
+      expect(unlinkedMentionedFootnotes(text), text).toEqual(expected);
+    }
+
+    const before = footnotes(
+      `A. | ${DOE}.`,
+      `B. | ${ROE}.`,
+      `C. | ${MOSS}.`,
+      `D. | ${HALE}.`,
+      `E. | ${REED}.`,
+      `F. | ${COLE}.`,
+      "Summary of lamps and oils. | See supra notes 1, 2, 4—6.",
+    );
+    const now = footnotes(
+      "New. | Added 1 (1800).",
+      `A. | ${DOE}.`,
+      `B. | ${ROE}.`,
+      `D. | ${HALE}.`,
+      `New dup. | ${REED}.`,
+      `F. | ${COLE}.`,
+      `E. | ${REED}.`,
+      "Summary of lamps and oils. | See supra notes 2, 3, 4—6.",
+    );
+    const last = compare(before, now, 1).footnotes.at(-1)!;
+    expect(last.change.label).toBe("Changed");
+    expect(last.change.reason).toContain("Note 5");
+    expect(last.needsNewSignOffs).toEqual([true]);
   });
 });

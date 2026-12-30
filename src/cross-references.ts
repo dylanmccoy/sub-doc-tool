@@ -114,8 +114,11 @@ const TO = /^\s*(?:to|through|[-\u2010-\u2015\u2212])\s*$/;
 export function mentionedFootnotes(text: string): number[] {
   const found = new Set<number>();
   const certain = findCrossReferences(text);
-  addExpanded(found, certain.map(({ start, footnote }, i) => ({ footnote, isEndOfRange: i > 0 && TO.test(text.slice(certain[i - 1]!.end, start)) })));
-  for (const one of rawNoteMentions(text)) addExpanded(found, one.numbers);
+  certain.forEach(({ start, footnote }, i) => {
+    const previous = i > 0 && TO.test(text.slice(certain[i - 1]!.end, start)) ? certain[i - 1]! : undefined;
+    addSpan(found, { from: previous ? previous.footnote : footnote, to: footnote });
+  });
+  for (const mention of rawMentionSpans(text)) addSpan(found, mention);
   return [...found].sort((a, b) => a - b);
 }
 
@@ -126,42 +129,42 @@ export function mentionedFootnotes(text: string): number[] {
 export function unlinkedMentionedFootnotes(text: string): number[] {
   const found = new Set<number>();
   const covered = crossReferenceRanges(text);
-  for (const { numbers } of rawNoteMentions(text)) {
-    const uncovered = numbers.filter((entry, i) => {
-      const spanStart = entry.isEndOfRange ? numbers[i - 1]!.start : entry.start;
-      return !covered.some((range) => range.start <= spanStart && entry.end <= range.end);
-    });
-    if (uncovered.length > 0) addExpanded(found, uncovered.map((entry, i) => ({ ...entry, isEndOfRange: entry.isEndOfRange && i > 0 && numbers[i - 1] === uncovered[i - 1] })));
+  for (const mention of rawMentionSpans(text)) {
+    if (!covered.some((range) => range.start <= mention.start && mention.end <= range.end)) {
+      addSpan(found, mention);
+    }
   }
   return [...found].sort((a, b) => a - b);
 }
 
-interface RawMentionNumber {
-  footnote: number;
-  isEndOfRange: boolean;
+interface RawMentionSpan {
   start: number;
   end: number;
+  from: number;
+  to: number;
 }
 
-function addExpanded(found: Set<number>, numbers: { footnote: number; isEndOfRange: boolean }[]): void {
-  numbers.forEach(({ footnote, isEndOfRange }, i) => {
-    const from = isEndOfRange ? numbers[i - 1]!.footnote : footnote;
-    const to = isEndOfRange && footnote < from ? endOfRange(from, String(footnote)) : footnote;
-    for (let number = Math.min(from, to); number <= to && to - from < 1000; number++) found.add(number);
-  });
+function addSpan(found: Set<number>, { from, to }: { from: number; to: number }): void {
+  for (let number = Math.min(from, to); number <= to && to - from < 1000; number++) found.add(number);
 }
 
-function rawNoteMentions(text: string): { numbers: RawMentionNumber[] }[] {
-  return [...text.matchAll(ANY_NOTE), ...text.matchAll(SHORT_NOTE)].map((match) => {
+function rawMentionSpans(text: string): RawMentionSpan[] {
+  return [...text.matchAll(ANY_NOTE), ...text.matchAll(SHORT_NOTE)].flatMap((match) => {
     const [, isPlural, list] = match;
     const listStart = match.index + match[0].length - list!.length;
-    // After "note", a comma leads to a page, as in "note 3, 5".
-    const numbers: RawMentionNumber[] = Array.from(list!.matchAll(/(\D*)(\d+)/g), (m) => {
+    const parts = Array.from(list!.matchAll(/(\D*)(\d+)/g), (m) => {
       const [, gap, digits] = m;
       const end = listStart + m.index + m[0].length;
       return { footnote: Number(digits), isEndOfRange: TO.test(gap!), start: end - digits!.length, end };
     });
-    return { numbers: isPlural ? numbers : numbers.slice(0, numbers[1]?.isEndOfRange ? 2 : 1) };
+    // After "note", a comma leads to a page, as in "note 3, 5".
+    const kept = isPlural ? parts : parts.slice(0, parts[1]?.isEndOfRange ? 2 : 1);
+    return kept.map((entry, i) => {
+      const previous = entry.isEndOfRange ? kept[i - 1] : undefined;
+      const from = previous ? previous.footnote : entry.footnote;
+      const to = previous && entry.footnote < from ? endOfRange(from, String(entry.footnote)) : entry.footnote;
+      return { start: previous ? previous.start : entry.start, end: entry.end, from, to };
+    });
   });
 }
 
