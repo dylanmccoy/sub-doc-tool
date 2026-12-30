@@ -46,7 +46,7 @@ type Target = Omit<PlacedThread, "thread" | "note"> & { footnote: number };
 
 const isText = (step: Located): step is TextStep => step.kind === "text";
 const hasWord = (text: string) => /[\p{L}\p{N}]/u.test(text);
-const textOf = (steps: Located[]) => steps.map((step) => (isText(step) ? step.text : step.kind === "break" ? " " : "")).join("");
+const textOf = (steps: Located[]) => steps.map((step) => (isText(step) || step.kind === "hidden" ? step.text : step.kind === "break" ? " " : "")).join("");
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 /**
@@ -101,9 +101,11 @@ interface Range {
 function findRange(thread: Thread, steps: Located[]): Range {
   for (const { id } of thread) {
     const find = (kind: Step["kind"]) => steps.findIndex((step) => step.kind === kind && "id" in step && step.id === id);
-    const [start, end, reference] = [find("commentStart"), find("commentEnd"), find("comment")];
-    const at = steps[[start, reference, end].find((one) => one >= 0) ?? -1];
-    if (at) return { thread, covered: start >= 0 && end >= 0 ? steps.slice(start + 1, end) : [], at };
+    const [start, reference] = [find("commentStart"), find("comment")];
+    // Word shows the comment's mark at the end of its range.
+    const end = [find("commentEnd"), reference].find((one) => one >= 0) ?? -1;
+    const at = steps[[start, end].find((one) => one >= 0) ?? -1];
+    if (at) return { thread, covered: start >= 0 ? steps.slice(start + 1, end) : [], at };
   }
   return { thread, covered: [] };
 }
@@ -135,7 +137,7 @@ function mergeMoved(ranges: Range[]): Range[] {
       const at = missing.findIndex((one) => isSame(one, comment));
       if (at < 0) return comment;
       const [old] = missing.splice(at, 1);
-      return { ...comment, durableIds: [...comment.durableIds, ...old!.durableIds], isResolved: comment.isResolved && old!.isResolved };
+      return { ...comment, durableIds: [...comment.durableIds, ...old!.durableIds] };
     });
     after.thread = [...thread, ...missing] as Thread;
   }
@@ -160,6 +162,8 @@ function findTargets(covered: Located[], at: Located, steps: Located[]): { targe
     const shown = marks.flatMap((mark) => mark.block.atls.filter((_, i) => numberedMarks(mark.block)[i] === mark));
     return stay(shown.map(({ footnote, atl }) => ({ footnote, on: "ATL", ...whole(atl.end - atl.start) })));
   }
+  // Hidden words aren't in the sub doc, and nothing there would show what the comment was on.
+  if (!isEdited && covered.some((step) => step.kind === "hidden" && step.text.trim())) return stay([]);
   return stay(beside(texts, texts[0] ?? at));
 }
 
@@ -175,9 +179,12 @@ function onWords(kept: TextStep[]): Target[] {
   const end = last.at + last.text.trimEnd().length;
   const { note, atls } = first.block;
   if (note) return note.footnote === undefined ? [] : [{ footnote: note.footnote, on: "BTL", start: start - note.btl.start, end: end - note.btl.start }];
-  return atls
-    .filter(({ atl }) => contains(atl, { start, end }))
-    .map(({ footnote, atl }) => ({ footnote, on: "ATL", start: start - atl.start, end: end - atl.start }));
+  const inOne = (span: Span): Target[] =>
+    atls.filter(({ atl }) => contains(atl, span)).map(({ footnote, atl }) => ({ footnote, on: "ATL", start: span.start - atl.start, end: span.end - atl.start }));
+  const all = inOne({ start, end });
+  // The punctuation around the words can belong to the ATL before or after.
+  const inner = /[\p{L}\p{N}](?:.*[\p{L}\p{N}])?/su.exec(first.block.text.slice(start, end));
+  return all.length > 0 || !inner ? all : inOne({ start: start + inner.index, end: start + inner.index + inner[0].length });
 }
 
 const contains = (outer: Span, inner: Span) => outer.start < outer.end && outer.start <= inner.start && inner.end <= outer.end;
@@ -254,6 +261,9 @@ function paragraphBefore({ steps }: Block, at: Located, gone: TextStep[]): { tex
       last = from + step.text.trimEnd().length;
     }
   }
+  // A deleted comma after a mark belongs to the ATL before it, but the words after the comma don't.
+  const inner = first === undefined ? null : /[\p{L}\p{N}](?:.*[\p{L}\p{N}])?/su.exec(text.slice(first, last));
+  if (inner) [first, last] = [first! + inner.index, first! + inner.index + inner[0].length];
   return { text, marks, words: first === undefined ? { start: position, end: position + 1 } : { start: first, end: last }, kept };
 }
 

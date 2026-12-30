@@ -19,6 +19,8 @@ export interface SubDocRecord {
   settings: { showFullSentence: boolean; customFields: string[] };
   /** The skeleton, in the order of the entries. The deleted footnotes of every earlier round come last. */
   footnotes: RecordedFootnote[];
+  /** The fingerprint of each screenshot in the part of the sub doc for unplaced things. */
+  unplacedScreenshots?: string[];
   /** Every comment the tool wrote, so that a later round can tell them from the ones people make in the sub doc. */
   comments?: RecordedComment[];
 }
@@ -38,6 +40,8 @@ export interface RecordedFootnote extends Omit<Footnote, "sources" | "comments">
   /** What this round's heading says about it. Round 1 has none. */
   change?: Change;
   sources: RecordedSource[];
+  /** The sign-offs and the fingerprints of the screenshots that the tool put in its entry outside the rows of its sources. */
+  added?: { signOffs: SignOff[]; screenshots: string[] };
 }
 
 export interface RecordedSource extends FormattedText {

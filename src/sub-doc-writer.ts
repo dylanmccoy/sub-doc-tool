@@ -1,16 +1,21 @@
+import type { Element } from "@xmldom/xmldom";
 import { strToU8, zipSync } from "fflate";
 import { version } from "../package.json";
 import { Bookmarks } from "./bookmarks";
+import { CarriedFile } from "./carried-file";
+import type { Previous } from "./carry-over";
 import { Comments } from "./comment-writer";
-import { signOffsOf, type Entry, type EntrySource } from "./entry";
-import { BACK_TO_INDEX, DELETED_ABOUT, DELETED_PROOF, DELETED_TITLE, EARLIER_PROOF, GAP, HEADING_GAP, headingParts, NAME_STYLE, NO_PROOF, NOTES, PROMPTS, SIGN_OFF_HEADER, toolFields } from "./entry-fields";
+import { addedRowsOf, NO_CONTENT, signOffsOf, type AddedRow, type Entry, type EntrySource, type PartOfBtl, type RowContent } from "./entry";
+import { BACK_TO_INDEX, DELETED, deletedPrompt, GAP, HEADING_GAP, headingParts, NAME_STYLE, NEW_PROOF, NO_PROOF, NOTES, PROMPTS, SIGN_OFF_HEADER, toolFields, UNPLACED, type ToolField } from "./entry-fields";
+import { slice, type FormattedText } from "./formatted-text";
 import { writeIndex } from "./index-page";
 import { isDeleted, LABEL_COLORS } from "./labels";
+import { addMarks } from "./marks";
 import { headingBookmark, markerNames, type SourceIds } from "./markers";
 import { cell, escape, inches, labelRun, paragraph, run, styledRun, table } from "./markup";
 import { newRecord, RECORD_NAMESPACE, recordToXml, type RecordedFootnote, type RecordedSource } from "./record";
 import { fingerprint, type Screenshot } from "./screenshots";
-import { isDone, namesIn, type SignOff } from "./sign-offs";
+import { DONE, isDone, NOT_DONE, namesIn, type SignOff } from "./sign-offs";
 import { W } from "./word-file";
 
 const OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006";
@@ -37,14 +42,15 @@ const CELL_PADDING = 108;
 const SIDE_WIDTHS = [inches(4.7), inches(8.3)];
 /** Round, job, who and date done. Together they fit the left side. */
 const SIGN_OFF_COLUMNS = [0.7, 0.6, 1.95, 1.2].map(inches);
-const NOT_DONE = "FFF8E5";
-const DONE = "FFFFFF";
 
 /** Makes blanks that people fill in or replace, and the markers of rows. Each needs its own ID in the file. */
 class Controls {
   private count = 0;
 
   constructor(private readonly bookmarks: Bookmarks) {}
+
+  /** Gives a control that people made its own ID. */
+  newId = () => ++this.count;
 
   /** When there is no text, it shows the prompt, which goes away once someone types. */
   private control(kind: string, text: string, prompt: string): string {
@@ -100,14 +106,15 @@ class Pictures {
   }
 }
 
-function signOffTable(all: SignOff[], controls: Controls): string {
-  const row = (cells: string[], background: string) =>
-    `<w:tr>${cells.map((content, i) => cell(SIGN_OFF_COLUMNS[i]!, paragraph(content, "SignOff"), background)).join("")}</w:tr>`;
+/** The table keeps the lines that people added to it and that aren't sign-offs. */
+function signOffTable(all: SignOff[], controls: Controls, oddLines: string): string {
+  const row = (cells: string[], background: string, own: SignOff["backgrounds"] = {}) =>
+    `<w:tr>${cells.map((content, i) => cell(SIGN_OFF_COLUMNS[i]!, paragraph(content, "SignOff"), own[i] ?? background)).join("")}</w:tr>`;
   const header = row(SIGN_OFF_HEADER.map((name) => styledRun(name, NAME_STYLE)), "F2F2F2");
   const signOffs = all.map((one) =>
-    row([run(one.round, {}), run(one.job, { bold: true }), controls.name(one.name), controls.date(one)], isDone(one) ? DONE : NOT_DONE),
+    row([run(one.round, {}), run(one.job, { bold: true }), controls.name(one.name), controls.date(one)], isDone(one) ? DONE : NOT_DONE, one.backgrounds),
   );
-  return table(SIGN_OFF_COLUMNS, [header, ...signOffs]);
+  return table(SIGN_OFF_COLUMNS, [header, ...signOffs, oddLines]);
 }
 
 function heading(entry: Entry, bookmarks: Bookmarks): string {
@@ -131,30 +138,93 @@ interface Makers {
   pictures: Pictures;
   bookmarks: Bookmarks;
   comments: Comments;
+  /** There is nothing to carry over in round 1. */
+  carried?: CarriedFile;
+  entries: Entry[];
 }
 
-/** What a source's row says until someone pastes a screenshot. */
-const noProof = (one: Entry) => (isDeleted(one) ? DELETED_PROOF : one.change?.previousNumber === undefined ? NO_PROOF : EARLIER_PROOF);
-
-function entry(one: Entry, round: number, { showFullSentence = true, customFields = [] }: SubDocSettings, { controls, pictures, bookmarks, comments }: Makers): string {
-  const rows = one.sources.map((source, i) => {
-    const fields = toolFields(one, one.sources, i, showFullSentence);
-    const marker = controls.marker({ footnoteId: one.id, sourceId: source.id });
+/** Every row of an entry, with what people put in it and around it. */
+function entry(one: Entry, round: number, { showFullSentence = true, customFields = [] }: SubDocSettings, { controls, pictures, bookmarks, comments, carried, entries }: Makers): string {
+  const copy = (elements: Element[] = []) => (elements.length > 0 ? carried!.blocks(elements) : "");
+  const toolFieldsOf = (from: Entry, i: number, { marks, parts }: RowContent, marker?: Marker, only?: string[]) => {
+    // The ATL is in every row, and people can copy a row, but one copy of a comment is enough.
+    const anchorsIn = (key: ToolField["key"], { text }: FormattedText) => (marker && i === 0 ? comments.anchorsIn(from, key, text.length) : []);
+    const part = parts.find(({ sourceId }) => sourceId === from.sources[i]!.id);
+    const fields = toolFields(from, from.sources, i, showFullSentence).filter(({ key }) => !only || only.includes(key));
+    const shorten = (key: string, content: FormattedText) =>
+      key === "BTL part" && part && content.text.startsWith(part.words, part.start) ? shortened(content, part) : content;
+    return fields.map(({ key, name, content, style }, at) => field(name, bookmarks.linkedLines(shorten(key, addMarks(content, marks.filter((mark) => mark.field === key))), from, anchorsIn(key, content)), style, at === fields.length - 1 ? marker : undefined)).join("");
+  };
+  /** Rows that people added only have the fields they had before. */
+  const peoplesField = (name: string, { fields }: RowContent, isAdded: boolean) => {
+    const [first, ...rest] = fields.get(name) ?? [];
+    if (first) return carried!.paragraphAfter(styledRun(name, NAME_STYLE) + run(GAP, {}), first) + copy(rest);
+    return isAdded && !fields.has(name) ? "" : field(name, undefined, "ToFillIn");
+  };
+  const widths = sideWidths(one);
+  const row = (toolPart: string, signOffs: SignOff[], content: RowContent, isAdded: boolean, screenshots = "") => {
+    const oddLines = content.oddLines.length > 0 ? carried!.rows(content.oddLines) : "";
     const left =
-      fields
-        // The ATL is in every row, but one copy of a comment is enough.
-        .map(({ key, name, content, style }, at) => field(name, bookmarks.linkedLines(content, one, i === 0 ? comments.anchorsIn(one, key, content.text.length) : []), style, at === fields.length - 1 ? marker : undefined))
-        .join("") +
-      signOffTable(signOffsOf(one, source, round), controls) +
-      customFields.map((name, at) => field(name, source.customFields?.[at]?.split("\n").map((line) => run(line, {})), "ToFillIn")).join("") +
-      field(NOTES, undefined, "ToFillIn");
-    const right =
-      source.screenshots?.map((screenshot) => paragraph(pictures.show(screenshot))).join("") ||
-      paragraph(run(noProof(one), {}), "NoProof");
-    return `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cell(SIDE_WIDTHS[0]!, left)}${cell(SIDE_WIDTHS[1]!, right)}</w:tr>`;
+      toolPart +
+      copy(content.aboveSignOffs) +
+      (signOffs.length > 0 || oddLines ? signOffTable(signOffs, controls, oddLines) : "") +
+      copy(content.belowSignOffs) +
+      [...customFields, NOTES].map((name) => peoplesField(name, content, isAdded)).join("");
+    const prompt = content.prompt && (isDeleted(one) ? deletedPrompt(content.prompt, content.hasObjectOnLeft) : content.prompt);
+    const right = (prompt ? paragraph(run(prompt, {}), "NoProof") : "") + screenshots + copy(content.rightSide);
+    const cells = [left, right].map((side, i) => cell(widths[i]!, endWithParagraph(side), carried?.background(content.backgrounds[i])));
+    return `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cells.join("")}</w:tr>`;
+  };
+  const addedRow = ({ content, signOffs, shown }: AddedRow) => {
+    const toolPart = shown.map(({ sourceId, fields }) => {
+      for (const from of entries) {
+        const i = from.sources.findIndex(({ id }) => id === sourceId);
+        if (i >= 0) return toolFieldsOf(from, i, content, undefined, fields);
+      }
+      return "";
+    });
+    return row(toolPart.join(""), signOffs, content, true);
+  };
+  const rows = one.sources.flatMap((source, i) => {
+    const marker = controls.marker({ footnoteId: one.id, sourceId: source.id });
+    const screenshots = source.screenshots?.map((screenshot) => paragraph(pictures.show(screenshot))).join("");
+    const nothing = { ...NO_CONTENT, prompt: screenshots ? undefined : one.change?.label === "New" ? NEW_PROOF : NO_PROOF };
+    const own = row(toolFieldsOf(one, i, source.content ?? NO_CONTENT, marker), signOffsOf(one, source, round), source.content ?? nothing, false, screenshots);
+    return [own, ...(source.added ?? []).map(addedRow)];
   });
-  return heading(one, bookmarks) + table(SIDE_WIDTHS, rows);
+  const below = copy(one.below);
+  // Without a line between them, Word would join two tables.
+  const gap = below.startsWith("<w:tbl") ? paragraph("") : "";
+  const above = copy(one.above);
+  return heading(one, bookmarks) + above + table(widths, [...(one.added ?? []).map(addedRow), ...rows]) + gap + below;
 }
+
+/** A part of the BTL with only the words that people left in the row, and the marks they typed around those. */
+function shortened(content: FormattedText, { start, words, first, after = "" }: PartOfBtl): FormattedText {
+  const { text, formats } = slice(content, start, start + words.length);
+  return { text: (first ?? text.slice(0, 1)) + text.slice(1) + after, formats };
+}
+
+/** People can make a side wider, such as for a big screenshot, which Word would cut off in a narrow one. The page has no more room. */
+function sideWidths({ sources }: Entry): number[] {
+  const total = SIDE_WIDTHS[0]! + SIDE_WIDTHS[1]!;
+  const changed = sources.map(({ content }) => content?.widths).find((widths) => widths && Math.abs(widths[0] - SIDE_WIDTHS[0]!) > 100);
+  if (!changed) return SIDE_WIDTHS;
+  const left = Math.round((changed[0] * total) / (changed[0] + changed[1]));
+  return [left, total - left];
+}
+
+type Marker = (label: string, rest: string) => string;
+
+/** Word can't open a cell that ends with a table, or that is empty. */
+const endWithParagraph = (content: string) => (content.endsWith("</w:p>") || content.endsWith("<w:p/>") ? content : content + paragraph(""));
+
+/** The start of the document, without its last character. */
+const ROOT = `<w:document xmlns:w="${W}" xmlns:w15="${W15}" xmlns:mc="${MC}" xmlns:r="${OFFICE}/relationships" xmlns:wp="${DRAWING}/wordprocessingDrawing" xmlns:a="${DRAWING}/main" xmlns:pic="${DRAWING}/picture" mc:Ignorable="w15"`;
+
+/** The same with the names that carried things use. */
+const rootWith = (carried: CarriedFile | undefined) =>
+  ROOT.replace(/ mc:Ignorable="([^"]*)"$/, (_, own) => `${carried?.declarations ?? ""} mc:Ignorable="${[own, ...(carried?.ignorable ?? [])].join(" ")}"`);
 
 const styles = `<w:styles xmlns:w="${W}">
 <w:docDefaults>
@@ -179,18 +249,20 @@ const styles = `<w:styles xmlns:w="${W}">
 <w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:basedOn w:val="TableNormal"/><w:tblPr><w:tblBorders>${["top", "left", "bottom", "right", "insideH", "insideV"].map((side) => `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="A6A6A6"/>`).join("")}</w:tblBorders></w:tblPr></w:style>
 </w:styles>`;
 
-const sourceRecord = ({ cc, qc }: Entry, { id, text, formats, signOffs, screenshots = [] }: EntrySource): RecordedSource => ({
+const sourceRecord = ({ cc, qc }: Entry, { id, text, formats, signOffs, content, screenshots = [] }: EntrySource): RecordedSource => ({
   id,
   text,
   formats,
   cc: signOffs ? namesIn(signOffs, "CC").filter(Boolean) : cc,
   qc: signOffs ? namesIn(signOffs, "QC").filter(Boolean) : qc,
   ...(signOffs && { signOffs }),
-  screenshots: screenshots.map(({ bytes }) => fingerprint(bytes)),
+  screenshots: [...screenshots.map(({ bytes }) => fingerprint(bytes)), ...(content?.screenshots ?? [])],
 });
 
 const footnoteRecord = (entry: Entry): RecordedFootnote => {
-  const { id, number, atl, fullSentence, btl, formats, change, sources } = entry;
+  const { id, number, atl, fullSentence, btl, formats, change, sources, screenshotsAround = [] } = entry;
+  const rows = addedRowsOf(entry);
+  const added = { signOffs: rows.flatMap(({ signOffs }) => signOffs), screenshots: [...rows.flatMap(({ content }) => content.screenshots), ...screenshotsAround] };
   return {
     id,
     number,
@@ -200,29 +272,37 @@ const footnoteRecord = (entry: Entry): RecordedFootnote => {
     formats,
     ...(change && { change }),
     sources: sources.map((source) => sourceRecord(entry, source)),
+    ...(added.signOffs.length + added.screenshots.length > 0 && { added }),
   };
 };
 
 /**
  * Writes a Word sub doc with one entry per footnote, each on its own page, and in it one row per source. Deleted footnotes
- * go in a section at the end, so they must come last.
+ * go in a section at the end, so they must come last. What people put in the previous sub doc is copied from there.
  */
-export function writeSubDoc(entries: Entry[], settings: SubDocSettings = {}, round = 1): Uint8Array {
+export function writeSubDoc(entries: Entry[], settings: SubDocSettings = {}, round = 1, previous?: Previous): Uint8Array {
   const { showFullSentence = true, customFields = [] } = settings;
   const bookmarks = new Bookmarks(entries);
   const controls = new Controls(bookmarks);
   const pictures = new Pictures();
   const comments = new Comments(entries);
-  const write = (some: Entry[]) => some.map((one) => entry(one, round, settings, { controls, pictures, bookmarks, comments })).join("");
+  const carried = previous && new CarriedFile(previous, bookmarks, controls.newId, styles, ROOT);
+  const write = (some: Entry[]) => some.map((one) => entry(one, round, settings, { controls, pictures, bookmarks, comments, carried, entries })).join("");
+  const section = ({ title, about }: { title: string; about: string }) => paragraph(run(title, {}), "Heading2") + paragraph(run(about, {}));
   const deleted = entries.filter(isDeleted);
   const body =
     writeIndex(entries, bookmarks, round) +
     write(entries.filter((one) => !isDeleted(one))) +
-    (deleted.length > 0 ? paragraph(run(DELETED_TITLE, {}), "Heading2") + paragraph(run(DELETED_ABOUT, {})) + write(deleted) : "");
+    (deleted.length > 0 ? section(DELETED) + write(deleted) : "") +
+    (previous?.unplaced.length ? section(UNPLACED) + carried!.blocks(previous.unplaced) : "");
+  // The links come first, because they are what copies the files.
+  const carriedLinks = carried?.relationships ?? "";
+  const { defaults, overrides } = contentTypes(carried);
   const record = newRecord({
     round,
     settings: { showFullSentence, customFields },
     footnotes: entries.map(footnoteRecord),
+    ...(previous?.unplacedScreenshots.length && { unplacedScreenshots: previous.unplacedScreenshots }),
     ...(comments.record.length > 0 && { comments: comments.record }),
   });
   const commentParts = comments.parts();
@@ -230,7 +310,9 @@ export function writeSubDoc(entries: Entry[], settings: SubDocSettings = {}, rou
     "[Content_Types].xml": `<Types xmlns="${PACKAGE}/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
 <Default Extension="xml" ContentType="application/xml"/>
-${[...new Set(pictures.files.map(({ screenshot }) => screenshot.type))].map((type) => `<Default Extension="${type}" ContentType="image/${type}"/>`).join("")}
+${[...new Set(pictures.files.map(({ screenshot }) => screenshot.type))].filter((type) => !defaults.has(type)).map((type) => `<Default Extension="${type}" ContentType="image/${type}"/>`).join("")}
+${[...defaults].map(([extension, type]) => `<Default Extension="${extension}" ContentType="${escape(type)}"/>`).join("")}
+${overrides}
 <Override PartName="/word/document.xml" ContentType="${WORD_TYPE}.document.main+xml"/>
 <Override PartName="/word/styles.xml" ContentType="${WORD_TYPE}.styles+xml"/>
 <Override PartName="/word/settings.xml" ContentType="${WORD_TYPE}.settings+xml"/>
@@ -248,18 +330,19 @@ ${commentParts.map(({ name, type }) => `<Override PartName="/word/${name}.xml" C
 <Relationship Id="rId3" Type="${OFFICE}/relationships/customXml" Target="../customXml/item1.xml"/>
 ${pictures.files.map(({ name, linkId }) => `<Relationship Id="${linkId}" Type="${OFFICE}/relationships/image" Target="media/${name}"/>`).join("")}
 ${commentParts.map(({ name, relationship }) => `<Relationship Id="rId_${name}" Type="${relationship}" Target="${name}.xml"/>`).join("")}
+${carriedLinks}
 </Relationships>`,
     "customXml/item1.xml": recordToXml(record),
     "customXml/itemProps1.xml": `<ds:datastoreItem ds:itemID="{6F1B7C52-3D0A-4E5B-9C55-0A4D5E1F2B34}" xmlns:ds="${OFFICE}/customXml"><ds:schemaRefs><ds:schemaRef ds:uri="${RECORD_NAMESPACE}"/></ds:schemaRefs></ds:datastoreItem>`,
     "customXml/_rels/item1.xml.rels": `<Relationships xmlns="${PACKAGE}/relationships">
 <Relationship Id="rId1" Type="${OFFICE}/relationships/customXmlProps" Target="itemProps1.xml"/>
 </Relationships>`,
-    "word/document.xml": `<w:document xmlns:w="${W}" xmlns:w15="${W15}" xmlns:mc="${MC}" xmlns:r="${OFFICE}/relationships" xmlns:wp="${DRAWING}/wordprocessingDrawing" xmlns:a="${DRAWING}/main" xmlns:pic="${DRAWING}/picture" mc:Ignorable="w15"><w:body>${body}<w:sectPr><w:pgSz w:w="${PAGE.width}" w:h="${PAGE.height}" w:orient="landscape"/><w:pgMar w:top="${PAGE.margin}" w:right="${PAGE.margin}" w:bottom="${PAGE.margin}" w:left="${PAGE.margin}" w:header="${PAGE.margin}" w:footer="${PAGE.margin}" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+    "word/document.xml": `${rootWith(carried)}><w:body>${carried?.withLinks(body) ?? body}<w:sectPr><w:pgSz w:w="${PAGE.width}" w:h="${PAGE.height}" w:orient="landscape"/><w:pgMar w:top="${PAGE.margin}" w:right="${PAGE.margin}" w:bottom="${PAGE.margin}" w:left="${PAGE.margin}" w:header="${PAGE.margin}" w:footer="${PAGE.margin}" w:gutter="0"/></w:sectPr></w:body></w:document>`,
     ...Object.fromEntries(commentParts.map(({ name, xml }) => [`word/${name}.xml`, xml])),
     ...(comments.links.length > 0 && {
       "word/_rels/comments.xml.rels": `<Relationships xmlns="${PACKAGE}/relationships">${comments.links.map(({ id, address }) => `<Relationship Id="${id}" Type="${OFFICE}/relationships/hyperlink" Target="${escape(address)}" TargetMode="External"/>`).join("")}</Relationships>`,
     }),
-    "word/styles.xml": styles,
+    "word/styles.xml": styles.replace("</w:styles>", () => `${carried?.styles ?? ""}</w:styles>`).replace(/^<w:styles xmlns:w="[^"]*"/, () => rootWith(carried).replace("<w:document", "<w:styles")),
     // Without the first setting, Word opens the file in Compatibility Mode. The second is Word's
     // option “Do not compress images in file”: a compressed screenshot would no longer match its fingerprint.
     "word/settings.xml": `<w:settings xmlns:w="${W}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat><w:doNotAutoCompressPictures/></w:settings>`,
@@ -269,5 +352,21 @@ ${commentParts.map(({ name, relationship }) => `<Relationship Id="rId_${name}" T
   return zipSync({
     ...Object.fromEntries(Object.entries(parts).map(([name, xml]) => [name, strToU8(header + xml)])),
     ...Object.fromEntries(pictures.files.map(({ name, screenshot }) => [`word/media/${name}`, screenshot.bytes])),
+    ...carried?.files,
   });
+}
+
+/** The type of each file that was copied. One type can stand for every file with the same ending. */
+function contentTypes(carried: CarriedFile | undefined): { defaults: Map<string, string>; overrides: string } {
+  const defaults = new Map<string, string>();
+  const overrides = (carried?.types ?? []).flatMap(({ path, type }) => {
+    const extension = /\.(\w+)$/.exec(path)?.[1]?.toLowerCase();
+    if (!type || (extension && defaults.get(extension) === type)) return [];
+    if (extension && extension !== "xml" && extension !== "rels" && !defaults.has(extension)) {
+      defaults.set(extension, type);
+      return [];
+    }
+    return [`<Override PartName="/${escape(path)}" ContentType="${escape(type)}"/>`];
+  });
+  return { defaults, overrides: overrides.join("") };
 }

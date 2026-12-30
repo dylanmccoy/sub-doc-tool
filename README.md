@@ -47,11 +47,26 @@ the current one first. The new index and headings give each footnote a label, it
 
 The comparison uses the text stored in the previous sub doc, so typing over the visible text doesn't matter. Repeated footnotes
 such as "Id." are matched by their sentence and by the footnotes around them. When that isn't enough to be certain, they
-aren't matched. Sign-offs and custom fields follow each source. A Changed footnote asks again for each job that someone has
+aren't matched. A Changed footnote asks again for each job that someone has
 already dated. Work counts as done when it has a name and nothing but a date, so "by Oct 15" still needs attention.
 
-Status: early version. Round 1 works. **Later rounds aren't ready for real use:** screenshots, notes and sub doc
-comments aren't carried over yet, and a footnote that was edited isn't recognized, so it is listed as Deleted and as New.
+Everything people added follows its source, as Word stored it: screenshots with their size and quality, notes, custom fields,
+formatting, lists, tables, links, text boxes, and sign-offs with their names and dates. A deleted footnote's entry keeps its
+sourcing. Tracked changes in the sub doc are accepted.
+
+- A row that someone added, copied or split off stays below the row it follows.
+- A row that people split stays split if its rows have the whole part of the BTL between them. Otherwise each row shows the
+  whole part, with the shorter line below it, because that line can also be someone's correction.
+- Words between the entries stay in their entry, and words in the index go to the entry on that line. What fits nowhere goes
+  under "Unplaced" at the end, and the lead is told.
+- Something added to the draft's own text, such as "(check the year)", moves below that text with a word on where it was. If
+  someone changed the text itself, their whole line is there.
+- Sub doc comments and words in the header or footer of a page aren't carried over. The lead is told about both.
+
+The formatting of a name or date in a sign-off isn't kept, but a date that someone struck out doesn't count as done.
+
+Status: early version. Round 1 works. **Later rounds aren't ready for real use:** sub doc comments aren't carried over yet, and
+a footnote that was edited isn't recognized, so it is listed as Deleted, with its sourcing, and as New.
 
 ## Use it
 
@@ -107,6 +122,13 @@ what the tool writes, run this on Windows with Word installed:
 pwsh -File tests/worked-in/edit-in-word.ps1
 ```
 
+## Sub docs that people worked in
+
+`tests/carry-over.spec.ts` checks that every image and note is still there two rounds later. It also does that for each sub doc
+in `private/worked-in/`, which Git ignores. Without any, those tests are skipped.
+
+`tests/fixtures/round-2-from-0.9.0.docx` is an invented sub doc from the version that left sourcing out.
+
 ## Where things are
 
 - `src/create-sub-doc.ts`: the one operation that makes a sub doc, for round 1 or a later one, and a check of the lead's settings that does its first
@@ -118,6 +140,12 @@ pwsh -File tests/worked-in/edit-in-word.ps1
 - `src/record.ts` and `src/markers.ts`: what a sub doc stores for later rounds, and the hidden markers that tie each
   row to its source, and each heading to its footnote. Later versions of the tool must still be able to read both.
 - `src/sub-doc-reader.ts`: reads a sub doc back, with what people added. Later rounds start from it.
+- `src/carry-over.ts`: finds which entry and row everything people added belongs to. `src/sourcing.ts` tells it from what the
+  tool wrote in a row, `src/edited-lines.ts` works out what people changed in the tool's lines, and `src/marks.ts` finds
+  highlights on the draft's words. `src/words.ts` finds the words in a text.
+- `src/carried-file.ts`: copies that to the new sub doc with the files, styles and lists it needs.
+- `src/accept-changes.ts` and `src/edit-paragraph.ts`: accept tracked changes, and take words out of a paragraph or
+  put an explanation in front of it.
 - `src/screenshots.ts`: a screenshot and its fingerprint.
 - `src/entry-fields.ts`: the words the tool writes in a row, so that the reader can tell them from what people add.
 - `src/next-round.ts`: makes the entries of a later round. `src/comparer.ts` matches and labels the footnotes of two rounds, and

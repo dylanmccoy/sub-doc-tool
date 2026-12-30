@@ -1,6 +1,6 @@
 import type { Element } from "@xmldom/xmldom";
 import type { FormattedText } from "./formatted-text";
-import { readParagraphs } from "./paragraphs";
+import { readParagraphs, type Symbol } from "./paragraphs";
 import type { Styles } from "./styles";
 import { anyAttr, attr, elements, type WordFile } from "./word-file";
 
@@ -25,6 +25,8 @@ export interface ArticleComment {
 export interface CommentParagraph extends FormattedText {
   /** Web and email addresses, and the words that link to them. */
   links: { start: number; end: number; address: string }[];
+  /** The symbols that its text has something else in place of. */
+  symbols: { start: number; end: number; symbol: Symbol }[];
 }
 
 /** An article comment, then its replies in order. */
@@ -90,4 +92,5 @@ const readContent = (comment: Element, styles: Styles, addresses: Map<string, st
       const address = step.kind === "text" && !step.isGone && step.link ? addresses.get(step.link) : undefined;
       return address && step.kind === "text" ? [{ start: step.at, end: step.at + step.text.length, address }] : [];
     }),
+    symbols: steps.flatMap((step) => (step.kind === "text" && !step.isGone && step.symbol ? [{ start: step.at, end: step.at + step.text.length, symbol: step.symbol }] : [])),
   }));

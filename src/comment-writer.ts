@@ -3,7 +3,7 @@ import type { Anchor } from "./bookmarks";
 import type { Entry } from "./entry";
 import type { ToolField } from "./entry-fields";
 import { slice } from "./formatted-text";
-import { escape, formattedRuns } from "./markup";
+import { escape, formattedRuns, run } from "./markup";
 import type { RecordedComment } from "./record";
 import { W } from "./word-file";
 
@@ -48,7 +48,7 @@ export class Comments {
         const top = this.add(first, "article");
         const all = [top, ...replies.map((reply) => this.add(reply, "article", top.paraId))];
         if (note) {
-          const paragraphs = note.map((line) => ({ ...line, links: [] }));
+          const paragraphs = note.map((line) => ({ ...line, links: [], symbols: [] }));
           // It is only about the comment, so it is resolved with it.
           all.push(this.add({ author: TOOL_AUTHOR, initials: "SDT", durableIds: [], paragraphs, isResolved: first.isResolved }, "tool"));
         }
@@ -120,7 +120,7 @@ export class Comments {
   }
 
   private commentXml({ id, paraId, comment: { author, initials, date, paragraphs } }: Written): string {
-    const lines = paragraphs.length > 0 ? paragraphs : [{ text: "", formats: [], links: [] }];
+    const lines = paragraphs.length > 0 ? paragraphs : [{ text: "", formats: [], links: [], symbols: [] }];
     const content = lines.map((line, i) => {
       const lastId = i === lines.length - 1 ? ` w14:paraId="${paraId}" w14:textId="77777777"` : "";
       return `<w:p${lastId}>${i === 0 ? "<w:r><w:annotationRef/></w:r>" : ""}${this.runs(line)}</w:p>`;
@@ -134,11 +134,28 @@ export class Comments {
     for (const { start, end, address } of line.links) {
       const id = `rIdLink${this.links.length + 1}`;
       this.links.push({ id, address });
-      runs += withBreaks(formattedRuns(slice(line, at, start))) + `<w:hyperlink r:id="${id}">${withBreaks(formattedRuns(slice(line, start, end), "Hyperlink"))}</w:hyperlink>`;
+      runs += withSymbols(line, at, start) + `<w:hyperlink r:id="${id}">${withSymbols(line, start, end, "Hyperlink")}</w:hyperlink>`;
       at = end;
     }
-    return runs + withBreaks(formattedRuns(slice(line, at, line.text.length)));
+    return runs + withSymbols(line, at, line.text.length);
   }
+}
+
+/** The runs of part of a line, with its symbols as they were. */
+function withSymbols(line: CommentParagraph, from: number, to: number, style?: string): string {
+  const plain = (start: number, end: number) => withBreaks(formattedRuns(slice(line, start, end), style));
+  let at = from;
+  let runs = "";
+  for (const { start, end, symbol } of line.symbols) {
+    if (start < from || end > to) continue;
+    const code = symbol.isUnicode && /^[0-9A-F]{1,6}$/i.test(symbol.char) ? parseInt(symbol.char, 16) : NaN;
+    // Word can't open a symbol without a proper number.
+    const isWhole = /^[0-9A-F]{4}$/i.test(symbol.char) && !symbol.isUnicode;
+    const shown = code <= 0x10ffff ? run(String.fromCodePoint(code), {}) : isWhole ? `<w:r><w:sym w:font="${escape(symbol.font)}" w:char="${symbol.char}"/></w:r>` : plain(start, end);
+    runs += plain(at, start) + shown;
+    at = end;
+  }
+  return runs + plain(at, to);
 }
 
 /** A line break inside a paragraph is a line break in the text. */

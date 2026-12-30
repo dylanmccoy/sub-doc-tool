@@ -7,6 +7,7 @@ import { gone, parMark, tracked } from "./fixtures/tracked-shapes";
 import { addComments, commentEnd, commentStart, editParts, type CommentToWrite } from "./known-answer/comments";
 import { invented } from "./known-answer/invented";
 import { buildPair } from "./known-answer/markup";
+import { editBody, editEntries, editPart } from "./support/edit-word";
 import { readBack } from "./support/read-back";
 import { readShownComments, type ShownComment } from "./support/read-comments";
 
@@ -127,6 +128,7 @@ const EDITED: [name: string, body: string, expected: string[][], warned?: string
   ["a space deleted", p(t("Lamps glow "), on(1, t("to"), tracked("del", gone(" ")), t("day")), t("."), fn(1)), [["today", "to~~ ~~day", "deleted a space"]]],
   ["a footnote deleted, but not its sentence", p(t("Lamps "), on(1, tracked("del", gone("never "))), t("glow"), tracked("del", fn(1)), t(" at night."), fn(2)), [["glow", "~~never~~", 'deleted "never"']]],
   ["two marks that no longer share an ATL", p(t("Lamps "), on(1, tracked("del", gone("never "))), t("glow."), fn(1), tracked("ins", t(" Oil burns.")), fn(2)), [["glow", "~~never~~", 'deleted "never"']]],
+  ["punctuation after a mark deleted with the words", p(t("Lamps glow"), fn(1), on(1, tracked("del", gone(", mostly"))), t(", and burn."), fn(2)), [["and", "~~, mostly~~", 'deleted ", mostly"', "FN 2"]]],
   ["a sentence deleted with its footnote", p(on(1, tracked("del", gone("Lamps glow."))), tracked("del", fn(1)), t(" Oil burns."), fn(2)), [], "Lamps glow."],
   ["a paragraph deleted with its footnote", p(parMark("del"), on(1, tracked("del", gone("Lamps glow."))), tracked("del", fn(1))) + p(t("Oil burns."), fn(2)), [], "Lamps glow."],
   ["words deleted from two ATLs", p(t("Lamps "), on(1, tracked("del", gone("glow")), fn(1), tracked("del", gone(" at night"))), t(" still."), fn(2)), [], "glow at night"],
@@ -201,6 +203,72 @@ test("a comment stays on the words that weren't moved, and follows words that we
     ["FN 2 ATL: very", "Comment 2"],
     ["FN 2 ATL: very", 'In the article, this comment was on "==very=="', 'Tracked changes moved "very" here.'],
   ]);
+});
+
+test("words that were cut and pasted keep one comment, even if they weren't stored as a move", () => {
+  const body = p(t("Lamps "), on(1, tracked("del", gone("often"))), t(" glow."), fn(1)) + p(t("Oil burns "), on(2, tracked("ins", t("often"))), t("."), fn(2));
+  const same = make(draftWith(body, undefined, [comment(1, "Cite?"), comment(2, "Cite?", { resolved: true })])).shown;
+  expect(brief(same)).toEqual([["FN 2 ATL: often", "Cite?"], ["FN 2 ATL: often", 'In the article, this comment was on "__often__"', 'Tracked changes inserted "often".']]);
+  // The new copy is the one that is left once the changes are accepted.
+  expect(same.map(({ resolved }) => resolved)).toEqual([true, true]);
+  expect(brief(make(draftWith(body)).shown).map(([, text]) => text)).toEqual(["Comment 1", expect.any(String), "Comment 2", expect.any(String)]);
+});
+
+const deletedRow = (...content: string[]) =>
+  `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:trPr>${tracked("del")}</w:trPr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>${p(...content)}</w:tc></w:tr></w:tbl>`;
+
+test("a commented range that starts or ends in a deleted row is on the words that are left", () => {
+  const { shown, warnings } = make(
+    draftWith(
+      deletedRow(commentStart(1), t("Old row")) + p(t("Bright lamps"), commentEnd(1), t(" glow "), commentStart(2), t("at night."), fn(1)) + deletedRow(t("Dim"), commentEnd(2)) + p(t("Oil."), fn(2)) + deletedRow(on(3, t("Gone"))),
+    ),
+  );
+  expect(brief(shown)).toEqual([
+    ["FN 1 ATL: Bright lamps", "Comment 1"],
+    ["FN 1 ATL: Bright lamps", 'In the article, this comment was on "~~Old row~~ Bright lamps"', 'Tracked changes deleted "Old row".'],
+    ["FN 1 ATL: at night.", "Comment 2"],
+    ["FN 1 ATL: at night.", 'In the article, this comment was on "at night. ~~Dim~~"', 'Tracked changes deleted "Dim".'],
+  ]);
+  expect(warnings.join()).toContain("Editor A on “Gone”");
+});
+
+test("a comment on hidden text isn't put on other words", () => {
+  const { shown, warnings } = make(draftWith(p(t("Lamps "), on(1, "<w:r><w:rPr><w:vanish/></w:rPr><w:t>check this</w:t></w:r>"), t("glow."), fn(1))));
+  expect(shown).toEqual([]);
+  expect(warnings.join()).toContain("Editor A on “check this”");
+});
+
+test("symbols in a comment are kept", () => {
+  const draft = editParts(draftWith(p(on(1, t("Lamps.")), fn(1))), {
+    "word/comments.xml": (xml) =>
+      xml.replace("<w:comments ", '<w:comments xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:w16se="http://schemas.microsoft.com/office/word/2015/wordml/symex" ').replace(
+        /<w:t [^>]*>Comment 1<\/w:t><\/w:r>/,
+        '<w:t>Ask </w:t></w:r><w:r><w:sym w:font="Wingdings" w:char="F0E0"/></w:r><w:r><mc:AlternateContent><mc:Choice Requires="w16se"><w16se:symEx w16se:font="Segoe UI Emoji" w16se:char="1F642"/></mc:Choice><mc:Fallback><w:t>?</w:t></mc:Fallback></mc:AlternateContent></w:r><w:r><w:t> Ana</w:t></w:r>',
+      ),
+  });
+  const { subDoc, shown } = make(draft);
+  expect(shown[0]!.text).toEqual(["Ask \u{1F642} Ana"]);
+  expect(strFromU8(unzipSync(subDoc)["word/comments.xml"]!)).toContain('Ask </w:t></w:r><w:r><w:sym w:font="Wingdings" w:char="F0E0"/></w:r>');
+});
+
+test("three rounds have each comment once, and only the comments that people made are reported as left behind", () => {
+  const draft = draftWith(p(t("Lamps "), on(1, tracked("del", gone("almost ")), t("always")), t(" glow."), fn(1)) + p(t("Oil burns."), fn(2)), { 1: "See Lamp v. Oil, 12 U.S. 34 (1804); Wick v. Glass, 13 U.S. 5 (1805).", 2: "Two." });
+  const one = createSubDoc({ draft });
+  const typed = editEntries(one.subDoc, (xml) => xml.replace(/(Notes<\/w:t><\/w:r><w:r><w:t xml:space="preserve"> {2})/, "$1My note."));
+  const two = createSubDoc({ draft, previousSubDoc: typed });
+  const three = createSubDoc({ draft, previousSubDoc: two.subDoc });
+  expect(readShownComments(one.subDoc)).toHaveLength(2);
+  for (const { subDoc, warnings } of [two, three]) {
+    expect(readShownComments(subDoc)).toEqual(readShownComments(one.subDoc));
+    expect(warnings.join()).not.toContain("comment");
+    const everything = strFromU8(unzipSync(subDoc)["word/document.xml"]!);
+    expect(everything.split("My note.")).toHaveLength(2);
+    expect(everything).not.toContain("almost");
+  }
+  // Someone answers the article comment in the sub doc.
+  const reply = '<w:comment w:id="99" w:author="Ana"><w:p w14:paraId="40000001"><w:r><w:t>Done.</w:t></w:r></w:p></w:comment>';
+  const answered = editPart(editBody(two.subDoc, (xml) => xml.replace(/<w:commentRangeEnd /, '<w:r><w:commentReference w:id="99"/></w:r>$&')), "word/comments.xml", (xml) => xml.replace("</w:comments>", `${reply}$&`));
+  expect(createSubDoc({ draft, previousSubDoc: answered }).warnings).toContain("Sub doc comments aren't carried over. Look at the ones in the round 2 sub doc: FN 1.");
 });
 
 test("a comment on a footnote's mark is on its whole ATL, in the entry of each footnote that shares it", () => {
