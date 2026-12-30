@@ -141,7 +141,7 @@ export const nameInHeading = (heading: string) => /^(?:Old )?FN \d+(?: \(was \d+
 
 export interface ToolField {
   /** What kind of field it is, in every round and row. */
-  key: "ATL" | "BTL" | "Full sentence" | "Meant" | "BTL part";
+  key: "ATL" | "BTL" | "Previous ATL" | "Previous BTL" | "Full sentence" | "Meant" | "BTL part";
   name: string;
   content: FormattedText;
   /** The style of its paragraphs, if it isn't the normal one. */
@@ -151,13 +151,16 @@ export interface ToolField {
 /** The fields above the sign-offs, which come from the draft. The last one is the part of the BTL that cites the source, or did. */
 export function toolFields(footnote: Omit<RecordedFootnote, "id" | "sources" | "added">, sources: (FormattedText & Pick<RecordedSource, "oldPart" | "meant">)[], index: number, showFullSentence: boolean): ToolField[] {
   const { atl, fullSentence, btl, formats } = footnote;
+  const { previousAtl, previousBtl } = footnote.change ?? {};
   const { oldPart, meant } = sources[index]!;
   const partCount = currentSources(sources).length;
   const orWhyNot = (content: FormattedText) => (content.text ? content : { text: "(This footnote has no visible text.)", formats: [] });
   return [
     // The number is on every row, because a tall screenshot can push a row to a page without the heading.
     { key: "ATL", name: atlName(footnote), content: atlOrWhyNot(footnote), style: "ATL" },
+    ...(index === 0 && previousAtl ? [{ key: "Previous ATL" as const, name: "Previous ATL", content: previousAtl.text ? previousAtl : { text: "(No visible ATL.)", formats: [] }, style: "ATL" }] : []),
     ...(index === 0 ? [{ key: "BTL" as const, name: "BTL", content: orWhyNot({ text: btl, formats: formats.btl }) }] : []),
+    ...(index === 0 && previousBtl ? [{ key: "Previous BTL" as const, name: "Previous BTL", content: orWhyNot(previousBtl) }] : []),
     ...(showFullSentence && fullSentence !== atl
       ? [{ key: "Full sentence" as const, name: "Full sentence", content: { text: fullSentence, formats: formats.fullSentence } }]
       : []),

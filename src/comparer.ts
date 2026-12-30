@@ -164,7 +164,11 @@ class Differences {
       hasPlaceholder(`${now.btl}\n${now.fullSentence}`) && "It has a symbol, equation, picture or other content that the tool can't compare",
     ].filter((reason) => reason !== false);
     const previousNumber = before.number;
-    if (reasons.length > 0) return { label: "Changed", previousNumber, reason: reasons.join(". ") };
+    const previousText = {
+      ...(before.atl !== now.atl && { previousAtl: { text: before.atl, formats: before.formats.atl } }),
+      ...(before.btl !== now.btl && { previousBtl: { text: before.btl, formats: before.formats.btl } }),
+    };
+    if (reasons.length > 0) return { label: "Changed", previousNumber, reason: reasons.join(". "), ...previousText };
     const texts = ["btl", "atl", "fullSentence"] as const;
     if (!texts.every((text) => sameFormats(now.formats[text], before.formats[text]))) return { label: "Minor", previousNumber, reason: "Only formatting changed" };
     if (now.number !== before.number) return { label: "Renumbered", previousNumber, reason: "Only the number changed" };

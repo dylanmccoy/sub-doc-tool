@@ -160,7 +160,7 @@ function entry(one: Entry, round: number, { showFullSentence = true, customField
       key === "BTL part" && part && content.text.startsWith(part.words, part.start) ? shortened(content, part) : content;
     return fields.map(({ key, name, content, style }, at) => {
       const shown = shorten(key, addMarks(content, marks.filter((mark) => mark.field === key)));
-      const isOld = isDeleted(from) || ((key === "BTL part" || key === "Meant") && from.sources[i]!.oldPart !== undefined);
+      const isOld = isDeleted(from) || key === "Previous ATL" || key === "Previous BTL" || ((key === "BTL part" || key === "Meant") && from.sources[i]!.oldPart !== undefined);
       const slot = marker && i === 0 && at === 0 ? comments.slot(from.id, shown.text.length) : [];
       const anchors = [...anchorsIn(key, content), ...comments.startedIn(placesIn(key), key, shown.text), ...slot];
       return field(name, bookmarks.linkedLines(shown, isOld, anchors), style, at === fields.length - 1 ? marker : undefined);

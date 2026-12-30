@@ -1,3 +1,5 @@
+import type { FormattedText } from "./formatted-text";
+
 /** What happened to a footnote since the previous round. An entry gets the first of these that applies. */
 export type Label = "New" | "Unsure" | "Changed" | "Minor" | "Renumbered" | "Deleted" | "Unchanged";
 
@@ -8,6 +10,9 @@ export interface Change {
   previousNumber?: number;
   /** What changed, in a few words. */
   reason?: string;
+  /** Only the fields that differ from the previous draft. Never includes an earlier comparison. */
+  previousAtl?: FormattedText;
+  previousBtl?: FormattedText;
 }
 
 /** The entry of a deleted footnote keeps its old number, and nobody has work to do in it. */
