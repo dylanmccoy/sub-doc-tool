@@ -186,13 +186,13 @@ class Differences {
       sentenceNeighbor ||
       hasPlaceholder(now.fullSentence);
     if (wholeChanged) return sources.map(() => true);
-    let seenCitation = false;
+    let seenSource = false;
     let seenPlaceholder = false;
     return sources.map((source) => {
       const hasUnknown = hasPlaceholder(source.text);
-      const refersBefore = PREVIOUS_SOURCE.test(source.text) && ((previousSource && !seenCitation) || seenPlaceholder);
+      const refersBefore = PREVIOUS_SOURCE.test(source.text) && ((previousSource && !seenSource) || seenPlaceholder);
       if (citesItself(source.text)) {
-        seenCitation = true;
+        seenSource = true;
         seenPlaceholder = hasUnknown;
       } else if (hasUnknown) {
         seenPlaceholder = true;

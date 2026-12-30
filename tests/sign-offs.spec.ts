@@ -391,6 +391,22 @@ test.describe("sign-offs across rounds in the sub doc", () => {
       ["1 CC Ana Lark: Oct 6, 2026", "1 QC Ben Moss: Oct 6, 2026"],
     ]);
   });
+
+  test("a deleted source row whose finished sign-offs were restored still gets new sign-offs when the sentence changes", () => {
+    const ROW = /<w:tr><w:trPr><w:cantSplit\/><\/w:trPr>.*?(?=<w:tr><w:trPr><w:cantSplit\/>|<\/w:tbl><w:p><w:pPr><w:pStyle w:val="Heading2"\/>|<\/w:tbl><w:sectPr)/gs;
+    const first = signAll(round1([`Lamps glow. | See ${DOE}; ${SMITH}.`]));
+    const second = next(first, `Lamps glow. | See ${DOE}; ${SMITH}.`).subDoc;
+    const deleted = editEntries(second, (xml) => xml.replace(ROW, ""));
+    const third = next(deleted, `Most lamps glow. | See ${DOE}; ${SMITH}.`).subDoc;
+    expect(signOffSummary(third, "FN 1")).toEqual([
+      ["1 CC Ana Lark: Oct 6, 2026", "1 QC Ben Moss: Oct 6, 2026", "3 CC -", "3 QC -"],
+      ["1 CC Ana Lark: Oct 6, 2026", "1 QC Ben Moss: Oct 6, 2026", "3 CC -", "3 QC -"],
+    ]);
+    expect(readIndexTable(third, "Needs attention this round").map(([who, job]) => `${who} ${job}`)).toEqual([
+      "Unassigned CC",
+      "Unassigned QC",
+    ]);
+  });
 });
 
 /** Checks round 2 sign-off requests against an answer key after signing every round 1 sign-off. */

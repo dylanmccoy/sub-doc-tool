@@ -66,6 +66,8 @@ export class CarryOver {
   private readonly own = new Map<string, [Element, StoredRow]>();
   /** What people put in each of those. */
   private readonly ownContent = new Map<string, AddedRow>();
+  /** One stable placeholder per source whose own row is missing, so later lookups match it. */
+  private readonly missingContent = new Map<string, RowContent>();
   private readonly addedBelow = new Map<string, AddedRow[]>();
   private readonly around = new Map<string, Around>();
   private readonly unclear = new Set<string>();
@@ -489,8 +491,13 @@ export class CarryOver {
   contentOf(source: RecordedSource): Required<Pick<EntrySource, "signOffs" | "content" | "added">> {
     // Without a row of its own, it starts again with all of them.
     const gone = this.gone?.restored.get(source.id)?.map(({ signOff }) => signOff) ?? this.writtenIn(source);
-    const { signOffs, content } = this.ownContent.get(source.id) ?? { signOffs: [], content: { ...NO_CONTENT, prompt: MISSING_PROOF } };
-    return { signOffs: [...gone.filter(isDone), ...signOffs, ...gone.filter((one) => !isDone(one))], content, added: this.addedBelow.get(source.id) ?? [] };
+    const own = this.ownContent.get(source.id);
+    let content = own?.content;
+    if (!content) {
+      content = this.missingContent.get(source.id) ?? { ...NO_CONTENT, prompt: MISSING_PROOF };
+      this.missingContent.set(source.id, content);
+    }
+    return { signOffs: [...gone.filter(isDone), ...(own?.signOffs ?? []), ...gone.filter((one) => !isDone(one))], content, added: this.addedBelow.get(source.id) ?? [] };
   }
 
   /**
