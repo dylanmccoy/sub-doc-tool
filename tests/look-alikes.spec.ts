@@ -112,6 +112,40 @@ test.describe("article comments that look the same go by where they are", () => 
     const alike = draftWith(LAMPS_1 + p(on(2, t("Lamps")), t(" burn."), fn(2)) + WAX(), cite(1), cite(2));
     expect(threads(next(copyOf(alike, "Lamps burn.", "Cite?"), alike).subDoc)).toEqual(["FN 1 Lamps | Cite?", `FN 2 Lamps burn. | ${UNCLEAR} -> On the copy`, "FN 2 Lamps | Cite?"]);
   });
+
+  test("an answer in a copied row whose original was deleted goes to the comment that was on the same words", () => {
+    const moveRows = (subDoc: Uint8Array, ...rows: [words: string, after: string][]) => {
+      const file = new CommentedFile(subDoc);
+      for (const [words, after] of rows) {
+        const row = file.find("tr", words, after);
+        file.copy(row);
+        file.remove(row);
+      }
+      return file.save();
+    };
+    const line = p(on(1, t("Lamps")), t(" and "), on(2, t("lights")), t(" glow."), fn(1)) + OIL() + WAX();
+    const one = draftWith(line, cite(1), cite(2));
+    const copied = moveRows(answerBoth(createSubDoc({ draft: one }).subDoc), ["Lamps and lights glow.", "FN 1"]);
+    for (const draft of [one, withoutIds(one)]) expect(threads(next(copied, draft).subDoc)).toEqual(["FN 1 Lamps | Cite? -> To the first", "FN 1 lights | Cite? -> To the second"]);
+    // Both are on the same words, in two entries.
+    const alike = draftWith(LAMPS_1 + p(on(2, t("Lamps")), t(" burn."), fn(2)) + WAX(), cite(1), cite(2));
+    const both = moveRows(answerEach(createSubDoc({ draft: alike }).subDoc), ["Lamps glow now.", "FN 1"], ["Lamps burn.", "FN 1 ATL"]);
+    expect(threads(next(both, alike).subDoc)).toEqual(["FN 1 Lamps | Cite? -> To the first", "FN 2 Lamps | Cite? -> To the second"]);
+    // On the same words in one entry, nothing shows which is which.
+    const twice = draftWith(LAMPS(on(1, on(2, t("Lamps")))) + OIL() + WAX(), cite(1), cite(2));
+    const kept = threads(next(moveRows(answerBoth(createSubDoc({ draft: twice }).subDoc), ["Lamps glow now.", "FN 1"]), twice).subDoc);
+    expect(kept).toEqual([`FN 1 Lamps glow now. | ${UNCLEAR} -> To the first`, `FN 1 Lamps glow now. | ${UNCLEAR} -> To the second`, "FN 1 Lamps | Cite?", "FN 1 Lamps | Cite?"]);
+  });
+
+  test("a copied discussion keeps its replies, also when another one has the same reply", () => {
+    const yes = (id: number, to: string) => cite(id, { text: "Yes", replyTo: to });
+    const one = draftWith(p(on(1, on(3, t("Lamps"))), t(" and "), on(2, on(4, t("lights"))), t(" glow."), fn(1)) + OIL() + WAX(), cite(1), cite(2), yes(3, "10000001"), yes(4, "10000002"));
+    const file = new CommentedFile(answerBoth(createSubDoc({ draft: one }).subDoc));
+    const row = file.find("tr", "Lamps and lights glow.", "FN 1");
+    file.copy(row);
+    file.remove(row);
+    expect(threads(next(file.save(), one).subDoc)).toEqual(["FN 1 Lamps | Cite? -> Yes -> To the first", "FN 1 lights | Cite? -> Yes -> To the second"]);
+  });
 });
 
 test.describe("what nothing can settle", () => {

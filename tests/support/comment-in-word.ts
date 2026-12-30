@@ -154,16 +154,17 @@ export class CommentedFile {
   copy(original: Element, before: Element | null = original.nextSibling as Element | null, into = (before ?? original).parentNode as Element): Element {
     const copy = original.cloneNode(true) as Element;
     for (const name of ["bookmarkStart", "bookmarkEnd"]) all(copy, name).forEach((el) => el.parentNode!.removeChild(el));
-    const paraIds = new Map<string, string>();
-    for (const mark of all(copy, "commentReference")) {
+    const copied = all(copy, "commentReference").map((mark) => {
       const old = get(mark, "id")!;
-      const id = String(++this.count);
       const comment = all(this.parts.get("comments")!, "comment").find((el) => get(el, "id") === old)!;
-      const paraId = this.paraIdOf(comment);
+      return { old, comment, id: String(++this.count), paraId: this.paraIdOf(comment) };
+    });
+    // A reply can be before the comment that it answers.
+    const paraIds = new Map(copied.map(({ paraId, id }) => [paraId, (0x30000000 + Number(id)).toString(16).toUpperCase()]));
+    for (const { old, comment, id, paraId } of copied) {
       const twin = comment.cloneNode(true) as Element;
-      const own = (0x30000000 + Number(id)).toString(16).toUpperCase();
+      const own = paraIds.get(paraId)!;
       const durableId = (0x50000000 + Number(id)).toString(16).toUpperCase();
-      paraIds.set(paraId, own);
       twin.setAttributeNS(W, "w:id", id);
       all(twin, "p").at(-1)!.setAttributeNS(W14, "w14:paraId", own);
       comment.parentNode!.appendChild(twin);
@@ -183,6 +184,13 @@ export class CommentedFile {
     }
     into.insertBefore(copy, before);
     return copy;
+  }
+
+  /** Deletes something. Word deletes the comments in it too. */
+  remove(el: Element): void {
+    const ids = all(el, "commentReference").map((mark) => get(mark, "id"));
+    for (const comment of all(this.parts.get("comments")!, "comment")) if (ids.includes(get(comment, "id"))) comment.parentNode!.removeChild(comment);
+    el.parentNode!.removeChild(el);
   }
 
   /** The XML of the parts can be changed at the end. */
