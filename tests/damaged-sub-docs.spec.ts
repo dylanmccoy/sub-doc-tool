@@ -966,6 +966,19 @@ test.describe("finished sign-offs don't go, and don't count for another source, 
     });
   });
 
+  for (const [place, btl] of [["below an old part", MOSS], ["below a current row", OILS]] as const) for (const [what, isBlankOne] of [["finished", false], ["blank", true]] as const) {
+    test(`a row that someone added ${place} keeps its own table when someone pastes a ${what} one above it`, () => {
+      const drafts = [SNOW, btl, WAX];
+      const second = next(editEntries(createSubDoc({ draft: draftOf(SNOW, OILS, WAX) }).subDoc, editRows(([a, b, c]) => [sign("Gus Pine", DAY)(a!), sign("Ida Swan", DAY)(b!) + sign("Cy Fenn", "Oct 7, 2026")(withoutBookmarks(b!)), isBlankOne ? c! : sign("Flo Hart", DAY)(c!)])), ...drafts).subDoc;
+      const at = rowsOf(entryXml(second)).findIndex((row) => row.includes("Cy Fenn"));
+      const pasted = next(editEntries(second, editRows((rows) => rows.map((row, i) => (i === at ? row.replace(SIGN_OFFS, (own) => `${SIGN_OFFS.exec(rows.at(-1)!)![0]}<w:p/>${own}`) : row)))), ...drafts);
+      expect(pasted.warnings.join()).toContain("isn't their own");
+      const third = rowsOf(entryXml(pasted.subDoc)).findIndex((row) => row.includes("Cy Fenn"));
+      const { warnings } = next(editEntries(pasted.subDoc, nth(third, () => "")), ...drafts);
+      expect(said(warnings).lostSignOffs).toContain("CC of round 1 by Cy Fenn and QC of round 1 by Cy Fenn");
+    });
+  }
+
   test.describe("in random sub docs with rows that someone added", () => {
     const drafts = [PLUMS, MOSS, WAX, ICE];
     const added = (who: string, note: string) => (row: string) => sign(who, "Oct 1, 2026")(type("Notes", t(note))(withoutBookmarks(row).replace(/<w:tag [^>]*>/, "")));
@@ -1010,7 +1023,8 @@ test.describe("finished sign-offs don't go, and don't count for another source, 
           const placeable = tag.startsWith("sd:f1.") ? ["Signer N0", "Signer N1", "Signer N5"] : tag.startsWith("sd:f2.") ? ["Signer N2", "Signer N7"] : [];
           const allowed = [...(before.get(tag)?.people ?? []), ...placeable];
           say(people.filter((who) => /^Signer/.test(who) && !allowed.includes(who) && !isNamed(who)), `${tag} has, without a word, the sign-offs of`);
-          say((now.get(tag)?.people ?? []).filter((who) => /^Filler/.test(who) && !people.includes(who) && !isNamed(who) && !words.includes("isn't their own")), `${tag} has lost`);
+          // A row inside another one counts for both here, and gets its own place in the new sub doc.
+          if (!done.includes("nest ")) say((now.get(tag)?.people ?? []).filter((who) => /^Filler/.test(who) && !people.includes(who) && !isNamed(who) && !words.includes("isn't their own")), `${tag} has lost`);
         }
       }
       expect(wrong).toEqual([]);

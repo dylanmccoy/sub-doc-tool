@@ -547,6 +547,8 @@ class BodyReader {
       return isAsked && rows.every(({ tables: others }) => others?.map(namedOnes).every((some) => some.length > 0 && !some.some((key) => keys.includes(key))));
     };
     const isInSignOff = (table: Element) => tables.some((other) => other.table !== table && elements(other.table, "tbl").includes(table));
+    /** What was finished in the rows that people added. If it is in no other row now, it is this one's. */
+    const inAddedRows = new Set(markers.length === 0 ? this.record.footnotes.flatMap(addedSignOffs).filter(isDone).map(keyOf) : []);
     const movable = own ? this.finishedForOldParts(own.sourceId) : new Set<string>();
     const ranked = tables
       .filter((one) => (!isMarked(one.table, row) || isUnderLeftLine(one)) && !isInSignOff(one.table))
@@ -570,7 +572,7 @@ class BodyReader {
           table,
           // A copied line can bring another marker, so the sign-offs decide.
           isPossible: !isUncertain && !(own && this.isAnothersTable(own.sourceId, signOffs, isInAnother)) && (!isAnothers || ownCount > otherCount || (ownCount === otherCount && copies === 0 && tables.length === 1)),
-          rank: [ownCount, askedCount * 2 - signOffs.filter((one) => !movable.has(keyOf(one))).length, +!isAnothers, +(own !== undefined && above.get(table) === own.sourceId), +(table === first), -copies],
+          rank: [ownCount + signOffs.filter((one) => inAddedRows.has(keyOf(one)) && !isInAnother(one)).length, askedCount * 2 - signOffs.filter((one) => !movable.has(keyOf(one))).length, +!isAnothers, +(own !== undefined && above.get(table) === own.sourceId), +(table === first), -copies],
         };
       })
       .filter(({ isPossible }) => isPossible);
