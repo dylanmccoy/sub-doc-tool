@@ -46,12 +46,14 @@ export interface RecordedFootnote extends Omit<Footnote, "sources" | "comments">
   /** What this round's heading says about it. Round 1 has none. */
   change?: Change;
   sources: RecordedSource[];
-  /** The sign-offs and the fingerprints of the screenshots that the tool put in its entry outside the rows of its sources. */
+  /** The sign-offs and the fingerprints of the screenshots that the tool put in its entry outside the rows of its sources. `signOffs` doesn't have those below old parts. */
   added?: {
     signOffs: SignOff[];
     screenshots: string[];
     /** The finished sign-offs in rows below an old part. People can place these, as they do with the old part's own. Versions before 0.17.1 don't store them. */
     belowOldParts?: SignOff[];
+    /** The rows with a table that doesn't count: the row's own sign-offs, and those of each such table. Versions before 0.17.1 don't store them. */
+    notCounted?: { signOffs: SignOff[]; tables: SignOff[][] }[];
   };
 }
 
@@ -89,7 +91,7 @@ export const newRecord = (content: Omit<SubDocRecord, "format" | "toolVersion">,
   ...content,
 });
 
-/** Every sign-off that the tool put in rows that people added to an entry. */
+/** The sign-offs that the tool put in rows that people added to an entry. Of those below old parts, only the finished ones are known. */
 export const addedSignOffs = ({ added }: Pick<RecordedFootnote, "added">): SignOff[] => [...(added?.signOffs ?? []), ...(added?.belowOldParts ?? [])];
 
 /** The sources that the BTL has now, without its old parts. */

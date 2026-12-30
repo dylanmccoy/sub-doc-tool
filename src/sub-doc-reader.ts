@@ -536,14 +536,15 @@ class BodyReader {
     const isInAnother = (one: SignOff) => [...(this.finished.get(keyOf(one)) ?? [])].some((other) => other !== row && !isCopy(other));
     /** Someone can delete a table that doesn't count, and leave the line that says so. It is then above the row's own. */
     const isUnderLeftLine = ({ signOffs }: (typeof tables)[number]) => {
-      if (!own || !tables.every((one) => isMarked(one.table, row))) return false;
-      const [named, keys] = [this.namedIn(own.sourceId), signOffs.map(keyOf)];
-      if (named.length > 0 && named.every((key) => keys.includes(key))) return true;
+      if (another || !tables.every((one) => isMarked(one.table, row))) return false;
       const namedOnes = (some: SignOff[]) => some.filter(({ name }) => name).map(keyOf);
-      const notCounted = this.sourceOf(own.sourceId)?.notCounted?.map(namedOnes);
-      const isAsked = signOffs.some((one) => this.writtenIn(own.sourceId).some(({ round, job }) => one.round === round && one.job === job));
+      const keys = signOffs.map(keyOf);
+      // Nothing shows which of the rows that someone added this is.
+      const rows = own ? [{ signOffs: this.writtenIn(own.sourceId), tables: this.sourceOf(own.sourceId)?.notCounted }] : this.record.footnotes.flatMap(({ added }) => added?.notCounted ?? []);
+      if (rows.some((one) => namedOnes(one.signOffs).length > 0 && namedOnes(one.signOffs).every((key) => keys.includes(key)))) return true;
+      const isAsked = rows.some((one) => one.signOffs.some(({ round, job }) => signOffs.some((line) => line.round === round && line.job === job)));
       // A table that nobody had filled in can have any names now, so nothing tells it from the row's own.
-      return isAsked && notCounted !== undefined && !notCounted.some((some) => some.length === 0 || some.some((key) => keys.includes(key)));
+      return isAsked && rows.every(({ tables: others }) => others?.map(namedOnes).every((some) => some.length > 0 && !some.some((key) => keys.includes(key))));
     };
     const isInSignOff = (table: Element) => tables.some((other) => other.table !== table && elements(other.table, "tbl").includes(table));
     const movable = own ? this.finishedForOldParts(own.sourceId) : new Set<string>();

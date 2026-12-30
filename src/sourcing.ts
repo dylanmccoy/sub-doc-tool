@@ -6,14 +6,14 @@ import { CHECK_PROOF, NO_PROOF, OLD_PROMPTS, PROOF_PROMPTS } from "./entry-field
 import type { RowContent } from "./entry";
 import { fieldStart, type StoredRow } from "./sub-doc-reader";
 import { cellsIn, closest, isEmpty } from "./nested-rows";
-import { NOT_COUNTED } from "./sign-offs";
+import { notCountedIn } from "./sign-offs";
 import { attr, childElements, elements, findW, isW, RELATIONSHIPS, W } from "./word-file";
 
 /** Things that people put in a paragraph besides words. */
 const hasObject = (block: Element) => /^(?:drawing|pict|object|AlternateContent|altChunk)$/.test(block.localName!) || elements(block, "*").some((el) => /^(?:drawing|pict|object)$/.test(el.localName!)) || isW(block, "tbl");
 
 /** What the tool wrote above a table that doesn't count. */
-const NOT_COUNTED_LINE = new RegExp(`^${NOT_COUNTED}, because in round \\d+ they were in a table that isn't this row's own:`);
+const NOT_COUNTED_LINE = new RegExp(`^${notCountedIn("\\d+")}`);
 
 /**
  * Takes what people put in a row, and leaves out what the tool wrote there. It works on copies, so the sub doc stays as it is.
@@ -61,7 +61,7 @@ export function takeContent(element: Element, stored: StoredRow, round: number, 
   };
 
   /** Says above a table of sign-offs that someone pasted in the row that they don't count. */
-  const notCounted = (): Element => explain(element.ownerDocument!.createElementNS(W, "w:p"), `${NOT_COUNTED}, because in round ${round} they were in a table that isn't this row's own:`);
+  const notCounted = (): Element => explain(element.ownerDocument!.createElementNS(W, "w:p"), notCountedIn(round));
   const labeled = (block: Element, copy: Element): Element[] => {
     const isExtra = extraTables.some(({ table, isNew }) => isNew && (table === block || elements(block, "tbl").includes(table)));
     return isExtra ? [notCounted(), copy] : [copy];

@@ -16,7 +16,7 @@ import { splitAtSemicolons } from "./sources";
 import { blocksIn, isToolLink, takeContent, trimBlanks } from "./sourcing";
 import { DRAWING, type Content, type StoredRow, type SubDoc, type SubDocRow } from "./sub-doc-reader";
 import { attr, childElements, elements, findW, isW, valOf, W, type WordFile } from "./word-file";
-import { findWords, wordsIn } from "./words";
+import { wordsIn } from "./words";
 
 /** What people put in the previous sub doc outside its entries, and what it takes to copy anything from it. */
 export interface Previous {
@@ -178,7 +178,7 @@ export class CarryOver {
   private goneWithOldPart({ id, notes }: RecordedSource, hasLostScreenshot: boolean): string[] {
     const lines = elements(this.subDoc.stored.body, "p").map((p) => oneSpace(wordsOf(p)));
     const signOffs = (this.gone!.notMoved.get(id) ?? []).map(({ signOff }) => inWords(signOff));
-    const isGone = notes?.some((note) => !lines.some((line) => findWords(line, note) >= 0));
+    const isGone = notes?.some((note) => !lines.some((line) => line.includes(note)));
     return [...(hasLostScreenshot ? ["a screenshot"] : []), ...(isGone ? ["notes"] : []), ...signOffs, ...(notes ? [] : ["notes, if there were any"])];
   }
 

@@ -2,6 +2,7 @@ import { oneSpace } from "./entry";
 import { addedSignOffs, type RecordedFootnote } from "./record";
 import { isDone, type SignOff } from "./sign-offs";
 import type { SubDocRow } from "./sub-doc-reader";
+import { findWords } from "./words";
 
 /** A line of sign-offs that is in the sub doc now. One in a table outside the rows has no row. */
 export interface SignOffLine {
@@ -101,13 +102,13 @@ export function findGoneSignOffs(lines: SignOffLine[], { footnotes, writtenIn, o
   const isPlaced: IsPlace = (group, line) => isInItsEntry(group, line) && line.row !== group.own && !(group.own && line.isExtra);
   /** Someone who places a line usually brings the proof too. */
   const isBesideItsProof: IsPlace = ({ source }, { row }) =>
-    row !== undefined && source !== undefined && (row.screenshots.some(({ fingerprint }) => source.screenshots.includes(fingerprint)) || (source.notes ?? []).some((note) => linesOfRow(row).includes(note)));
+    row !== undefined && source !== undefined && (row.screenshots.some(({ fingerprint }) => source.screenshots.includes(fingerprint)) || (source.notes ?? []).some((note) => linesOfRow(row).some((line) => findWords(line, note) >= 0)));
   /** Two footnotes can have the same proof, so what is in the entry goes first. */
   const isBesideItsProofInEntry: IsPlace = (group, line) => isInItsEntry(group, line) && isBesideItsProof(group, line);
 
   const wasFinished = new Set(footnotes.flatMap((one) => [...one.sources.flatMap(writtenIn), ...addedSignOffs(one)]).filter(isDone).map(keyOf));
-  /** The lines that stand for one that wasn't finished. */
-  const filledIn = new Set<SignOffLine>();
+  /** The lines in sources' own rows that stand for one that wasn't finished before. */
+  const finishedNow = new Set<SignOffLine>();
   /** Someone filled in an unfinished line of a row, took it over, or corrected a finished one. The surest go first. */
   const claimChanged = (isAbout: (one: SignOff) => boolean) => {
     for (const { source, row } of sources) {
@@ -121,7 +122,7 @@ export function findGoneSignOffs(lines: SignOffLine[], { footnotes, writtenIn, o
           // Someone can have placed or pasted another row's line next to it.
           const isNew = (line: SignOffLine) => canBeIt(line) && !wasFinished.has(keyOf(line.signOff));
           const line = claim((other) => isNew(other) && !isElsewhere(other)) ?? claim(isNew) ?? claim(canBeIt);
-          if (line && !isDone(one)) filledIn.add(line);
+          if (line && !isDone(one)) finishedNow.add(line);
           return !line;
         }));
       }
@@ -151,8 +152,8 @@ export function findGoneSignOffs(lines: SignOffLine[], { footnotes, writtenIn, o
   // Someone can place one over a line that was still blank.
   for (const group of belowOldParts) {
     group.signOffs = group.signOffs.filter((one) => {
-      const line = [...filledIn].find((other) => isInItsEntry(group, other) && isSameLine(other.signOff, one));
-      return !(line && filledIn.delete(line));
+      const line = [...finishedNow].find((other) => isInItsEntry(group, other) && isSameLine(other.signOff, one));
+      return !(line && finishedNow.delete(line));
     });
   }
   for (const groups of [added, deleted, renewed]) claimFor(groups, isNamed, () => true);

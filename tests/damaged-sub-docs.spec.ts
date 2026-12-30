@@ -1108,6 +1108,19 @@ test.describe("finished sign-offs don't go, and don't count for another source, 
       });
     }
 
+    for (const [who, day, more] of [["Cy Fenn", "Oct 7, 2026", ""], ["Cy Fenn", "Oct 7, 2026", "<w:p/>"], ["Gus Pine", DAY, ""]] as const) {
+      test(`in a row that someone added and ${who} signed, ${more ? "with" : "without"} the line below the table, and the lead is told when that row is deleted later`, () => {
+        const second = next(editEntries(first, editRows(([a, b]) => [sign("Gus Pine", DAY)(a!), sign("Ida Swan", DAY)(b!) + sign(who, day)(withoutBookmarks(b!))])), SNOW, OILS).subDoc;
+        const third = next(editEntries(second, editRows(([a, b, c]) => [a!, b!, c!.replace(SIGN_OFFS, (own) => `${SIGN_OFFS.exec(a!)![0]}<w:p/>${own}`)])), SNOW, OILS).subDoc;
+        expect(isLabeled(third)).toBe(true);
+        const fourth = next(editEntries(third, nth(2, (row) => row.replace(SIGN_OFFS.exec(row)![0] + more, ""))), SNOW, OILS);
+        expect(said(fourth.warnings)).toEqual({});
+        expect(isLabeled(fourth.subDoc)).toBe(false);
+        const fifth = next(editEntries(fourth.subDoc, nth(2, () => "")), SNOW, OILS);
+        expect(Object.values(said(fifth.warnings)).join()).toContain(`QC of round 1 by ${who}`);
+      });
+    }
+
     test("the row's own sign-offs also count when someone corrected one of them", () => {
       const damaged = editEntries(labeled, nth(1, (row) => row.replace(`${SIGN_OFFS.exec(row)![0]}<w:p/>`, "").replace(DAY, "Oct 5, 2026")));
       const { subDoc, warnings } = next(damaged, SNOW, OILS);

@@ -272,7 +272,8 @@ const footnoteRecord = (entry: Entry): RecordedFootnote => {
   const rows = addedRowsOf(entry);
   const currentRows = addedRowsOf({ added: entry.added, sources: currentSources(sources) });
   const belowOldParts = addedRowsOf({ sources: sources.filter(({ oldPart }) => oldPart) }).flatMap(({ signOffs }) => signOffs.filter(isDone));
-  const added = { signOffs: currentRows.flatMap(({ signOffs }) => signOffs), ...(belowOldParts.length > 0 && { belowOldParts }), screenshots: [...rows.flatMap(({ content }) => content.screenshots), ...screenshotsAround] };
+  const notCounted = rows.flatMap(({ signOffs, content }) => (content.notCounted?.length ? [{ signOffs, tables: content.notCounted }] : []));
+  const added = { signOffs: currentRows.flatMap(({ signOffs }) => signOffs), ...(belowOldParts.length > 0 && { belowOldParts }), ...(notCounted.length > 0 && { notCounted }), screenshots: [...rows.flatMap(({ content }) => content.screenshots), ...screenshotsAround] };
   return {
     id,
     number,
@@ -282,7 +283,7 @@ const footnoteRecord = (entry: Entry): RecordedFootnote => {
     formats,
     ...(change && { change }),
     sources: sources.map((source) => sourceRecord(entry, source)),
-    ...(added.signOffs.length + belowOldParts.length + added.screenshots.length > 0 && { added }),
+    ...(added.signOffs.length + belowOldParts.length + notCounted.length + added.screenshots.length > 0 && { added }),
   };
 };
 
