@@ -67,6 +67,8 @@ export interface CommentedPlace {
   field?: string;
   start?: number;
   words: string;
+  /** What the sub doc shows it on, if that is only a part of the words, because the lead turned full sentences off. */
+  shown?: string;
 }
 
 export interface RecordedFootnote extends Omit<Footnote, "sources" | "comments"> {
@@ -128,7 +130,7 @@ export function readRecord(json: string): SubDocRecord | undefined {
   const isFootnote = (one?: Partial<RecordedFootnote>) =>
     one?.id && typeof one.atl === "string" && typeof one.btl === "string" && one.formats && Array.isArray(one.sources) && one.sources.every(isSource);
   const isWhole = Array.isArray(record.footnotes) && record.footnotes.every(isFootnote);
-  const hasComments = record.comments === undefined || (Array.isArray(record.comments) && record.comments.every((one) => typeof one?.id === "string"));
+  const hasComments = [record.comments, record.carriedComments].every((some) => some === undefined || (Array.isArray(some) && some.every((one) => typeof one?.id === "string")));
   return isWhole && hasComments && Array.isArray(record.settings?.customFields) && typeof record.round === "number" ? (record as SubDocRecord) : undefined;
 }
 

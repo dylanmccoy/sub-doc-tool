@@ -83,13 +83,17 @@ export interface PlacedComment {
 export function placeIn({ id, atl, btl, fullSentence }: Pick<Entry, "id" | "atl" | "btl" | "fullSentence">, { on, start, end }: Pick<PlacedThread, "on" | "start" | "end">): CommentedPlace {
   return { footnoteId: id, field: on, start, words: oneLine({ ATL: atl, BTL: btl, "Full sentence": fullSentence }[on].slice(start, end)) };
 }
+/** What a comment on the full sentence is on where the sub doc doesn't show that. */
+export function shownWithoutSentence({ atl }: Pick<Entry, "atl">, { withoutSentence }: Pick<PlacedThread, "withoutSentence">): Pick<CommentedPlace, "shown"> {
+  return withoutSentence ? { shown: oneLine(atl.slice(withoutSentence.start, withoutSentence.end)) } : {};
+}
 /** The same for a comment that no entry has. */
 export const placeInLine = ({ line, on: { start, end } }: OtherThread): CommentedPlace => ({ words: oneLine(line.slice(start, end)) });
 
 /** Every article comment of the new draft, once for each entry that it is in. */
 export const placeAll = (entries: Entry[], others: OtherThread[]): PlacedComment[] => [
   ...others.map((place) => ({ place, at: placeInLine(place) })),
-  ...entries.flatMap((entry) => (entry.comments ?? []).map((place) => ({ place, at: placeIn(entry, place) }))),
+  ...entries.flatMap((entry) => (entry.comments ?? []).map((place) => ({ place, at: { ...placeIn(entry, place), ...shownWithoutSentence(entry, place) } }))),
 ];
 
 /** The new draft's comments as if the previous round had recorded them. */
@@ -140,7 +144,7 @@ export function sortByDraft(all: Thread[], placed: PlacedComment[], round: numbe
     if (at >= 0) match(thread, left.splice(at, 1)[0]!, "known");
     return at < 0;
   });
-  const fits = (one: RecordedComment, [first]: Thread) => looksLike(one, first) && sameWords(one.place!.words, commented.wordsOf(first.id));
+  const fits = (one: RecordedComment, [first]: Thread) => looksLike(one, first) && [one.place!.words, one.place!.shown ?? one.place!.words].some((words) => sameWords(words, commented.wordsOf(first.id)));
   for (const thread of others) {
     const alike = left.filter((one) => fits(one, thread));
     const rivals = others.filter((other) => alike.some((one) => fits(one, other)));
@@ -300,7 +304,7 @@ export function sortComments(all: Thread[], { comments = [], carriedComments = [
   const findById = (comment: ArticleComment) => (matches ? matches.known.get(comment.id) : comment.durableIds.map((id) => byId.get(normalId(id))).find(Boolean));
   const idOf = new Map(threads.flatMap((thread) => thread.flatMap((one) => (findById(one) ? [[findById(one)!, one.id] as const] : []))));
   /** The original can be gone, and then the record says what it was on. */
-  const isOnWordsOf = (thread: Thread, one: RecordedComment) => sameWords(idOf.has(one) ? wordsOf(idOf.get(one)!) : (one.place?.words ?? ""), wordsOf(thread[0].id));
+  const isOnWordsOf = (thread: Thread, one: RecordedComment) => sameWords(idOf.has(one) ? wordsOf(idOf.get(one)!) : (one.place?.shown ?? one.place?.words ?? ""), wordsOf(thread[0].id));
   /** Someone can copy a whole discussion, but not one comment into its own discussion. */
   const findAlike = (comment: ArticleComment, thread: Thread, first?: RecordedComment): RecordedComment[] => {
     if (matches) return [matches.unsure.get(comment.id) ?? []].flat();

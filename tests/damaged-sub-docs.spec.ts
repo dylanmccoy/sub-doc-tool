@@ -1280,7 +1280,8 @@ test.describe("the comments that the tool writes aren't damage", () => {
   }
 
   test("the information that the tool stores is missing", () => {
-    for (const lost of [withoutPart(worked), editPart(worked, RECORD, (xml) => xml.replace('"comments":[', '"comments":[7,'))]) {
+    const broken = (from: string, to: string) => editPart(worked, RECORD, (xml) => xml.replace(from, to));
+    for (const lost of [withoutPart(worked), broken('"comments":[', '"comments":[7,'), broken('"comments":[', '"carriedComments":[7],"comments":[')]) {
       const { subDoc } = again(lost);
       expect(damageOf(lost)).toEqual({ lost: "missing or damaged", unplaced: "They" });
       expect(missing(seen(lost), seen(subDoc))).toEqual([]);

@@ -7,7 +7,7 @@ import { slice } from "./formatted-text";
 import { escape, formattedRuns, run } from "./markup";
 import type { CarriedComment, CommentedPlace, RecordedComment } from "./record";
 import type { Span } from "./sentences";
-import { explanation, normalId, placeIn, shorten, type StartedThread, type SubDocComments, textOf } from "./sub-doc-comments";
+import { explanation, normalId, placeIn, shorten, shownWithoutSentence, type StartedThread, type SubDocComments, textOf } from "./sub-doc-comments";
 import { RELATIONSHIPS, W } from "./word-file";
 import { cutsWord } from "./words";
 
@@ -63,7 +63,7 @@ export class WrittenComments {
       const { on, start, end, withoutSentence } = place;
       const at = placeIn(entry, place);
       if (on === field) return this.anchors(place, at, { start, end }, length);
-      return withoutSentence && !showsSentence && field === "ATL" ? this.anchors({ ...place, note: withoutSentence.note }, at, withoutSentence, length) : [];
+      return withoutSentence && !showsSentence && field === "ATL" ? this.anchors({ ...place, note: withoutSentence.note }, { ...at, ...shownWithoutSentence(entry, place) }, withoutSentence, length) : [];
     });
   }
 

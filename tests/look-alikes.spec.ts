@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Element } from "@xmldom/xmldom";
 import { strFromU8, unzipSync } from "fflate";
 import { createSubDoc } from "../src/create-sub-doc";
+import { readSubDoc } from "../src/sub-doc-reader";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
 import { gone, tracked } from "./fixtures/tracked-shapes";
 import { addComments, commentEnd, commentStart, type CommentToWrite } from "./known-answer/comments";
@@ -343,4 +344,37 @@ test("an answer in a copied row goes to no comment on other words", () => {
   words.textContent = "Tar";
   const { subDoc } = next(file.save(), draft);
   expect(threads(subDoc).filter((one) => one.includes("To the second"))).toEqual([expect.stringMatching(/^FN 2 .*can't tell whether it is that one/)]);
+});
+
+test.describe("a comment on a sentence with two footnotes", () => {
+  const draft = draftWith(p(t("Lamps "), on(1, t("glow"), fn(1), t(" and oil burns.")), fn(2)) + WAX(), cite(1));
+  const without = (previousSubDoc?: Uint8Array) => createSubDoc({ draft, showFullSentence: false, ...(previousSubDoc && { previousSubDoc }) }).subDoc;
+
+  test("the stored information has the words that the sub doc shows", () => {
+    for (const showFullSentence of [true, false]) {
+      const { subDoc } = createSubDoc({ draft, showFullSentence });
+      const recorded = readSubDoc(subDoc).record.comments!.filter(({ from }) => from === "article").map(({ place }) => place!.shown ?? place!.words);
+      expect(recorded).toEqual(readShownComments(subDoc).filter(({ author }) => author === "Editor A").map((one) => one.on));
+    }
+  });
+
+  test("an answer stays with it in a copied row when full sentences are off", () => {
+    for (const heading of ["FN 1", "FN 2"]) {
+      const file = new CommentedFile(without());
+      file.say({ text: "Mine", replyTo: "Cite?", after: `${heading} ATL` });
+      const row = file.find("tr", `${heading} ATL`);
+      file.copy(row);
+      file.remove(row);
+      const shown = readShownComments(without(file.save()));
+      expect(shown.filter(({ replyTo }) => replyTo).map(({ entry, text, replyTo }) => [entry, replyTo, text.join()])).toEqual([[heading, "Cite?", "Mine"]]);
+    }
+  });
+
+  test("it is recognized without the stored information", () => {
+    const made = without();
+    const lost = editPart(sayIn(made, { text: "Mine", replyTo: "Cite?" }), "customXml/item1.xml", (xml) => xml.replace(/>[^<]+</, ">damaged<"));
+    const shown = readShownComments(next(withoutIds(lost), draft).subDoc);
+    expect(shown.filter(({ entry }) => entry === "Unplaced")).toEqual([]);
+    expect(shown.filter(({ text }) => text.join() === "Mine").map(({ replyTo }) => replyTo)).toEqual(["Cite?"]);
+  });
 });
