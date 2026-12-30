@@ -442,7 +442,9 @@ test.describe("what someone pasted from one row inside another stays, and counts
           const own = after.get(tag);
           if (!own) continue; // The last draft doesn't have every source.
           if (deleted.includes(tag)) continue;
-          say(notes.filter((note) => !own.notes.includes(note)), `${tag} has lost`);
+          // What was in a row that the tool can't tell apart is kept in that row, and the lead is told.
+          const isUnclear = oldParts.has(tag) && damage.unclear?.includes(oldParts.get(tag)!);
+          if (!isUnclear) say(notes.filter((note) => !own.notes.includes(note)), `${tag} has lost`);
           if (!known.has(tag) && done.includes("over others")) continue;
           // What an old part had can be with the sources that the BTL has now.
           const [older, current] = [inFootnote(tag).filter((one) => oldParts.has(one)), inFootnote(tag).filter((one) => !oldParts.has(one))];
