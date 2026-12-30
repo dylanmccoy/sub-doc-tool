@@ -117,6 +117,7 @@ function acceptWithComments(body: Element): Commented {
   const onDeleted = new Set<string>();
   const moved = new Set<string>();
   const entryOf = new Map<string, string>();
+  const inOrder = commentMarks(body).map(({ id }) => id);
   for (const { el, id } of commentMarks(body)) {
     let isInParagraph = true;
     let deletion: Element | undefined;
@@ -138,7 +139,7 @@ function acceptWithComments(body: Element): Commented {
   }
   acceptChanges(body);
   const after = readCommentedWords(body);
-  return { wordsOf: (id) => after.get(id) || before.get(id) || "", onDeleted, moved, entryOf };
+  return { wordsOf: (id) => after.get(id) || before.get(id) || "", inOrder, onDeleted, moved, entryOf };
 }
 
 const MOVES = ["ins", "moveFrom", "moveTo"];

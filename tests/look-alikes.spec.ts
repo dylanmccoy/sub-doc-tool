@@ -3,6 +3,7 @@ import type { Element } from "@xmldom/xmldom";
 import { strFromU8, unzipSync } from "fflate";
 import { createSubDoc } from "../src/create-sub-doc";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
+import { gone, tracked } from "./fixtures/tracked-shapes";
 import { addComments, commentEnd, commentStart, type CommentToWrite } from "./known-answer/comments";
 import { CommentedFile, sayIn } from "./support/comment-in-word";
 import { editPart } from "./support/edit-word";
@@ -145,6 +146,40 @@ test.describe("article comments that look the same go by where they are", () => 
     file.copy(row);
     file.remove(row);
     expect(threads(next(file.save(), one).subDoc)).toEqual(["FN 1 Lamps | Cite? -> Yes -> To the first", "FN 1 lights | Cite? -> Yes -> To the second"]);
+  });
+
+  test("an answer to a note in a copied row stays with the note of the same comment", () => {
+    const deletedDim = (words: string) => tracked("del", gone("Dim ")) + t(words);
+    const why = cite(2, { text: "Why?", author: "Editor B" });
+    const isAnswered = (shown: ReturnType<typeof readShownComments>) => shown.map(({ author, text }) => (author === "sub-doc-tool" ? "note" : text.join()));
+    /** Answers the note beside the last comment in a copy of the row, and can delete the original. */
+    const answerCopy = (draft: Uint8Array, words: string, after: string, deletes: boolean) => {
+      const file = new CommentedFile(createSubDoc({ draft }).subDoc);
+      const row = file.find("tr", words, after);
+      const copy = file.copy(row);
+      const marks = Array.from(copy.getElementsByTagNameNS("*", "commentReference"));
+      if (deletes) file.remove(row);
+      file.answer(marks.at(-1)!, { text: "On why" });
+      return next(file.save(), draft).subDoc;
+    };
+    for (const deletes of [true, false]) {
+      const one = draftWith(p(on(1, on(2, deletedDim("lamps"))), t(" glow."), fn(1)) + OIL() + WAX(), cite(1), why);
+      expect(isAnswered(readShownComments(answerCopy(one, "lamps glow.", "FN 1", deletes)))).toEqual(["Cite?", "note", "Why?", "note", "On why"]);
+      const two = draftWith(p(on(1, deletedDim("lamps")), t(" glow."), fn(1)) + p(on(2, deletedDim("lamps")), t(" burn."), fn(2)) + WAX(), cite(1), why);
+      expect(isAnswered(readShownComments(answerCopy(two, "lamps burn.", "FN 1 ATL", deletes)))).toEqual(["Cite?", "note", "Why?", "note", "On why"]);
+    }
+  });
+
+  test("comments on exactly the same words go by their replies", () => {
+    const reply = (id: number, text: string, to: string) => cite(id, { text, replyTo: to });
+    const [first, second] = [on(1, on(3, "")), on(2, on(4, ""))].map((marks) => (words: string) => marks.replace(/(?=<w:commentRangeEnd)/, words)) as [(words: string) => string, (words: string) => string];
+    const draft = (words: string, ...comments: CommentToWrite[]) => withoutIds(draftWith(p(words, t(" glow now."), fn(1)) + OIL() + WAX(), ...comments));
+    const one = draft(first(second(t("Lamps"))), cite(1), cite(2), reply(3, "Yes", "10000001"), reply(4, "No", "10000002"));
+    const swapped = draft(first(second(t("Lamps"))), cite(1), cite(2), reply(3, "No", "10000001"), reply(4, "Yes", "10000002"));
+    const answered = answerBoth(createSubDoc({ draft: one }).subDoc);
+    for (const two of [one, swapped]) expect(threads(next(answered, two).subDoc)).toEqual(["FN 1 Lamps | Cite? -> No -> To the second", "FN 1 Lamps | Cite? -> Yes -> To the first"]);
+    const neither = threads(next(answered, draft(on(1, on(2, t("Lamps"))), cite(1), cite(2))).subDoc);
+    expect(neither.filter((one) => one.includes("can't tell whether"))).toHaveLength(2);
   });
 });
 

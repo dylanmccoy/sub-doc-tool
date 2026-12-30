@@ -186,6 +186,17 @@ export class CommentedFile {
     return copy;
   }
 
+  /** Answers the comment that this mark is for. */
+  answer(mark: Element, { text, author = "Ana Lark", date = "2026-02-01T09:00:00Z", dateUtc = "2026-02-01T14:00:00Z" }: Said): this {
+    const id = String(++this.count);
+    const own = this.make("r");
+    own.appendChild(this.make("commentReference", id));
+    mark.parentNode!.parentNode!.insertBefore(own, mark.parentNode!.nextSibling);
+    const comment = all(this.parts.get("comments")!, "comment").find((el) => get(el, "id") === get(mark, "id"))!;
+    this.write(id, { text, author, date, dateUtc }, this.paraIdOf(comment));
+    return this;
+  }
+
   /** Deletes something. Word deletes the comments in it too. */
   remove(el: Element): void {
     const ids = all(el, "commentReference").map((mark) => get(mark, "id"));
