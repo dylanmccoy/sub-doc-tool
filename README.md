@@ -99,7 +99,8 @@ or cancel. The same list is on the page afterwards. Damage never makes the tool 
   table is the row's own if it still has something that was asked for or finished there, unless all of it can be from one other source.
   What was finished for an old part of the same BTL can be in it too.
 - When a table was pasted over one with the same rounds and jobs, and nothing in that one was finished at the start of the round, the
-  tool can't tell them apart. The pasted sign-offs then count, and the lead isn't told.
+  tool can't tell them apart, and the pasted sign-offs count. The lead is told that they are in another row too, but not if both
+  tables were finished in that round, because nothing shows that the other names were there.
 - A row for an old part of a BTL that someone deleted doesn't come back, because that is how people clear it after placing what still
   fits. If its screenshot, notes or finished sign-offs aren't anywhere else in the sub doc, the lead is told which. The row comes back
   when every other row of its entry is gone too, or when it was only emptied.
