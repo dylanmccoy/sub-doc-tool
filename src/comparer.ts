@@ -187,13 +187,20 @@ class Differences {
       hasPlaceholder(now.fullSentence);
     if (wholeChanged) return sources.map(() => true);
     let seenCitation = false;
+    let seenPlaceholder = false;
     return sources.map((source) => {
-      const refersBefore = previousSource && !seenCitation && PREVIOUS_SOURCE.test(source.text);
-      if (citesItself(source.text)) seenCitation = true;
+      const hasUnknown = hasPlaceholder(source.text);
+      const refersBefore = PREVIOUS_SOURCE.test(source.text) && ((previousSource && !seenCitation) || seenPlaceholder);
+      if (citesItself(source.text)) {
+        seenCitation = true;
+        seenPlaceholder = hasUnknown;
+      } else if (hasUnknown) {
+        seenPlaceholder = true;
+      }
       return (
         source.previous === undefined ||
         source.isEdited === true ||
-        hasPlaceholder(source.text) ||
+        hasUnknown ||
         btlNotes.some((number) => mentionedFootnotes(source.text).includes(number)) ||
         (btlNeighbor && mentionedNeighbors(source.text).some((steps) => !this.isSameNeighbor(b, n, steps))) ||
         refersBefore

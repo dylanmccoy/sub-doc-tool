@@ -86,8 +86,8 @@ const signAll = (subDoc: Uint8Array, date = "Oct 6, 2026") =>
       .join("");
   });
 
-const signOffSummary = (subDoc: Uint8Array, headingPrefix: string) =>
-  readBack(subDoc)
+const signOffSummary = (subDoc: Uint8Array, headingPrefix: string, hasSourcing = false) =>
+  readBack(subDoc, { hasSourcing })
     .find(({ heading }) => heading.startsWith(headingPrefix))!
     .sources.map((source) =>
       source.signOffs.map(({ round, job, who, date }) => `${round} ${job} ${who === NOBODY ? "-" : who}${date === "[pick a date]" ? "" : `: ${date}`}`),
@@ -155,6 +155,14 @@ test.describe("the comparer decides which sources need new sign-offs", () => {
     const before = footnotes(`Lamps glow. | See ${DOE}; ${SMITH} [symbol].`);
     expect(before[0]!.sources).toHaveLength(2);
     expect(compare(before, structuredClone(before), 1).footnotes[0]!.needsNewSignOffs).toEqual([false, true]);
+  });
+
+  test("an Id. after a source with a placeholder in the same footnote asks for new sign-offs too", () => {
+    const before = footnotes(`Lamps glow. | See ${DOE} [symbol]; Id. at 10.`);
+    expect(before[0]!.sources).toHaveLength(2);
+    expect(compare(before, structuredClone(before), 1).footnotes[0]!.needsNewSignOffs).toEqual([true, true]);
+    const reset = footnotes(`Lamps glow. | See ${DOE} [symbol]; ${SMITH}; Id. at 10.`);
+    expect(compare(reset, structuredClone(reset), 1).footnotes[0]!.needsNewSignOffs).toEqual([true, false, false]);
   });
 
   test("a cross-reference in the full sentence asks for new sign-offs on every source", () => {
@@ -328,6 +336,60 @@ test.describe("sign-offs across rounds in the sub doc", () => {
     });
     const { subDoc } = next(withCopy, `Lamps glow. | See ${DOE}; ${SMITH.replace("47", "49")}.`, `Oils burn. | ${ROE}.`);
     expect(signOffSummary(subDoc, "FN 2").at(-1)).toEqual(["1 CC Ana Lark: Oct 6, 2026", "1 QC Ben Moss: Oct 6, 2026", "2 CC -", "2 QC -"]);
+  });
+
+  test("a copied row showing an unmatched source with a placeholder or changed sentence is asked again", () => {
+    const first = signAll(round1([`Lamps glow. | See ${DOE}; ${SMITH}.`, `Oils burn. | ${ROE}.`]));
+    const ROW = /<w:tr><w:trPr><w:cantSplit\/><\/w:trPr>.*?(?=<w:tr><w:trPr><w:cantSplit\/>|<\/w:tbl><w:p><w:pPr><w:pStyle w:val="Heading2"\/>|<\/w:tbl><w:sectPr)/gs;
+    const withCopy = editEntries(first, (xml) => {
+      const rows = [...xml.matchAll(ROW)].map(([row]) => row);
+      const copy = rows[1]!.replace(/<w:bookmark(?:Start|End)[^>]*>/g, "");
+      return xml.replace(rows[2]!, () => rows[2]! + copy);
+    });
+    for (const fn1 of [`Lamps glow brightly. | See ${DOE}; ${SMITH} [symbol].`, `Lamps glow. | See ${DOE}; ${SMITH} [symbol].`]) {
+      const { subDoc } = next(withCopy, fn1, `Oils burn. | ${ROE}.`);
+      expect(signOffSummary(subDoc, "FN 2").at(-1), fn1).toEqual(["1 CC Ana Lark: Oct 6, 2026", "1 QC Ben Moss: Oct 6, 2026", "2 CC -", "2 QC -"]);
+    }
+  });
+
+  test("an unmarked row added above source 0 gets new sign-offs when any source in its footnote changes", () => {
+    const first = signAll(round1([`Lamps glow. | See ${DOE}; ${SMITH}.`]));
+    const ROW = /<w:tr><w:trPr><w:cantSplit\/><\/w:trPr>.*?(?=<w:tr><w:trPr><w:cantSplit\/>|<\/w:tbl><w:p><w:pPr><w:pStyle w:val="Heading2"\/>|<\/w:tbl><w:sectPr)/gs;
+    const customRow = (xml: string) => {
+      const table = /<w:tbl>.*?<\/w:tbl>/s.exec(xml.match(ROW)![0])![0].replace(/<w:bookmark(?:Start|End)[^>]*>/g, "");
+      return `<w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc>${p(t("Extra check"))}${table}${p()}</w:tc><w:tc>${p()}</w:tc></w:tr>`;
+    };
+    const withAbove = editEntries(first, (xml) => xml.replace(ROW, (row) => customRow(xml) + row));
+    const { subDoc } = next(withAbove, `Lamps glow. | See ${DOE}; ${SMITH.replace("47", "49")}.`);
+    expect(signOffSummary(subDoc, "FN 1", true)[0]).toEqual(["1 CC Ana Lark: Oct 6, 2026", "1 QC Ben Moss: Oct 6, 2026", "2 CC -", "2 QC -"]);
+  });
+
+  test("a split source row with a placeholder keeps sign-offs aligned to the right row", () => {
+    const ROW = /<w:tr><w:trPr><w:cantSplit\/><\/w:trPr>.*?(?=<w:tr><w:trPr><w:cantSplit\/>|<\/w:tbl><w:p><w:pPr><w:pStyle w:val="Heading2"\/>|<\/w:tbl><w:sectPr)/gs;
+    const withoutBookmarks = (row: string) => row.replace(/<w:bookmark(?:Start|End)[^>]*>/g, "");
+    const only = (words: string) => (row: string) => row.replace(/(BTL part 1 of 2.*?)Compare [^<]*/s, `$1${words}`);
+    const splitBtl = (btl: string) => {
+      const first = signAll(round1([`Lamps glow. | ${btl}`]));
+      const split = editEntries(first, (xml) => {
+        const rows = [...xml.matchAll(ROW)].map(([row]) => row);
+        const firstHalf = only(`Compare ${DOE};`)(rows[0]!);
+        const secondHalf = withoutBookmarks(only(btl.includes("[symbol]. See") ? `${SMITH} [symbol].` : `${SMITH}.`)(rows[0]!));
+        return xml.replace(rows[0]!, () => firstHalf + secondHalf);
+      });
+      return next(split, `Lamps glow. | ${btl}`).subDoc;
+    };
+    const r2a = splitBtl(`Compare ${DOE}; ${SMITH}. See ${MOSS} [symbol].`);
+    expect(signOffSummary(r2a, "FN 1")).toEqual([
+      ["1 CC Ana Lark: Oct 6, 2026", "1 QC Ben Moss: Oct 6, 2026"],
+      ["1 CC Ana Lark: Oct 6, 2026", "1 QC Ben Moss: Oct 6, 2026"],
+      ["1 CC Ana Lark: Oct 6, 2026", "1 QC Ben Moss: Oct 6, 2026", "2 CC -", "2 QC -"],
+    ]);
+    const r2b = splitBtl(`Compare ${DOE}; ${SMITH} [symbol]. See ${MOSS}.`);
+    expect(signOffSummary(r2b, "FN 1")).toEqual([
+      ["1 CC Ana Lark: Oct 6, 2026", "1 QC Ben Moss: Oct 6, 2026"],
+      ["1 CC Ana Lark: Oct 6, 2026", "1 QC Ben Moss: Oct 6, 2026", "2 CC -", "2 QC -"],
+      ["1 CC Ana Lark: Oct 6, 2026", "1 QC Ben Moss: Oct 6, 2026"],
+    ]);
   });
 });
 

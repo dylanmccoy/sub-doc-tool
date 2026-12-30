@@ -46,12 +46,16 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
   const divide = (sources: RecordedSource[]): OldSource[] =>
     currentSources(sources).flatMap((source): OldSource[] => {
       const rows = carryOver.splitRows(source);
-      if (!rows) return [{ source, ...carryOver.contentOf(source) }];
-      return rows.map(({ start, end, isOwn, signOffs, content, ...row }) => {
+      if (!rows) {
+        const own = carryOver.contentOf(source);
+        return [{ source, ...own, rowContent: own.content }];
+      }
+      return rows.map(({ start, end, isOwn, signOffs, content, rowContent, ...row }) => {
         const id = isOwn ? source.id : newIds.source();
         const comments = isOwn ? content.comments : content.comments.map((one) => (one.on?.sourceId === source.id ? { ...one, on: { ...one.on, sourceId: id } } : one));
         return {
           ...row,
+          rowContent,
           content: { ...content, comments },
           signOffs: [...signOffs, ...JOBS.filter((job) => !signOffs.some((one) => one.job === job)).flatMap((job) => toSignOff(record.round, job, []))],
           source: { ...source, ...slice(source, start, end), id },
@@ -63,14 +67,25 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
   const changedSources = new Set(compared.flatMap(({ needsNewSignOffs, previous, sources: matched }) => {
     if (previous === undefined || !matched) return [];
     const oldSources = divided[previous]!;
-    return matched.sources.flatMap(({ previous: from }, i) => (from !== undefined && needsNewSignOffs[i] ? [oldSources[from]!.source.id] : []));
+    const isAllChanged = needsNewSignOffs.length > 0 && needsNewSignOffs.every(Boolean);
+    const matchedFrom = new Set(matched.sources.flatMap(({ previous: from }) => (from === undefined ? [] : [from])));
+    const changed = matched.sources.flatMap(({ previous: from }, i) => (from !== undefined && needsNewSignOffs[i] ? [oldSources[from]!.source.id] : []));
+    const unmatched = oldSources.flatMap(({ source }, from) => (!matchedFrom.has(from) && (isAllChanged || !matched.removed.has(from)) ? [source.id] : []));
+    return [...changed, ...unmatched];
   }));
   /** A row that was copied to another entry can be for that one, or still for the footnote whose text it shows. */
-  const carryRows = (rows: AddedRow[], isEntryChanged: boolean) =>
-    rows.map((row) => ({ ...row, content: { ...row.content, mustCheckProof: stillToCheck(row.content, row.signOffs) }, signOffs: askAgain(row.signOffs, isEntryChanged || row.shown.some(({ sourceId }) => changedSources.has(sourceId))) }));
-  const carry = (source: RecordedSource, text: FormattedText, isChanged: boolean): EntrySource => {
+  const carryRow = (row: AddedRow, isEntryChanged: boolean) => ({ ...row, content: { ...row.content, mustCheckProof: stillToCheck(row.content, row.signOffs) }, signOffs: askAgain(row.signOffs, isEntryChanged || row.shown.some(({ sourceId }) => changedSources.has(sourceId))) });
+  const carryRows = (rows: AddedRow[], isEntryChanged: boolean) => rows.map((row) => carryRow(row, isEntryChanged));
+  const carry = (source: RecordedSource, text: FormattedText, needByRow: Map<RowContent, boolean>): EntrySource => {
     const { signOffs, content, added } = carryOver.contentOf(source);
-    return { ...text, id: source.id, content: { ...content, mustCheckProof: stillToCheck(content, signOffs) }, signOffs: askAgain(signOffs, isChanged), added: carryRows(added, isChanged) };
+    const isChanged = needByRow.get(content) ?? false;
+    let rowChanged = isChanged;
+    const carriedAdded = added.map((row) => {
+      const splitFlag = needByRow.get(row.content);
+      if (splitFlag !== undefined) rowChanged = splitFlag;
+      return carryRow(row, splitFlag ?? rowChanged);
+    });
+    return { ...text, id: source.id, content: { ...content, mustCheckProof: stillToCheck(content, signOffs) }, signOffs: askAgain(signOffs, isChanged), added: carriedAdded };
   };
   /** An old part's row also stays when it shows who had it, when a comment is on it, or when a copy of it needs its text. */
   const isNeeded = (old: EntrySource) => hasSourcing(old) || (old.content?.comments.length ?? 0) > 0 || carryOver.isUsed(old.id) || (old.signOffs ?? []).some(({ name, date }) => name || date);
@@ -166,9 +181,9 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
     });
     return [...rows, ...toPlace, ...earlier];
   };
-  const carryAll = (sources: RecordedSource[], texts: FormattedText[], needsNew: boolean[]): EntrySource[] => {
+  const carryAll = (sources: RecordedSource[], texts: FormattedText[], needByRow = new Map<RowContent, boolean>()): EntrySource[] => {
     const old = carryOld(sources);
-    const current = currentSources(sources).map((source, i) => carry(source, texts[i]!, needsNew[i] ?? false));
+    const current = currentSources(sources).map((source, i) => carry(source, texts[i]!, needByRow));
     // Nothing is left to look at once someone placed all of it.
     if (!old.some(hasToBePlaced)) for (const { content } of current) if (content?.prompt === EDITED_PROOF) content.prompt = NO_PROOF;
     return [...current, ...old];
@@ -184,7 +199,7 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
     // The sign-offs have the names.
     cc: [],
     qc: [],
-    sources: carryAll(footnote.sources, footnote.sources.map(({ text, formats }) => ({ text, formats })), footnote.sources.map(() => false)),
+    sources: carryAll(footnote.sources, footnote.sources.map(({ text, formats }) => ({ text, formats }))),
   });
 
   const current = footnotes.map((footnote, i): Entry => {
@@ -199,10 +214,11 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
       return { ...footnote, id: newIds.footnote(), change, ...people, sources };
     }
     const old = before[previous]!;
-    const isAllChanged = needsNewSignOffs.length > 0 && needsNewSignOffs.every(Boolean);
+    const isAnyChanged = needsNewSignOffs.some(Boolean);
     const isSame = footnote.btl === old.btl && !citesAnother;
-    const sources = isSame ? carryAll(old.sources, divideLike(currentSources(old.sources), footnote), needsNewSignOffs) : replace(old.sources, divided[previous]!, footnote, matches!, needsNewSignOffs);
-    return { ...footnote, ...carryAround(old, isAllChanged), id: old.id, change, ...people, sources };
+    const needByRow = new Map(divided[previous]!.map(({ rowContent }, k) => [rowContent, needsNewSignOffs[k]!]));
+    const sources = isSame ? carryAll(old.sources, divideLike(currentSources(old.sources), footnote), needByRow) : replace(old.sources, divided[previous]!, footnote, matches!, needsNewSignOffs);
+    return { ...footnote, ...carryAround(old, isAnyChanged), id: old.id, change, ...people, sources };
   });
   const deletedEarlier = record.footnotes.filter(isDeleted).map((one) => carryDeleted(one));
   const entries = [
@@ -265,7 +281,7 @@ function marksInPart(marks: Mark[], parts: string[], i: number): Mark[] {
 }
 
 /** A source of the previous round, with what people put in its row. */
-type OldSource = Required<Pick<EntrySource, "signOffs" | "content" | "added">> & { source: RecordedSource };
+type OldSource = Required<Pick<EntrySource, "signOffs" | "content" | "added">> & { source: RecordedSource; rowContent: RowContent };
 
 const hasToBePlaced = (source: EntrySource) => source.oldPart !== undefined && !source.isRemoved && hasSourcing(source);
 /** Whether nobody has checked the proof since its citation changed. Someone who has can also delete the line that asks for it. */
