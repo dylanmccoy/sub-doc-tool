@@ -33,21 +33,34 @@ const isSameLine = (a: SignOff, b: SignOff) => a.round === b.round && a.job === 
  */
 export function findGoneSignOffs(lines: SignOffLine[], { footnotes, writtenIn, ownRow, entryOf }: Written): GoneSignOffs {
   const unclaimed = new Set(lines);
-  const claim = (isFor: (line: SignOffLine) => boolean): boolean => {
+  const claim = (isFor: (line: SignOffLine) => boolean): SignOffLine | undefined => {
     const line = [...unclaimed].find(isFor);
-    return line ? unclaimed.delete(line) : false;
+    if (line) unclaimed.delete(line);
+    return line;
   };
   const isIn = (footnoteId: string, { row }: SignOffLine) => row !== undefined && entryOf(row) === footnoteId;
-  /** Nearly every row has a line that nobody filled in, so elsewhere one says nothing. */
-  const claimSame = (one: SignOff, footnoteId: string) =>
-    claim((line) => isSameLine(line.signOff, one) && isIn(footnoteId, line)) || (one.name !== "" && claim((line) => isSameLine(line.signOff, one)));
+  /**
+   * Gives the ones that aren't there. Nearly every row has a line that nobody filled in, so in another entry one only counts in
+   * a row that moved there with others of these.
+   */
+  const claimSame = (some: SignOff[], footnoteId: string): SignOff[] => {
+    const moved = new Set<SubDocRow>();
+    const find = (one: SignOff) => {
+      const isSame = (line: SignOffLine) => isSameLine(line.signOff, one);
+      const line = claim((other) => isSame(other) && other.row !== undefined && moved.has(other.row)) ?? claim((other) => isSame(other) && isIn(footnoteId, other)) ?? (one.name ? claim(isSame) : undefined);
+      if (line?.row && one.name) moved.add(line.row);
+      return line;
+    };
+    const found = new Set([...some.filter(({ name }) => name), ...some.filter(({ name }) => !name)].filter(find));
+    return some.filter((one) => !found.has(one));
+  };
 
   const sources = footnotes.flatMap((footnote) => footnote.sources.map((source) => ({ source, footnoteId: footnote.id, row: ownRow(source.id) })));
   const left = new Map<string, SignOff[]>();
   for (const { source, row } of sources) if (row) left.set(source.id, writtenIn(source).filter((one) => !claim((line) => line.row === row && isSameLine(line.signOff, one))));
   // A source without a row of its own gets all of them again, wherever they are now.
-  for (const { source, footnoteId, row } of sources) if (!row) writtenIn(source).forEach((one) => claimSame(one, footnoteId));
-  const leftAdded = footnotes.map(({ id, added }) => ({ id, signOffs: (added?.signOffs ?? []).filter((one) => !claimSame(one, id)) }));
+  const leftWithoutRow = sources.filter(({ row }) => !row).map(({ source, footnoteId }) => ({ id: footnoteId, signOffs: claimSame(writtenIn(source), footnoteId) }));
+  const leftAdded = footnotes.map(({ id, added }) => ({ id, signOffs: claimSame(added?.signOffs ?? [], id) }));
 
   const isSameJob = (a: SignOff, b: SignOff) => a.round === b.round && a.job === b.job;
   for (const { source, row } of sources) {
@@ -63,7 +76,7 @@ export function findGoneSignOffs(lines: SignOffLine[], { footnotes, writtenIn, o
   }
   const ownRows = new Set(sources.flatMap(({ row }) => row ?? []));
   const isInOwnRow = (signOff: SignOff) => lines.some(({ row, signOff: other }) => row && ownRows.has(row) && isSameLine(other, signOff));
-  for (const one of leftAdded) {
+  for (const one of [...leftWithoutRow, ...leftAdded]) {
     for (const isFor of [(a: SignOff, b: SignOff) => a.name === b.name, (a: SignOff) => a.name === ""]) {
       one.signOffs = one.signOffs.filter((signOff) => isDone(signOff) || !claim((line) => isIn(one.id, line) && isSameJob(line.signOff, signOff) && isFor(signOff, line.signOff) && !isInOwnRow(line.signOff)));
     }
@@ -73,9 +86,15 @@ export function findGoneSignOffs(lines: SignOffLine[], { footnotes, writtenIn, o
   const canBe = (one: SignOff, footnoteId: string) =>
     [...unclaimed].some((line) => isSameJob(line.signOff, one) && (one.name === "" ? isIn(footnoteId, line) || !line.row : line.signOff.name === one.name));
   const canBeChanged = (one: SignOff) => [...unclaimed].some(({ signOff }) => isSameJob(signOff, one) && (!isDone(one) || signOff.name === one.name || signOff.date === one.date));
-  const hasCopy = (one: SignOff, footnoteId: string) => lines.some((line) => !unclaimed.has(line) && isSameLine(line.signOff, one) && (one.name !== "" || isIn(footnoteId, line)));
+  /** In another entry, the same person and date are usually other work of that day. */
+  const isInAnother = (one: SignOff) => one.name !== "" && lines.some(({ signOff }) => isSameLine(signOff, one));
+  const fateOf = (one: SignOff, footnoteId: string) => {
+    if (canBeChanged(one)) return "unsure";
+    if (lines.some((line) => isIn(footnoteId, line) && isSameLine(line.signOff, one))) return "copyGone";
+    return isInAnother(one) ? "unsure" : "gone";
+  };
   return {
     restored: new Map(sources.flatMap(({ source, footnoteId, row }) => (row ? [[source.id, left.get(source.id)!.map((signOff) => ({ signOff, isElsewhere: canBe(signOff, footnoteId) }))]] : []))),
-    added: new Map(leftAdded.map(({ id, signOffs }) => [id, signOffs.map((signOff) => ({ signOff, fate: hasCopy(signOff, id) ? "copyGone" : canBeChanged(signOff) ? "unsure" : "gone" }))])),
+    added: new Map(leftAdded.map(({ id, signOffs }) => [id, signOffs.map((signOff) => ({ signOff, fate: fateOf(signOff, id) }))])),
   };
 }

@@ -68,8 +68,7 @@ or cancel. The same list is on the page afterwards. Damage never makes the tool 
 - When a source's row was deleted, emptied, merged or copied over, the source gets a new row, with the sign-offs from the start
   of the round. What is left of the old row stays in the entry.
 - When a line of the sign-offs is gone from a source's own row, it comes back there as it was at the start of the round, and the lead is
-  told whose it was. If someone moved it to another row or table, it is there too. `src/sign-off-lines.ts` looks for each line in the
-  whole sub doc. The sign-offs in a row that someone added and that was deleted later don't come back, but the lead is told about them.
+  told whose it was. If someone moved it to another row or table, it is there too. The sign-offs in a row that someone added and that was deleted later don't come back, but the lead is told about them.
 - In a copied row, only one of the two hidden markers is there. The row with both is the original.
 - The lead is told about screenshots the tool put in that are missing or were replaced, but not about ones that someone added and lost in
   the same round, because nothing shows that they were there.
@@ -161,6 +160,7 @@ in `private/worked-in/`, which Git ignores. Without any, those tests are skipped
   tool wrote in a row, `src/edited-lines.ts` works out what people changed in the tool's lines, and `src/marks.ts` finds
   highlights on the draft's words. `src/words.ts` finds the words in a text.
 - `src/damage.ts`: tells the lead what is wrong with the current sub doc. `tests/damaged-sub-docs.spec.ts` lists the kinds of damage.
+- `src/sign-off-lines.ts`: looks for every sign-off that the tool wrote in the whole sub doc, and says which are gone, moved or changed.
 - `src/carried-file.ts`: copies that to the new sub doc with the files, styles and lists it needs.
 - `src/accept-changes.ts` and `src/edit-paragraph.ts`: accept tracked changes, and take words out of a paragraph or
   put an explanation in front of it.

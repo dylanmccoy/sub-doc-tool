@@ -178,7 +178,7 @@ export class CarryOver {
     footnote.sources.forEach(({ id }, i) => {
       const restored = this.gone!.restored.get(id) ?? [];
       say("restored", sourceName(footnote, i), restored.filter(({ isElsewhere }) => !isElsewhere));
-      say("restoredTwice", sourceName(footnote, i), restored.filter(({ isElsewhere }) => isElsewhere));
+      say("restoredMaybeMoved", sourceName(footnote, i), restored.filter(({ isElsewhere }) => isElsewhere));
     });
     const added = this.gone!.added.get(footnote.id) ?? [];
     for (const [kind, fate] of [["lostSignOffs", "gone"], ["lostCopies", "copyGone"], ["unsureSignOffs", "unsure"]] as const) {
