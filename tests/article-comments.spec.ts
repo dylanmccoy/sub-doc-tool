@@ -126,6 +126,7 @@ const EDITED: [name: string, body: string, expected: string[][], warned?: string
   ["the whole ATL deleted", p(on(1, tracked("del", gone("Lamps glow."))), fn(1)), [["(This footnote's paragraph has no visible text.)", "~~Lamps glow.~~", 'deleted "Lamps glow."']]],
   ["a space deleted", p(t("Lamps glow "), on(1, t("to"), tracked("del", gone(" ")), t("day")), t("."), fn(1)), [["today", "to~~ ~~day", "deleted a space"]]],
   ["a footnote deleted, but not its sentence", p(t("Lamps "), on(1, tracked("del", gone("never "))), t("glow"), tracked("del", fn(1)), t(" at night."), fn(2)), [["glow", "~~never~~", 'deleted "never"']]],
+  ["two marks that no longer share an ATL", p(t("Lamps "), on(1, tracked("del", gone("never "))), t("glow."), fn(1), tracked("ins", t(" Oil burns.")), fn(2)), [["glow", "~~never~~", 'deleted "never"']]],
   ["a sentence deleted with its footnote", p(on(1, tracked("del", gone("Lamps glow."))), tracked("del", fn(1)), t(" Oil burns."), fn(2)), [], "Lamps glow."],
   ["a paragraph deleted with its footnote", p(parMark("del"), on(1, tracked("del", gone("Lamps glow."))), tracked("del", fn(1))) + p(t("Oil burns."), fn(2)), [], "Lamps glow."],
   ["words deleted from two ATLs", p(t("Lamps "), on(1, tracked("del", gone("glow")), fn(1), tracked("del", gone(" at night"))), t(" still."), fn(2)), [], "glow at night"],

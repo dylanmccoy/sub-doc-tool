@@ -212,7 +212,11 @@ function atlsAround(gone: TextStep[], at: Located): CitedParagraph["atls"] {
   if (new Set(touched.map(({ atl }) => atl.start)).size > 1) return [];
   const marks = numberedMarks(block);
   const own = touched.flatMap(({ atl, mark }) => (contains(atl, before.words) && !mark.isGone ? (block.atls[marks.indexOf(mark)] ?? []) : []));
-  if (own.length > 0) return own;
+  if (own.length > 0) {
+    // Marks that shared an ATL can each have their own now.
+    const { atl } = own.find((one) => one.atl.start <= at.at && at.at <= one.atl.end) ?? own[0]!;
+    return own.filter((one) => one.atl.start === atl.start && one.atl.end === atl.end);
+  }
 
   const sentence = findSentences(before.text, before.marks.map(({ offset }) => offset)).find(({ end }) => end > before.words.start);
   const isLeft = before.kept.some(({ start, end }) => sentence && start < sentence.end && sentence.start < end && hasWord(before.text.slice(Math.max(start, sentence.start), Math.min(end, sentence.end))));
