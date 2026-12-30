@@ -273,16 +273,17 @@ test("the new rows of a footnote that was new point to the rows below that someo
   ]);
 });
 
-test("a sub doc without old parts can still be read by the version that doesn't know them", () => {
-  expect(readSubDoc(next(round1(), EDITED, OILS).subDoc).record.format).toBe(1);
-  expect(readSubDoc(next(editRow(round1(), 0, type("Notes", "Ask Ana")), EDITED, OILS).subDoc).record.format).toBe(2);
+test("once the previous text drops out, only the features still in use require a newer reader", () => {
+  const again = (first: Uint8Array, ...notes: string[]) => readSubDoc(next(next(first, ...notes).subDoc, ...notes).subDoc).record.format;
+  expect(again(round1(), EDITED, OILS)).toBe(1);
+  expect(again(editRow(round1(), 0, type("Notes", "Ask Ana")), EDITED, OILS)).toBe(2);
   // So would a source that is no longer cited, or what an old "Id." cited.
   const noted = (btl: string, row: number) => editRow(round1(`Lamps glow. | ${btl}`, OILS), row, type("Notes", "Ask Ana"));
-  const withRemoved = next(noted("See Doe, Oils 5 (1803); Roe, Wicks 6 (1804).", 1), "Lamps glow. | See Doe, Oils 5 (1803).", OILS);
-  const withMeant = next(noted("See Doe, Oils 5 (1803); id. at 6.", 1), "Lamps glow. | See Roe, Wax 7 (1804); id. at 6.", OILS);
-  expect([withRemoved, withMeant].map(({ subDoc }) => readSubDoc(subDoc).record.format)).toEqual([3, 3]);
+  const withRemoved = again(noted("See Doe, Oils 5 (1803); Roe, Wicks 6 (1804).", 1), "Lamps glow. | See Doe, Oils 5 (1803).", OILS);
+  const withMeant = again(noted("See Doe, Oils 5 (1803); id. at 6.", 1), "Lamps glow. | See Roe, Wax 7 (1804); id. at 6.", OILS);
+  expect([withRemoved, withMeant]).toEqual([3, 3]);
   // One with proof to check, which older versions would take for something typed.
-  expect(readSubDoc(next(editRow(round1(LAMPS_AT_5, OILS), 0, prove("Page 5")), LAMPS_AT_5.replace("4, 5", "4, 6"), OILS).subDoc).record.format).toBe(3);
+  expect(again(editRow(round1(LAMPS_AT_5, OILS), 0, prove("Page 5")), LAMPS_AT_5.replace("4, 5", "4, 6"), OILS)).toBe(3);
 });
 
 test("every image and note of the sub doc that was edited in Word is still there when every BTL changes twice", () => {
@@ -295,7 +296,7 @@ test("every image and note of the sub doc that was edited in Word is still there
     expect(sorted(subDoc)).toEqual(sorted(before));
     const words = readWords(subDoc).join("\n");
     const reasons = new Set(readSubDoc(before).record.footnotes.flatMap(({ change }) => [change?.label, change?.reason]));
-    const TOOLS_OWN = /^(?:FN \d+(?: .*)?|.*Back to index.*|BTL(?: part \d+ of \d+)? {2}.*|BTL part .*|Full sentence .*|No proof yet\..*|pick a date|Unassigned: type a name)$/;
+    const TOOLS_OWN = /^(?:FN \d+(?: .*)?|Previous [AB]TL .*|.*Back to index.*|BTL(?: part \d+ of \d+)? {2}.*|BTL part .*|Full sentence .*|No proof yet\..*|pick a date|Unassigned: type a name)$/;
     const missing = readWords(before).map((line) => line.replace(/^– |^pick a date /, "")).filter((line) => !TOOLS_OWN.test(line) && !reasons.has(line as never) && !words.includes(line));
     expect(missing).toEqual([]);
     expect(findDamage(subDoc)).toEqual([]);

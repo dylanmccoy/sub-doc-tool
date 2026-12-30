@@ -6,6 +6,7 @@ import type { Previous } from "./carry-over";
 import type { WrittenComments } from "./comment-writer";
 import { readHeadingBookmark, readMarkerName } from "./markers";
 import { escape } from "./markup";
+import { recordsColors } from "./record";
 import { commentMarks, readCommentedWords } from "./sub-doc-comments";
 import { attr, childElements, elements, findW, isW, RELATIONSHIPS, valOf, W, type Link } from "./word-file";
 
@@ -30,6 +31,7 @@ interface NewPart {
  * depends on. The pictures' files stay the same, byte for byte.
  */
 export class CarriedFile {
+  readonly hasColorHistory: boolean;
   readonly files: Record<string, Uint8Array> = {};
   /** The type of each file that was copied. */
   readonly types: NewPart[] = [];
@@ -46,6 +48,7 @@ export class CarriedFile {
 
   constructor(private readonly previous: Previous, private readonly bookmarks: Bookmarks, private readonly newId: () => number, toolStyles: string, rootTag: string, private readonly comments: Pick<WrittenComments, "startedOn">) {
     const { file } = previous;
+    this.hasColorHistory = recordsColors(previous);
     for (const link of file.linksOf()) this.links.set(link.id, link);
 
     const nameOf = (style: Element) => (valOf(style, "name") ?? "").toLowerCase();
@@ -53,13 +56,29 @@ export class CarriedFile {
     const own = new Map(elements(new DOMParser().parseFromString(toolStyles, "text/xml"), "style").map((style) => [nameOf(style), idOf(style)]));
     const ownIds = new Set(own.values());
     const old = file.related("styles");
-    for (const style of old ? elements(old, "style") : []) {
+    const styles = old ? elements(old, "style") : [];
+    const takenIds = new Set([...ownIds, ...styles.map(idOf)]);
+    const takenNames = new Set(styles.map(nameOf));
+    for (const style of styles) {
       const id = own.get(nameOf(style));
-      if (id !== undefined) this.styleIds.set(idOf(style), id);
+      // Before 0.19 a style with one of these names could only have been a person's own.
+      const collision = !this.hasColorHistory && ["PreviousText", "CurrentText", "ChangedReference"].includes(id ?? "");
+      if (id !== undefined && !collision) this.styleIds.set(idOf(style), id);
       else {
-        // Two styles can't have the same ID, even with different names.
-        if (ownIds.has(idOf(style))) this.styleIds.set(idOf(style), `${idOf(style)}Carried`);
-        this.newStyles.push(style.cloneNode(true) as Element);
+        const copy = style.cloneNode(true) as Element;
+        if (collision) {
+          let name = valOf(style, "name")!;
+          do name += " (carried)"; while (takenNames.has(name.toLowerCase()));
+          takenNames.add(name.toLowerCase());
+          findW(copy, "name")!.setAttributeNS(W, "w:val", name);
+        }
+        if (ownIds.has(idOf(style))) {
+          let next = idOf(style);
+          do next += "Carried"; while (takenIds.has(next));
+          takenIds.add(next);
+          this.styleIds.set(idOf(style), next);
+        }
+        this.newStyles.push(copy);
       }
     }
     for (const style of this.newStyles) {
@@ -151,6 +170,12 @@ export class CarriedFile {
       for (const el of [...elements(holder, "fldChar"), ...elements(holder, "instrText")]) el.parentNode!.removeChild(el);
     }
     this.renameStyles(holder);
+    // A correction can keep a whole line from the last draft, including its comparison styles.
+    for (const style of elements(holder, "rStyle")) {
+      const id = attr(style, "val");
+      if (id === "ChangedReference") style.setAttributeNS(W, "w:val", "CrossReference");
+      if (id === "CurrentText" || id === "PreviousText") style.parentNode!.removeChild(style);
+    }
     this.renameBookmarks(holder);
     for (const sdt of elements(holder, "sdt")) {
       const settings = findW(sdt, "sdtPr");

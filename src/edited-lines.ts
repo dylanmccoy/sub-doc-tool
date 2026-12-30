@@ -170,5 +170,5 @@ function keyOf(words: string): ToolField["key"] | undefined {
   if (/^(?:Old )?FN\b.{0,12}\bATL\b/.test(words)) return "ATL";
   if (words.startsWith(OLD_PART)) return "BTL part";
   if (words.startsWith(MEANT)) return "Meant";
-  return (["BTL part", "BTL", "Full sentence"] as const).find((name) => words.startsWith(name));
+  return (["BTL part", "BTL", "Previous ATL", "Previous BTL", "Full sentence"] as const).find((name) => words.startsWith(name));
 }

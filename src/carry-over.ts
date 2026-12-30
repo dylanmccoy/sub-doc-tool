@@ -22,6 +22,7 @@ import { wordsIn } from "./words";
 /** What people put in the previous sub doc outside its entries, and what it takes to copy anything from it. */
 export interface Previous {
   file: WordFile;
+  toolVersion: string;
   /** The footnotes that the links in it go to, by the number in the name of each entry's bookmark. */
   footnoteIds: string[];
   unplaced: Element[];
@@ -87,7 +88,7 @@ export class CarryOver {
 
   constructor(private readonly subDoc: SubDoc) {
     const { record, stored } = subDoc;
-    this.previous = { file: stored.file, footnoteIds: record.footnotes.map(({ id }) => id), unplaced: [], unplacedScreenshots: [], bookmarked: new Map(), comments: stored.comments };
+    this.previous = { file: stored.file, toolVersion: record.toolVersion, footnoteIds: record.footnotes.map(({ id }) => id), unplaced: [], unplacedScreenshots: [], bookmarked: new Map(), comments: stored.comments };
     if (subDoc.isRecordLost) {
       this.keepEverything();
       return;

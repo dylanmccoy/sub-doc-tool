@@ -6,6 +6,7 @@ import { CarriedFile } from "./carried-file";
 import type { Previous } from "./carry-over";
 import type { OtherThread } from "./comment-places";
 import { WrittenComments } from "./comment-writer";
+import { differences } from "./differences";
 import { addedRowsOf, hasSourcing, NO_CONTENT, notesOf, signOffsOf, type AddedRow, type CommentPlace, type Entry, type EntrySource, type PartOfBtl, type RowContent } from "./entry";
 import { BACK_TO_INDEX, CHECK_PROOF, DELETED, deletedPrompt, GAP, HEADING_GAP, headingParts, MISSING_PROOF, NAME_STYLE, NEW_PROOF, NO_PROOF, NOT_CITED, NOTES, NOTHING_TO_PLACE, OTHER_COMMENTS, PROMPTS, SIGN_OFF_HEADER, TO_PLACE, toolFields, UNPLACED, type ToolField } from "./entry-fields";
 import { slice, type FormattedText } from "./formatted-text";
@@ -150,17 +151,35 @@ function entry(one: Entry, round: number, { showFullSentence = true, customField
   const copy = (elements: Element[] = []) => (elements.length > 0 ? carried!.blocks(elements) : "");
   const toolFieldsOf = (from: Entry, i: number, { marks, parts }: RowContent, places: CommentPlace[], marker?: Marker, only?: string[]) => {
     const part = parts.find(({ sourceId }) => sourceId === from.sources[i]!.id);
-    const fields = toolFields(from, from.sources, i, showFullSentence).filter(({ key }) => !only || only.includes(key));
+    const fields = toolFields(from, from.sources, i, { showFullSentence, customFields }).filter(({ key }) => !only || only.includes(key));
+    for (const key of ["ATL", "BTL"] as const) {
+      const before = key === "ATL" ? from.change?.previousAtl : from.change?.previousBtl;
+      if (!before) continue;
+      const text = key === "ATL" ? "atl" : "btl";
+      const current = fields.find((field) => field.key === key);
+      const previous = fields.find((field) => field.key === `Previous ${key}`);
+      if (current && previous) {
+        const marked = differences(before, { text: from[text], formats: from.formats[text] }, carried?.hasColorHistory ?? true);
+        // An empty field shows an explanation, which isn't part of either draft.
+        if (before.text) previous.content = marked.previous;
+        if (from[text]) current.content = marked.current;
+      }
+    }
     const showsSentence = fields.some(({ key }) => key === "Full sentence");
     // A comment on something that the row doesn't show goes on its first field.
-    const placesIn = (key: string) => places.filter(({ on }) => (fields.find((one) => one.key === on?.field && on.sourceId === from.sources[i]!.id) ?? fields[0])?.key === key);
+    const placesIn = (key: string) => places.filter(({ on }) => {
+      // Each comparison replaces the previous draft, even if some of its words are identical.
+      const target = on && on.field !== "Previous ATL" && on.field !== "Previous BTL" && on.sourceId === from.sources[i]!.id
+        ? fields.find((one) => one.key === on.field) : undefined;
+      return (target ?? fields[0])?.key === key;
+    });
     // The ATL is in every row, and people can copy a row, but one copy of a comment is enough.
     const anchorsIn = (key: ToolField["key"], { text }: FormattedText) => (marker && i === 0 ? comments.anchorsIn(from, key, text.length, showsSentence) : []);
     const shorten = (key: string, content: FormattedText) =>
       key === "BTL part" && part && content.text.startsWith(part.words, part.start) ? shortened(content, part) : content;
     return fields.map(({ key, name, content, style }, at) => {
       const shown = shorten(key, addMarks(content, marks.filter((mark) => mark.field === key)));
-      const isOld = isDeleted(from) || ((key === "BTL part" || key === "Meant") && from.sources[i]!.oldPart !== undefined);
+      const isOld = isDeleted(from) || key === "Previous ATL" || key === "Previous BTL" || ((key === "BTL part" || key === "Meant") && from.sources[i]!.oldPart !== undefined);
       const slot = marker && i === 0 && at === 0 ? comments.slot(from.id, shown.text.length) : [];
       const anchors = [...anchorsIn(key, content), ...comments.startedIn(placesIn(key), key, shown.text), ...slot];
       return field(name, bookmarks.linkedLines(shown, isOld, anchors), style, at === fields.length - 1 ? marker : undefined);
@@ -261,6 +280,9 @@ const styles = `<w:styles xmlns:w="${W}">
 <w:style w:type="character" w:customStyle="1" w:styleId="WhatChanged"><w:name w:val="What Changed"/><w:qFormat/><w:rPr><w:color w:val="444444"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:style>
 <w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr></w:style>
 <w:style w:type="character" w:customStyle="1" w:styleId="CrossReference"><w:name w:val="Cross-Reference"/><w:qFormat/><w:rPr><w:color w:val="0563C1"/></w:rPr></w:style>
+<w:style w:type="character" w:customStyle="1" w:styleId="PreviousText"><w:name w:val="Previous Text"/><w:rPr><w:bdr w:val="dashed" w:sz="6" w:color="90342A"/><w:shd w:val="clear" w:fill="FCE0DC"/></w:rPr></w:style>
+<w:style w:type="character" w:customStyle="1" w:styleId="CurrentText"><w:name w:val="Current Text"/><w:rPr><w:bdr w:val="single" w:sz="6" w:color="19623D"/><w:shd w:val="clear" w:fill="D9F2E3"/></w:rPr></w:style>
+<w:style w:type="character" w:customStyle="1" w:styleId="ChangedReference"><w:name w:val="Changed Reference"/><w:basedOn w:val="CrossReference"/><w:rPr><w:bdr w:val="single" w:sz="6" w:color="19623D"/><w:shd w:val="clear" w:fill="D9F2E3"/></w:rPr></w:style>
 <w:style w:type="character" w:styleId="PlaceholderText"><w:name w:val="Placeholder Text"/><w:rPr><w:color w:val="666666"/></w:rPr></w:style>
 <w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:tblPr><w:tblInd w:w="0" w:type="dxa"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="${CELL_PADDING}" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="${CELL_PADDING}" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>
 <w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:basedOn w:val="TableNormal"/><w:tblPr><w:tblBorders>${["top", "left", "bottom", "right", "insideH", "insideV"].map((side) => `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="A6A6A6"/>`).join("")}</w:tblBorders></w:tblPr></w:style>

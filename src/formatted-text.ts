@@ -9,8 +9,12 @@ export interface Format {
   /** Word's name for the kind of line, such as "single". */
   underline?: string;
   position?: "superscript" | "subscript";
-  /** The XML of a color, a highlight and a background that people added in a sub doc. A draft's aren't read. */
+  /** An explicit RGB text color. */
+  color?: string;
+  /** The XML of a highlight and a background that people added in a sub doc. */
   marks?: string;
+  /** Character style for this round's comparison, only on the way to Word. */
+  difference?: "PreviousText" | "CurrentText";
 }
 
 /** The part of a text that has some formatting, as offsets into it. */
@@ -27,7 +31,7 @@ export interface FormattedText {
 }
 
 const isPlain = (format: Format) => Object.keys(format).length === 0;
-const same = (a: Format, b: Format) => {
+export const sameFormat = (a: Format, b: Format) => {
   const names = Object.keys({ ...a, ...b }) as (keyof Format)[];
   return names.every((name) => a[name] === b[name]);
 };
@@ -38,7 +42,7 @@ export function append(to: FormattedText, text: string, format: Format = {}): vo
   to.text += text;
   if (text === "" || isPlain(format)) return;
   const last = to.formats.at(-1);
-  if (last?.end === start && same(last.format, format)) last.end = to.text.length;
+  if (last?.end === start && sameFormat(last.format, format)) last.end = to.text.length;
   else to.formats.push({ start, end: to.text.length, format });
 }
 
@@ -76,6 +80,13 @@ export function joinLines(parts: FormattedText[]): FormattedText {
   return whole;
 }
 
+/** Rejoin spans that differ only in color when the previous sub doc didn't record colors. */
+export function withoutColors(content: FormattedText): FormattedText {
+  const plain: FormattedText = { text: "", formats: [] };
+  for (const { text, format: { color: _, ...format } } of pieces(content)) append(plain, text, format);
+  return plain;
+}
+
 /** Cuts a text into pieces that each have one format. */
 export function pieces({ text, formats }: FormattedText): { text: string; format: Format }[] {
   const cut: { text: string; format: Format }[] = [];
@@ -91,4 +102,4 @@ export function pieces({ text, formats }: FormattedText): { text: string; format
 
 /** Whether two texts with the same words also have the same formatting. */
 export const sameFormats = (a: FormatSpan[], b: FormatSpan[]) =>
-  a.length === b.length && a.every(({ start, end, format }, i) => start === b[i]!.start && end === b[i]!.end && same(format, b[i]!.format));
+  a.length === b.length && a.every(({ start, end, format }, i) => start === b[i]!.start && end === b[i]!.end && sameFormat(format, b[i]!.format));

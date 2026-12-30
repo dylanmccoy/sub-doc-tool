@@ -49,10 +49,17 @@ the current one first. The new index and headings give each footnote a label, it
 - **Unchanged** and **Renumbered**: the same text, on the same words of the same sentence.
 - **Changed**: the same footnote, but its BTL, sentence or ATL changed, a cross-reference or "Id." in it may point to something else
   now, or it has something the tool can't compare, such as an equation or a picture. The reason says which.
-- **Minor**: only formatting changed.
+- **Minor**: only formatting changed. The footnote may also have a new number.
 - **Unsure**: the tool couldn't read the current sub doc well enough to tell. See "A damaged sub doc" below.
 - **New**: no match in the previous round. Its sign-offs are blank.
 - **Deleted**: no match in the new draft. Its entry goes in a section at the end, and stays there in later rounds.
+
+When the ATL or BTL changes, the first source row shows its previous text just below the current text. Green shading marks
+the new wording or formatting and pink shading marks the old. A changed paragraph break marks the start of the next line.
+For a very long rewrite the shading can cover the whole section between the first and last edit. The comparison lasts one
+round. If someone highlights words in a previous field, a note keeps those words and the highlight when the field expires.
+Earlier sourcing stays in its own rows. A change elsewhere in the full sentence can give the entry a new label even when
+neither field changed and the lead turned off full sentences.
 
 The comparison uses the text stored in the previous sub doc, so typing over the visible text doesn't matter. An edited footnote
 is matched by its BTL, its sentence and ATL, and the footnotes around it. Nearly always, two of these must agree. A long sentence

@@ -1,7 +1,7 @@
 import { atlOrWhyNot } from "./entry";
 import { lines, trim, type FormattedText } from "./formatted-text";
 import { DELETED_TITLE, isDeleted } from "./labels";
-import { currentSources, type RecordedFootnote, type RecordedSource } from "./record";
+import { currentSources, type RecordedFootnote, type RecordedSource, type SubDocRecord } from "./record";
 
 /** What the tool writes in a source's row. The reader uses the same words to tell them from what people add. */
 
@@ -141,7 +141,7 @@ export const nameInHeading = (heading: string) => /^(?:Old )?FN \d+(?: \(was \d+
 
 export interface ToolField {
   /** What kind of field it is, in every round and row. */
-  key: "ATL" | "BTL" | "Full sentence" | "Meant" | "BTL part";
+  key: "ATL" | "BTL" | "Previous ATL" | "Previous BTL" | "Full sentence" | "Meant" | "BTL part";
   name: string;
   content: FormattedText;
   /** The style of its paragraphs, if it isn't the normal one. */
@@ -149,15 +149,24 @@ export interface ToolField {
 }
 
 /** The fields above the sign-offs, which come from the draft. The last one is the part of the BTL that cites the source, or did. */
-export function toolFields(footnote: Omit<RecordedFootnote, "id" | "sources" | "added">, sources: (FormattedText & Pick<RecordedSource, "oldPart" | "meant">)[], index: number, showFullSentence: boolean): ToolField[] {
+export function toolFields(footnote: Omit<RecordedFootnote, "id" | "sources" | "added">, sources: (FormattedText & Pick<RecordedSource, "oldPart" | "meant">)[], index: number, { showFullSentence, customFields }: SubDocRecord["settings"]): ToolField[] {
   const { atl, fullSentence, btl, formats } = footnote;
+  const { previousAtl, previousBtl } = footnote.change ?? {};
+  // A custom field from an older file can already have this name.
+  const previous = (key: "Previous ATL" | "Previous BTL", content: FormattedText, style?: string): ToolField => {
+    let name: string = key;
+    while (customFields.some((custom) => custom.toLowerCase() === name.toLowerCase())) name += " (draft)";
+    return { key, name, content, style };
+  };
   const { oldPart, meant } = sources[index]!;
   const partCount = currentSources(sources).length;
   const orWhyNot = (content: FormattedText) => (content.text ? content : { text: "(This footnote has no visible text.)", formats: [] });
   return [
     // The number is on every row, because a tall screenshot can push a row to a page without the heading.
     { key: "ATL", name: atlName(footnote), content: atlOrWhyNot(footnote), style: "ATL" },
+    ...(index === 0 && previousAtl ? [previous("Previous ATL", previousAtl.text ? previousAtl : { text: "(No visible ATL.)", formats: [] }, "ATL")] : []),
     ...(index === 0 ? [{ key: "BTL" as const, name: "BTL", content: orWhyNot({ text: btl, formats: formats.btl }) }] : []),
+    ...(index === 0 && previousBtl ? [previous("Previous BTL", orWhyNot(previousBtl))] : []),
     ...(showFullSentence && fullSentence !== atl
       ? [{ key: "Full sentence" as const, name: "Full sentence", content: { text: fullSentence, formats: formats.fullSentence } }]
       : []),

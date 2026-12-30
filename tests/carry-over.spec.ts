@@ -270,7 +270,7 @@ test("a file inside the sub doc keeps the files it needs itself", () => {
 });
 
 /** What the tool writes in other words in every round, or on purpose not at all. */
-const TOOLS_OWN = /^(?:(?:Old )?FN \d+(?: \(was \d+\))?(?: .*)?|.*Back to index.*|BTL part \d+ of \d+ .*|Full sentence .*|No proof yet\..*|pick a date|Unassigned: type a name)$/;
+const TOOLS_OWN = /^(?:(?:Old )?FN \d+(?: \(was \d+\))?(?: .*)?|Previous [AB]TL .*|.*Back to index.*|BTL part \d+ of \d+ .*|Full sentence .*|No proof yet\..*|pick a date|Unassigned: type a name)$/;
 
 /** Makes the next round, with one more footnote first, one that is gone and one whose sentence changed. */
 function nextOf(subDoc: Uint8Array) {
@@ -375,14 +375,15 @@ test.describe("edits to the text that the tool wrote", () => {
     }
   });
 
-  test("a note after a line break on the ATL's line is kept without the old ATL", () => {
+  test("a note after a line break on the ATL's line stays when the previous ATL changes", () => {
     const second = roundOf((row) => row.replace(t("Oils burn."), (text) => `${text}<w:r><w:br/></w:r>${t("check the year")}`), round1(), LAMPS, "Most oils burn. | Moss, Tar 7 (1805).");
     const third = next(second, LAMPS, "Most oils burn brightly. | Moss, Tar 7 (1805).").subDoc;
     for (const subDoc of [second, third]) {
       const words = readWords(subDoc);
       expect(words).toContain("Someone added this to the ATL in round 1: check the year");
       expect(words.filter((line) => /^FN 2 ATL/.test(line))).toHaveLength(1);
-      expect(words.join()).not.toContain("Oils burn.");
+      expect(words.filter((line) => line.includes("Oils burn."))).toEqual(subDoc === second ? ["Previous ATL Oils burn."] : []);
+      expect(words.filter((line) => line.startsWith("Previous ATL "))).toEqual([subDoc === second ? "Previous ATL Oils burn." : "Previous ATL Most oils burn."]);
     }
   });
 

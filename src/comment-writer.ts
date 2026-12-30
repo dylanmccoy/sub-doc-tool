@@ -89,7 +89,7 @@ export class WrittenComments {
    * A comment that someone started, with its replies. It is written once, at the first place that asks for it. If it is on other words
    * than before, a reply from the tool says what it was on.
    */
-  startedOn(id: string, isMoved: (words: string) => boolean = () => true): CommentXml | undefined {
+  startedOn(id: string, isMoved: (words: string) => boolean = () => true, previousField?: string): CommentXml | undefined {
     const started = this.started.get(id);
     if (!started || !this.waiting.delete(id)) return undefined;
     const [first, ...replies] = started.thread;
@@ -97,17 +97,18 @@ export class WrittenComments {
     // Where the tool put it after that says nothing more.
     const isNoted = replies.some(({ author, paragraphs }) => author === TOOL_AUTHOR && /^In round \d+, this sub doc comment was /.test(textOf(paragraphs)));
     const top = this.add(first, undefined, undefined, isOnOther ? undefined : started.words);
-    const note = !started.isExplained && isOnOther && !isNoted ? [{ ...this.wasOn(started), isResolved: first.isResolved }] : [];
+    const note = !started.isExplained && isOnOther && !isNoted ? [{ ...this.wasOn(started, previousField), isResolved: first.isResolved }] : [];
     return rangeOf([top, ...[...replies, ...note].map((reply) => this.add(reply, undefined, top.paraId))]);
   }
 
-  private wasOn = ({ words }: StartedThread) =>
-    explanation(words ? `In round ${this.previousRound}, this sub doc comment was on “${shorten(words)}”.` : `In round ${this.previousRound}, this sub doc comment was somewhere else, and not on any words.`);
+  private wasOn = ({ words }: StartedThread, previousField?: string) =>
+    explanation(words ? `In round ${this.previousRound}, this sub doc comment was on “${shorten(words)}”${previousField ? " in the " + previousField : ""}.` : `In round ${this.previousRound}, this sub doc comment was somewhere else, and not on any words.`);
 
   /** The ranges for comments that people started on a field from the draft, or on something in its row that isn't there now. */
   startedIn(places: CommentPlace[], field: ToolField["key"], text: string): Anchor[] {
     return places.flatMap(({ id, on }) => {
-      const isHere = on?.field === field;
+      const previousField = on?.field === "Previous ATL" || on?.field === "Previous BTL" ? on.field : undefined;
+      const isHere = !previousField && on?.field === field;
       const words = isHere ? on.words.trim() : "";
       const from = on ? on.start + on.words.length - on.words.trimStart().length : 0;
       const found: number[] = [];
@@ -115,7 +116,7 @@ export class WrittenComments {
       if (words) for (let at = text.indexOf(words); at >= 0; at = text.indexOf(words, at + 1)) if (on!.isInWord || !cutsWord(text, at, words.length)) found.push(at);
       // Words that are there more than once could be the wrong ones.
       const at = found.includes(from) ? from : found.length === 1 ? found[0]! : -1;
-      const xml = this.startedOn(id, () => (isHere && (!words || at >= 0) ? on.isPart : true));
+      const xml = this.startedOn(id, () => (isHere && (!words || at >= 0) ? on.isPart : true), previousField);
       return xml ? toAnchors(xml, at < 0 ? { start: 0, end: text.length } : { start: at, end: at + words.length }) : [];
     });
   }

@@ -5,7 +5,7 @@ import { LABEL_COLORS, type Label } from "./labels";
 export const escape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** Word needs these in this order. */
-const formatting = ({ bold, italic, allCaps, smallCaps, strikethrough, doubleStrikethrough, underline, position, marks }: Format) =>
+const formatting = ({ bold, italic, allCaps, smallCaps, strikethrough, doubleStrikethrough, underline, position, color, marks }: Format) =>
   (bold ? "<w:b/>" : "") +
   (italic ? "<w:i/>" : "") +
   (allCaps ? "<w:caps/>" : "") +
@@ -13,11 +13,13 @@ const formatting = ({ bold, italic, allCaps, smallCaps, strikethrough, doubleStr
   (strikethrough ? "<w:strike/>" : "") +
   (doubleStrikethrough ? "<w:dstrike/>" : "") +
   // A color and a highlight come before the underline, and a background after it.
+  (color ? `<w:color w:val="${escape(color)}"/>` : "") +
   (marks?.replace(/<w:shd .*/, "") ?? "") +
   (underline ? `<w:u w:val="${escape(underline)}"/>` : "") +
   (marks ? (/<w:shd .*/.exec(marks)?.[0] ?? "") : "") +
   (position ? `<w:vertAlign w:val="${position}"/>` : "");
 export const run = (text: string, format: Format, style?: string) => {
+  if (format.difference) style = style === "CrossReference" ? "ChangedReference" : format.difference;
   const properties = (style ? `<w:rStyle w:val="${style}"/>` : "") + formatting(format);
   return `<w:r>${properties && `<w:rPr>${properties}</w:rPr>`}<w:t xml:space="preserve">${escape(text)}</w:t></w:r>`;
 };
