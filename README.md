@@ -39,7 +39,7 @@ resolved status. It is in the entry of each footnote whose BTL or sentence has s
   moved, it follows them. A comment from "sub-doc-tool" then shows what the article had.
 
 The others, such as those on a sentence without a footnote, on a deleted footnote or in a text box, are under "Other article
-comments" near the end, each on a quote of its words. If a comment was on none, or the tool can't find them, a line there says so. The page says how many there are. Every round makes that section again from its draft.
+comments" near the end. Each has a line there that says what it was on in the article, as far as the tool can tell. The page says how many there are. Every round makes that section again from its draft.
 
 ## Later rounds
 

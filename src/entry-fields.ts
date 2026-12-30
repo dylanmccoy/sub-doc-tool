@@ -52,7 +52,7 @@ export const UNPLACED = {
 export const OTHER_COMMENTS = {
   title: "Other article comments",
   about:
-    "The tool found no entry for these article comments. Each is on a quote of the words that it was on in the article, if there were any. " +
+    "The tool found no entry for these article comments. Each has a line that says what it was on in the article, as far as the tool can tell. " +
     "The next round makes this section again from its draft, so don't add anything here.",
 };
 export const SECTIONS = [DELETED, OTHER_COMMENTS, UNPLACED];

@@ -35,6 +35,8 @@ export interface Place {
   at: number;
   isGone: boolean;
   edit?: Edit;
+  /** Set if a tracked change inserted it, whatever happened to it after that. */
+  wasInserted?: true;
   /** The move it is part of, in its old or its new place. The name ties the two together. It is empty if the file gives none. */
   move?: Move;
 }
@@ -230,7 +232,7 @@ function readParagraph(joined: Element[], styles: Styles, picture: string, moves
     const outside = { around, link };
     const edit = el.namespaceURI === W ? EDITS[name] : undefined;
     // What is deleted is read too, because a field can start or end there and an article comment can be on it.
-    if (edit) around = { isGone: around.isGone || isDeletion(el), edit: around.isGone && !isDeletion(el) ? around.edit : edit, move: moves.get(el) ?? around.move };
+    if (edit) around = { isGone: around.isGone || isDeletion(el), edit: around.isGone && !isDeletion(el) ? around.edit : edit, move: moves.get(el) ?? around.move, ...((around.wasInserted || name === "ins") && { wasInserted: true }) };
     if (isW(el, "hyperlink")) link = linkId(el) ?? link;
     childElements(el).forEach(visit);
     ({ around, link } = outside);
