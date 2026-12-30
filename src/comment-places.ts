@@ -54,6 +54,8 @@ const THING = "\uFFFC";
 const contentOf = (items: Item[]) => items.map((one) => (isText(one) ? one.text : `${THING}${one.kind === "unshown" ? one.text : ""}`)).join("");
 /** The step that an item is, or that it was cut from. */
 const stepOf = (one: Item) => one.cutFrom ?? one;
+/** Whether content can be recognized. A sign is the same for every endnote mark and picture, so it takes more than that. */
+const isRecognizable = (content: string) => content.replaceAll(THING, "").trim() !== "";
 const hasWord = (text: string) => /[\p{L}\p{N}]/u.test(text);
 const textOf = (steps: Located[]) => steps.map((step) => (isText(step) || step.kind === "unshown" ? step.text : step.kind === "break" ? " " : "")).join("");
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -152,28 +154,30 @@ function mergeMoved(ranges: CommentRange[], moves: Moves, notes: Map<string, Blo
       return { ...comment, durableIds: [...comment.durableIds, ...old!.durableIds] };
     });
     after.thread = [...thread, ...missing] as Thread;
-    const copied = followMoves(before.covered, moves).find(({ places }) => places.some((to) => isSameRange(to, inNewPlace(after.covered))));
+    const copied = followMoves(before.covered, moves).find(({ places }) => places.some((to) => isAt(to, after.covered, moves)));
     if (copied) after.history = splice(before.covered, copied.from, after.covered);
   }
   return [...result];
 }
 
 const withoutSpaces = (steps: Located[]) => steps.filter(isItem).filter((one) => contentOf([one]).trim());
-const inNewPlace = (steps: Located[]) => steps.filter(isItem).filter((one) => one.move?.isNewPlace && one.edit !== "inserted");
-
 /** Whether a comment is exactly where the moved words or things of another one are now. */
 function isCopy(old: Located[], current: Located[], moves: Moves, notes: Map<string, Block>): boolean {
   const followed = followMoves(old, moves);
-  const now = inNewPlace(current);
-  if (followed.length > 0 || now.length > 0) return followed.some(({ places }) => places.some((to) => isSameRange(to, now)));
+  if (followed.length > 0 || current.some((step) => step.move?.isNewPlace && step.edit !== "inserted")) return followed.some(({ places }) => places.some((to) => isAt(to, current, moves)));
   // Some moves are stored as a deletion and an insertion. A mark counts by the footnote it is for, since its copy has another ID.
   const contents = (steps: Located[]) => oneLine(steps.map((step) => (step.kind === "mark" ? textOf(notes.get(step.id)?.steps ?? []) : step.kind === "unshown" ? step.text || THING : textOf([step]))).join(""));
   const inserted = withoutSpaces(current);
-  return inserted.every(({ edit }) => edit === "inserted") && contents(inserted) !== "" && contents(withoutSpaces(old)) === contents(inserted);
+  return inserted.every(({ edit }) => edit === "inserted") && isRecognizable(contents(inserted)) && contents(withoutSpaces(old)) === contents(inserted);
 }
 
-function isSameRange(a: Item[], b: Item[]): boolean {
-  const [one, other] = [withoutSpaces(a), withoutSpaces(b)];
+/** Whether a comment is exactly on a part of a move. Only what a tracked change put there later can be in it too. */
+function isAt(to: Item[], covered: Located[], { current }: Moves): boolean {
+  const move = current.find((one) => one.includes(stepOf(to[0]!)))!;
+  const isInMove = (step: Item) => move.includes(step);
+  const items = withoutSpaces(covered);
+  if (!items.every((step) => isInMove(step) || step.edit === "inserted" || step.move?.isNewPlace)) return false;
+  const [one, other] = [withoutSpaces(to), items.filter(isInMove)];
   return one.length === other.length && one.every((item, i) => stepOf(item) === stepOf(other[i]!)) && contentOf(one).trim() === contentOf(other).trim();
 }
 
@@ -185,7 +189,7 @@ const splice = (covered: Located[], from: Item[], here: Located[]): Located[] =>
 
 /** Everything from the first to the last of some items, with what was put between them since. */
 function runOf(items: Item[]): Located[] {
-  const { steps } = items[0]!.block;
+  const steps = [...new Set(items.map(({ block }) => block))].flatMap((block) => block.steps);
   const run = steps.slice(steps.indexOf(stepOf(items[0]!)), steps.indexOf(stepOf(items.at(-1)!)) + 1);
   return run.map((step) => items.find((one) => stepOf(one) === step) ?? step);
 }
@@ -372,6 +376,8 @@ function followMoves(covered: Located[], { old, current }: Moves): Followed[] {
     const wanted = contentOf(from);
     if (!wanted.trim()) return [];
     const { name } = from[0]!.move!;
+    // Without a name, only what is in a move shows which one it is.
+    if (!name && !isRecognizable(contentOf(move))) return [{ from, places: [] }];
     const isSame = (one: Item[]) => one[0]!.move!.name === name && contentOf(one) === contentOf(move);
     const same = current.filter(isSame);
     const start = contentOf(move.slice(0, move.indexOf(from[0]!))).length;

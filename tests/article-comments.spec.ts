@@ -244,12 +244,24 @@ test("a comment on a mark that was moved with its sentence is there once, withou
 
 const HIDDEN = "<w:r><w:rPr><w:vanish/></w:rPr><w:t>check this</w:t></w:r>";
 const ENDNOTE = '<w:r><w:endnoteReference w:id="1"/></w:r>';
+const FLOATING = '<w:r><w:drawing><wp:anchor/></w:drawing></w:r>';
 const point = (id: number) => `<w:r><w:commentReference w:id="${id}"/></w:r>`;
 
 test("a comment that overlaps another one is only taken for the copy of the same words", () => {
   const body = p(move("moveFrom", "a", on(1, t("oil and "), on(2, t("wick")))), t(" Lamps glow."), fn(1)) + p(t("The "), move("moveTo", "a", t("oil and "), on(3, t("wick"))), t(" burn."), fn(2));
   const { shown } = make(draftWith(body, undefined, cite(1, 3)));
   expect(brief(shown).filter(([, text]) => text === "Cite?").sort()).toEqual([["FN 2 ATL: oil and wick", "Cite?"], ["FN 2 ATL: wick", "Cite?"]]);
+});
+
+test("a wider comment around the new place of a move isn't taken for the copy", () => {
+  const away = p(t("Lamps glow "), move("moveFrom", "a", on(1, t("often "))), t("here."), fn(1));
+  const both = [["FN 2 ATL: Oil often burns", "Cite?"], ["FN 2 ATL: often", "Cite?"]];
+  for (const copy of [false, true]) {
+    const words = copy ? on(3, t("often ")) : t("often ");
+    const body = away + p(on(2, t("Oil "), move("moveTo", "a", words), t("burns")), t("."), fn(2));
+    const { shown } = make(draftWith(body, undefined, cite(1, copy ? 3 : 2)));
+    expect(brief(shown).filter(([, text]) => text === "Cite?").sort()).toEqual(both);
+  }
 });
 
 test("a comment without words between two sentences isn't guessed to be on either", () => {
@@ -273,18 +285,55 @@ test("a comment without words between two sentences isn't guessed to be on eithe
 });
 
 test("a comment on something without words that was moved is only in the new place", () => {
-  for (const unshown of [HIDDEN, ENDNOTE]) {
+  for (const unshown of [HIDDEN, ENDNOTE, FLOATING]) {
     const ways: [(...xml: string[]) => string, (...xml: string[]) => string][] = [
       [(...xml) => move("moveFrom", "a", ...xml), (...xml) => move("moveTo", "a", ...xml)],
       [(...xml) => tracked("del", ...xml), (...xml) => tracked("ins", ...xml)],
     ];
-    for (const [away, here] of ways) {
+    // If an endnote mark or a picture was deleted and inserted, nothing shows that it is the same one.
+    for (const [away, here] of unshown === HIDDEN ? ways : ways.slice(0, 1)) {
       const body = p(t("Lamps glow "), away(t("often "), on(1, unshown)), t("here."), fn(1)) + p(t("Oil burns "), here(t("often "), on(2, unshown)), t("too."), fn(2));
       expect(brief(make(draftWith(body, undefined, cite(1, 2))).shown).filter(([, text]) => text === "Cite?")).toEqual([["FN 2 ATL: Oil burns often too.", "Cite?"]]);
     }
   }
   const body = p(t("Lamps glow "), move("moveFrom", "a", t("often "), on(1, ENDNOTE)), t("here."), fn(1)) + p(t("Oil burns "), move("moveTo", "a", t("often "), ENDNOTE), t("too."), fn(2));
   expect(brief(make(draftWith(body)).shown)[0]).toEqual(["FN 2 ATL: Oil burns often too.", "Comment 1"]);
+});
+
+test("comments on two different things without words are both kept", () => {
+  for (const [away, here] of [["del", "ins"], ["moveFrom", "moveTo"]] as const) {
+    for (const [one, other] of [[FLOATING, ENDNOTE], [ENDNOTE, ENDNOTE.replace('"1"', '"2"')]] as const) {
+      const body = p(t("Lamps glow "), tracked(away, on(1, one)), t("here."), fn(1)) + p(t("Oil burns "), tracked(here, on(2, other)), t("too."), fn(2));
+      const { shown, warnings } = make(draftWith(body, undefined, cite(1, 2)));
+      const told = Number(/(\d+) article comment/.exec(warnings.join())?.[1] ?? 0);
+      expect(brief(shown).filter(([, text]) => text === "Cite?").length + told).toBe(2);
+    }
+  }
+});
+
+test("a comment on two moved paragraphs is reported if its copy isn't there", () => {
+  const away = p(move("moveFrom", "a", commentStart(1), t("Wax melts."), fn(1))) + p(move("moveFrom", "a", t("Oil burns."), commentEnd(1), fn(2)));
+  const parts = (one: string, two: string) => p(t("Lamps glow."), fn(3)) + p(move("moveTo", "a", one, fn(4))) + p(move("moveTo", "a", two, fn(5)));
+  const notes = { 1: "One.", 2: "Two.", 3: "Three.", 4: "One.", 5: "Two." };
+  const deleted = parts(tracked("del", gone("Wax melts.")), tracked("del", gone("Oil burns.")));
+  for (const here of [parts(t("Wax melts."), t("Oil burns.")), deleted]) {
+    const { shown, warnings } = make(draftWith(away + here, notes));
+    expect(brief(shown)).toEqual([]);
+    expect(warnings.join()).toContain("Editor A on “Wax melts. Oil burns.”");
+  }
+});
+
+test("words moved into other moved words don't make a second comment", () => {
+  for (const [name, inner] of [["a", "bb"], ["", ""]] as const) {
+    const moved = (tag: "moveFrom" | "moveTo", id: string, ...xml: string[]) => (id ? move(tag, id, ...xml) : tracked(tag, ...xml));
+    const body =
+      p(moved("moveFrom", name, on(1, t("Oil burns "))), t("Lamps glow."), fn(1)) +
+      p(t("The "), commentStart(2), moved("moveTo", name, t("Oil ")), moved("moveTo", inner, t("often ")), moved("moveTo", name, t("burns ")), commentEnd(2), t("here."), fn(2)) +
+      p(moved("moveFrom", inner, t("often ")), t("Wax melts."), fn(3));
+    const { shown } = make(draftWith(body, undefined, cite(1, 2)));
+    if (name) expect(brief(shown).filter(([, text]) => text === "Cite?")).toEqual([["FN 2 ATL: Oil often burns", "Cite?"]]);
+    else expect(brief(shown)).toContainEqual(["FN 2 ATL: Oil often burns", "Cite?"]);
+  }
 });
 
 test("the note tells moves apart, puts parts together that are in one ATL again, and has what was added since", () => {
