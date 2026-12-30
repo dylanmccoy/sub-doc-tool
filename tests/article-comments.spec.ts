@@ -531,6 +531,29 @@ test("a comment covering several footnotes is in each of their entries", () => {
   expect(brief(make(draftWith(p(t("Lamps."), fn(1)) + p(t("Oil."), fn(2)), btls)).shown)).toEqual([["FN 1 BTL: Lamp 9.", "Comment 1"], ["FN 2 BTL: See Oil", "Comment 1"]]);
 });
 
+test("a comment on a mark and on words that were deleted or moved is in that footnote's entry too", () => {
+  const places = (body: string, comments?: CommentToWrite[]) => {
+    const { shown, others } = make(draftWith(body, undefined, comments));
+    expect(others).toEqual([]);
+    return brief(shown).filter(([, text]) => !text!.startsWith("In the article")).map(([place]) => place);
+  };
+  const onMark = (...words: string[]) => t("Lamps glow.") + on(1, fn(1), ...words);
+  expect(places(p(onMark(tracked("del", gone(" Oil burns hot."))), t(" Wax melts."), fn(2)))).toEqual(["FN 1 ATL: Lamps glow."]);
+  expect(places(p(onMark(tracked("del", gone(" Very"))), t(" Hot wax melts."), fn(2)))).toEqual(["FN 1 ATL: Lamps glow.", "FN 2 ATL: Hot"]);
+  const oil = move("moveTo", "a", t("Oil burns hot."));
+  for (const there of [oil, on(2, oil)]) {
+    const body = p(onMark(move("moveFrom", "a", t(" Oil burns hot."))), t(" Wax melts."), fn(2)) + p(t("Wicks last. "), there, fn(3));
+    expect(places(body, cite(1, there === oil ? 1 : 2))).toEqual(["FN 1 ATL: Lamps glow.", "FN 3 ATL: Oil burns hot."]);
+  }
+});
+
+test("a comment whose words were moved apart within one sentence isn't on the words between them", () => {
+  const body =
+    p(on(1, move("moveFrom", "a", t("Oil ")), move("moveFrom", "bb", t("burns"))), t(" Lamps glow."), fn(1)) +
+    p(move("moveTo", "a", t("Oil ")), t("lasts and wax"), fn(2), t(" while much "), move("moveTo", "bb", t("burns")), t(" bright"), fn(3), t("."));
+  expect(brief(make(draftWith(body)).shown).filter(([, text]) => text === "Comment 1")).toEqual([["FN 2 ATL: Oil", "Comment 1"], ["FN 3 ATL: burns", "Comment 1"]]);
+});
+
 test("comments that aren't tied to a footnote are in a section at the end that quotes their words", () => {
   const body =
     p(t("By Doe."), on(4, customFn(9))) +

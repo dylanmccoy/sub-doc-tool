@@ -93,16 +93,17 @@ export function placeComments(threads: Thread[], paragraphs: CitedParagraph[], n
   const others: { at: number; other: OtherThread }[] = [];
   const moves = readMoves(steps);
   const ranges = threads.map((thread) => findRange(thread, steps));
-  for (const { thread, covered, history = covered, at } of mergeMoved(ranges, moves, noteBlocks)) {
-    const inEntry = new Set<number>();
-    for (const { targets, note } of at ? findPlaces(covered, history, at, moves) : []) {
-      for (const { footnote, ...target } of targets) {
-        // One copy in an entry is enough, even if its words are in two places there.
-        if (inEntry.has(footnote)) continue;
-        inEntry.add(footnote);
-        placed.set(footnote, [...(placed.get(footnote) ?? []), { thread, ...target, ...(note && { note }) }]);
-      }
-    }
+  for (const { thread, covered, history = covered, at, oldMarks = [] } of mergeMoved(ranges, moves, noteBlocks)) {
+    const places = at ? findPlaces(covered, history, at, moves) : [];
+    // A comment on a mark and on words that are gone, or somewhere else now, is still about that footnote too.
+    const onMarks = wholeAtlsOf([...liveMarks(covered), ...oldMarks]);
+    if (onMarks.length > 0) places.push({ targets: onMarks, note: noteAbout(history, moves) });
+    const all = places.flatMap(({ targets, note }) => targets.map((target) => ({ target, note })));
+    // One copy in an entry is enough, even if its words are in two places there. The footnote's own text comes first.
+    const inEntry = new Map<number, (typeof all)[number]>();
+    const isBetter = (one: Target, other?: Target) => !other || (other.on === "Full sentence" && one.on !== "Full sentence" && !onMarks.includes(one));
+    for (const one of all) if (isBetter(one.target, inEntry.get(one.target.footnote)?.target)) inEntry.set(one.target.footnote, one);
+    for (const [footnote, { target: { footnote: _, ...target }, note }] of inEntry) placed.set(footnote, [...(placed.get(footnote) ?? []), { thread, ...target, ...(note && { note }) }]);
     if (inEntry.size === 0) others.push({ at: at ? steps.indexOf(at) : Infinity, other: { thread, ...describeOther(covered, history, at, moves, noteBlocks) } });
   }
   return { placed, others: others.sort((a, b) => (a.at === b.at ? 0 : a.at - b.at)).map(({ other }) => other) };
@@ -135,6 +136,8 @@ interface CommentRange {
   covered: Located[];
   /** The same with what its old place had, if it was merged with the comment there. */
   history?: Located[];
+  /** The marks that the comment there was on, if they weren't moved. */
+  oldMarks?: Located[];
   /** Its first anchor in the text. There is none if the file has lost it. */
   at?: Located;
 }
@@ -167,8 +170,11 @@ function mergeMoved(ranges: CommentRange[], moves: Moves, notes: Map<string, Blo
   const result = new Set(ranges);
   const taken = new Set<CommentRange>();
   for (const before of ranges) {
-    if (before.covered.length === 0 || !withoutSpaces(before.covered).every(({ isGone }) => isGone)) continue;
-    const after = ranges.find((one) => one !== before && !taken.has(one) && isSame(before.thread[0], one.thread[0]) && isCopy(before.covered, one.covered, moves, notes));
+    // A mark beside the words can have stayed where it was.
+    const oldMarks = liveMarks(before.covered);
+    const gone = before.covered.filter((step) => !oldMarks.includes(step));
+    if (withoutSpaces(gone).length === 0 || !withoutSpaces(gone).every(({ isGone }) => isGone)) continue;
+    const after = ranges.find((one) => one !== before && !taken.has(one) && isSame(before.thread[0], one.thread[0]) && isCopy(gone, one.covered, moves, notes));
     if (!after) continue;
     taken.add(after);
     result.delete(before);
@@ -181,6 +187,7 @@ function mergeMoved(ranges: CommentRange[], moves: Moves, notes: Map<string, Blo
     });
     after.thread = [...thread, ...missing] as Thread;
     const copied = followMoves(before.covered, moves).find(({ places }) => places.some((to) => isAt(to, after.covered, moves)));
+    after.oldMarks = oldMarks;
     if (copied) after.history = splice(before.covered, copied.from, after.covered);
   }
   return [...result];
@@ -236,8 +243,7 @@ function findPlaces(covered: Located[], history: Located[], at: Located, moves: 
   const kept = texts.filter(({ isGone }) => !isGone);
   const isEdited = texts.some(({ isGone, text }) => isGone && text.trim());
   const place = (targets: Target[], had = history): CommentPlace[] => (targets.length > 0 ? [{ targets, note: noteAbout(had, moves) }] : []);
-  const liveMarks = (some: Located[]) => some.filter((step) => step.kind === "mark" && !step.isGone);
-  if (hasWord(textOf(kept)) || (!isEdited && textOf(kept).trim())) return place(onWords(kept, liveMarks(items)));
+  if (hasWord(textOf(kept)) || (!isEdited && textOf(kept).trim())) return place(onWords(kept));
 
   const followed = isFollowed ? [] : followMoves(covered, moves).filter(({ places }) => places.length === 1).map(({ from, places }) => ({ from, run: runOf(places[0]!) }));
   if (followed.length > 0) {
@@ -247,15 +253,20 @@ function findPlaces(covered: Located[], history: Located[], at: Located, moves: 
       const [{ from, run }] = followed as [(typeof followed)[number]];
       return findPlaces(run, splice(history, from, run), run[0]!, moves, true);
     }
-    // Parts that are in one entry again have one comment.
-    let together: { footnotes: Set<number>; parts: typeof followed }[] = [];
-    const onParts = (parts: typeof followed) =>
-      onWords(parts.flatMap(({ run }) => left(run)).sort((a, b) => a.at - b.at), parts.flatMap(({ run }) => liveMarks(run)));
+    // Parts that are in the same ATL or BTL again have one comment, and so do parts that are only in the same full sentence.
+    let together: { keys: string[]; parts: typeof followed }[] = [];
+    const onParts = (parts: typeof followed) => {
+      const targets = onWords(parts.flatMap(({ run }) => left(run)).sort((a, b) => a.at - b.at));
+      const found = new Set(targets.map(({ footnote }) => footnote));
+      return [...targets, ...wholeAtlsOf(parts.flatMap(({ run }) => liveMarks(run))).filter(({ footnote }) => !found.has(footnote))];
+    };
     for (const one of alive) {
-      const footnotes = onParts([one]).map(({ footnote }) => footnote);
-      const same = together.filter((group) => footnotes.some((footnote) => group.footnotes.has(footnote)));
-      const joined = { footnotes: new Set([...same.flatMap((group) => [...group.footnotes]), ...footnotes]), parts: [...same.flatMap(({ parts }) => parts), one] };
-      if (footnotes.length > 0) together = [...together.filter((group) => !same.includes(group)), joined];
+      const targets = onParts([one]);
+      const own = targets.filter(({ on }) => on !== "Full sentence");
+      const keys = (own.length > 0 ? own : targets).map(({ on, footnote }) => `${on} ${footnote}`);
+      const same = together.filter((group) => keys.some((key) => group.keys.includes(key)));
+      const joined = { keys: [...same.flatMap((group) => group.keys), ...keys], parts: [...same.flatMap(({ parts }) => parts), one] };
+      if (keys.length > 0) together = [...together.filter((group) => !same.includes(group)), joined];
     }
     return together.flatMap(({ parts }) => place(onParts(parts), parts.reduce((had, { from, run }) => splice(had, from, run), history)));
   }
@@ -280,6 +291,7 @@ const wholeAtl = ({ footnote, atl }: CitedText): Target => ({ footnote, on: "ATL
 const wholeAtlsOf = (marks: Located[]) => marks.flatMap((mark) => mark.block.cited.filter((_, i) => numberedMarks(mark.block)[i] === mark)).map(wholeAtl);
 
 /** The marks of a paragraph that its cited texts belong to, in the same order. */
+const liveMarks = (steps: Located[]) => steps.filter((step) => step.kind === "mark" && !step.isGone);
 const numberedMarks = ({ steps }: Block) => steps.filter((step) => step.kind === "mark" && !step.custom && !step.isGone);
 
 /**
@@ -305,10 +317,10 @@ function citedWith(at: Located): { cited: CitedText[]; field: "atl" | "sentence"
 
 const isSameSpan = (one: Span | undefined, other: Span | undefined) => one?.start === other?.start && one?.end === other?.end;
 
-/** Attaches a comment to words that are still there, in the entry of every footnote that has some of them or whose mark is among them. */
-function onWords(kept: TextStep[], marks: Located[]): Target[] {
+/** Attaches a comment to words that are still there, in the entry of every footnote whose sentence or BTL has some of them. */
+function onWords(kept: TextStep[]): Target[] {
   const pieces = kept.filter(({ text }) => text.trim());
-  const targets = [...new Set(pieces.map(({ block }) => block))].flatMap((block): Target[] => {
+  return [...new Set(pieces.map(({ block }) => block))].flatMap((block): Target[] => {
     const own = pieces.filter((step) => step.block === block);
     const [first, last] = [own[0]!, own.at(-1)!];
     const span = { start: first.at + first.text.length - first.text.trimStart().length, end: last.at + last.text.trimEnd().length };
@@ -316,8 +328,6 @@ function onWords(kept: TextStep[], marks: Located[]): Target[] {
     const { footnote, btl } = block.note;
     return footnote === undefined ? [] : [{ footnote, on: "BTL", start: span.start - btl.start, end: span.end - btl.start }];
   });
-  const found = new Set(targets.map(({ footnote }) => footnote));
-  return [...targets, ...wholeAtlsOf(marks).filter(({ footnote }) => !found.has(footnote))];
 }
 
 /** The part of some words that each entry shows. It is in the ATL if all of it is there, and otherwise in the full sentence. */
