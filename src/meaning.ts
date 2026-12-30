@@ -81,7 +81,20 @@ export class Meanings {
 /** Whether two lists of sources plainly mean the same ones, one by one. */
 export const meanSame = (before: Meaning[], now: Meaning[]): boolean => before.length === now.length && before.every((one, i) => isSame(one, now[i]!));
 
+/**
+ * What came out for each pair, because notes that refer to ranges of other notes lead to the same ones again and again. A meaning
+ * never leads back to itself, so nothing here can rest on a comparison that isn't finished.
+ */
+const compared = new WeakMap<Meaning, Map<Meaning, boolean>>();
+
 function isSame(before: Meaning, now: Meaning): boolean {
+  if (!compared.has(before)) compared.set(before, new Map());
+  const results = compared.get(before)!;
+  if (!results.has(now)) results.set(now, workOutSame(before, now));
+  return results.get(now)!;
+}
+
+function workOutSame(before: Meaning, now: Meaning): boolean {
   if (before.isUnknown || now.isUnknown) return false;
   if (before.words === now.words) {
     return (

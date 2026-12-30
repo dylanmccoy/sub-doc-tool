@@ -871,3 +871,23 @@ test("random edits give no wrong match, and most small edits are recognized", ()
   expect(share("page")).toBeGreaterThan(0.7);
   expect(share("word")).toBeGreaterThan(0.55);
 });
+
+test("notes that refer to ranges of other such notes are compared in a moment", () => {
+  const draft = (changed: string) =>
+    footnotes(
+      ...Array.from({ length: 360 }, (_, i) => {
+        const number = i + 1;
+        const isRange = number > 20 && number % 10 === 0;
+        const btl = isRange ? `See supra notes ${number - 20}–${number - 1} and accompanying text.` : `Jane Doe, Lamps, ${number} Inv. L. Rev. ${number === 15 ? changed : 100 + number} (1801).`;
+        return `Lamp number ${number} glows. | ${btl}`;
+      }),
+    );
+  const mayCiteAnother = (now: Footnote[]) => compare(draft("115"), now, 1).footnotes.flatMap(({ citesAnother }, i) => (citesAnother ? [i + 1] : []));
+  const start = performance.now();
+  expect(mayCiteAnother(draft("115"))).toEqual([]);
+  // Note 30 refers to note 15, note 40 to note 30, and so on.
+  expect(mayCiteAnother(draft("999"))).toEqual(Array.from({ length: 34 }, (_, i) => 30 + i * 10));
+  // This takes about a tenth of a second. Without remembering what came out for each pair of notes, it takes nearly a minute, and ten
+  // more footnotes make that half as long again. Playwright's own time limit doesn't stop a test that never waits.
+  expect(performance.now() - start).toBeLessThan(15_000);
+});
