@@ -12,6 +12,8 @@ import { attr, childElements, elements, findW, isW, RELATIONSHIPS, W } from "./w
 /** Things that people put in a paragraph besides words. */
 const hasObject = (block: Element) => /^(?:drawing|pict|object|AlternateContent|altChunk)$/.test(block.localName!) || elements(block, "*").some((el) => /^(?:drawing|pict|object)$/.test(el.localName!)) || isW(block, "tbl");
 
+const NOT_COUNTED_LINE = new RegExp(`^${NOT_COUNTED}, because in round \\d+ they were in a table that isn't this row's own:`);
+
 /**
  * Takes what people put in a row, and leaves out what the tool wrote there. It works on copies, so the sub doc stays as it is.
  * It also gives the fields from the draft that someone changed.
@@ -42,6 +44,10 @@ export function takeContent(element: Element, stored: StoredRow, round: number, 
   const cleaned = (block: Element): Element => {
     const copy = block.cloneNode(true) as Element;
     if (!isW(copy, "p")) return copy;
+    // Someone can delete a table that doesn't count, and leave the line above it.
+    const below = nextElement(block);
+    const [line] = NOT_COUNTED_LINE.exec(wordsOf(copy)) ?? [];
+    if (line && !(below && isW(below, "tbl") && below !== signOffTable)) cutWords(copy, 0, line.length);
     for (const words of [...notAsked, ...PROOF_PROMPTS]) {
       const at = wordsOf(copy).indexOf(words);
       if (at < 0) continue;
@@ -127,6 +133,11 @@ export function trimBlanks(blocks: Element[]): Element[] {
   const first = blocks.findIndex((block) => !isBlank(block));
   return first < 0 ? [] : blocks.slice(first, blocks.map(isBlank).lastIndexOf(false) + 1);
 }
+
+const nextElement = (el: Element): Element | undefined => {
+  const siblings = childElements(el.parentNode as Element);
+  return siblings[siblings.indexOf(el) + 1];
+};
 
 /** Pictures, tables and other things that people put in a sign-off. */
 function pasteInSignOffs(table: Element, oddLines: Element[]): Element[] {
