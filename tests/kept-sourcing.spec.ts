@@ -86,6 +86,18 @@ test("the line that asks to check the proof goes when someone deletes it, and co
   expect(rowsOf(next(third, ICE, lamps(`${DOE.replace("9 (", "14 (")}.`)).subDoc, "FN 2")).toEqual([`${DOE.replace("9 (", "14 (")}. | CHECK | DOE`]);
 });
 
+test("finished sign-offs never go to a source that nobody signed for", () => {
+  const first = editRow(round1(lamps(`See ${DOE}.`)), 0, (row) => sign("Ana", "Oct 6, 2026")(prove("DOE")(row)));
+  const second = next(first, lamps(`See ${DOE.replace("9 (", "12 (")}.`)).subDoc;
+  const datesOf = (subDoc: Uint8Array) => sourcesOf(subDoc).map(({ signOffs }) => signOffs.map(({ round, job, date }) => `${round} ${job}${date.startsWith("[") ? "" : ` ${date}`}`).join(", "));
+  expect(datesOf(second)).toEqual(["1 CC Oct 6, 2026, 1 QC Oct 6, 2026, 2 CC, 2 QC"]);
+  const added = next(second, lamps(`See ${DOE.replace("9 (", "12 (")}; ${SMITH}.`)).subDoc;
+  expect(datesOf(added)).toEqual([datesOf(second)[0], "2 CC, 2 QC"]);
+  const replaced = next(second, lamps(`See ${SMITH}.`)).subDoc;
+  expect(rowsOf(replaced)[1]).toMatch(/^Old: .* DOE$/);
+  expect(datesOf(replaced)).toEqual(["2 CC, 2 QC", "1 CC Oct 6, 2026, 1 QC Oct 6, 2026"]);
+});
+
 test("sourcing that someone moved to the right row stays there in every later round", () => {
   const TITLE = "Carl Moss, Wax and Tar 7 (1805)";
   const second = next(editRow(round1(lamps(`See ${DOE}; ${MOSS}.`)), 1, prove("MOSS")), lamps(`See ${DOE}; ${TITLE}.`)).subDoc;
@@ -194,6 +206,23 @@ test.describe("rows that people split", () => {
     expect(sourcesOf(other.subDoc)[0]!.proof.filter((line) => /SMITH|DOE/.test(line))).toEqual([]);
   });
 
+  test("a split citation stays split when only the source behind it is added, changed or removed", () => {
+    const COMPARE = `Compare ${SMITH}, with ${DOE}.`;
+    const [see, other] = [` See also ${MOSS}.`, " See also Nina Hale, Ice 9 (1807)."];
+    const only = (words: string) => (row: string) => row.replace(/(BTL part 1 of \d.*?)Compare [^<]*/s, `$1${words}`);
+    for (const drafts of [["", see, see, other, "", ""], [see, see, other, "", see, see]]) {
+      let subDoc = editRow(round1(lamps(COMPARE + drafts[0]!)), 0, (row) => prove("SMITH")(only(`Compare ${SMITH},`)(row)) + prove("DOE")(withoutBookmarks(only(`with ${DOE}.`)(row))));
+      for (const behind of drafts.slice(1)) {
+        subDoc = next(subDoc, lamps(COMPARE + behind)).subDoc;
+        expect(rowsOf(subDoc).slice(0, 2)).toEqual([`Compare ${SMITH}, | SMITH`, `with ${DOE}. | DOE`]);
+        expect(findDamage(subDoc)).toEqual([]);
+      }
+      // The line about the proof is on the half that changed.
+      const page = COMPARE.replace("9 (", "12 (");
+      expect(rowsOf(next(subDoc, lamps(page + drafts.at(-1)!)).subDoc).slice(0, 2)).toEqual([`Compare ${SMITH}, | SMITH`, `with ${DOE.replace("9 (", "12 (")}. | CHECK | DOE`]);
+    }
+  });
+
   test("a citation cut in the middle stays whole, and nothing is lost", () => {
     const [first, rest] = [ROE.slice(0, 12), `${ROE.slice(12)}; ${MOSS}.`];
     const before = editRow(round1(LIST), 0, (row) => prove("ONE")(only(first)(row)) + prove("TWO")(withoutBookmarks(only(rest)(row))));
@@ -217,14 +246,14 @@ test("in random drafts, no source gets the proof of another one", () => {
   expect(sum("matched") / sum("all")).toBeGreaterThan(0.55);
 });
 
-test("in random sub docs, every proof is there once and beside its own source, also in a third round", () => {
+test("in random sub docs, every proof and finished sign-off is there once and beside its own source, also in a third round", () => {
   test.setTimeout(120_000);
   for (const [name, { before, now, cited }] of pairs(5)) {
     const files = [before, now].map((all) => draftOf(...all.map(({ atl, btl }) => `${atl} | ${btl}`)));
     let subDoc = createSubDoc({ draft: files[0]! }).subDoc;
     const works: Set<number>[] = [];
     readBack(subDoc).forEach(({ sources }, i) => works.push(...worksIn(sources.map((source) => ({ text: textOf(source, before[i]!.btl, sources.length) })), cited.before[i]!)));
-    subDoc = editRows(subDoc, (row, i) => prove(`Proof ${i}`)(row));
+    subDoc = editRows(subDoc, (row, i) => sign(`Signer ${i}`, "Oct 6, 2026")(prove(`Proof ${i}`)(row)));
     for (const [round, file] of [files[1]!, files[0]!].entries()) {
       subDoc = createSubDoc({ draft: file, previousSubDoc: subDoc }).subDoc;
       const [footnotes, truth] = round === 0 ? [now, cited.now] : [before, cited.before];
@@ -233,7 +262,10 @@ test("in random sub docs, every proof is there once and beside its own source, a
         const live = section ? [] : sources.filter((source) => sources.length === 1 || !partOf(source)[0].startsWith("Old"));
         const inRows = section ? [] : worksIn(live.map((source) => ({ text: textOf(source, footnotes[i]!.btl, live.length) })), truth[i]!);
         for (const source of sources) {
-          for (const line of source.proof.filter((one) => one.startsWith("Proof "))) {
+          const signers = source.signOffs.filter(({ job, date }) => job === "CC" && date === "Oct 6, 2026").map(({ who }) => who.replace("Signer", "Proof"));
+          const proofs = source.proof.filter((one) => one.startsWith("Proof "));
+          expect(signers, `${name}, round ${round + 2}, ${heading}`).toEqual(proofs);
+          for (const line of proofs) {
             const nth = Number(line.slice(6));
             found.push(nth);
             const row = live.indexOf(source);

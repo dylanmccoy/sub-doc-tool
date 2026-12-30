@@ -51,6 +51,13 @@ const PAGES = [
   ["Ruth Roe, Glass and Oil, at 88 (1850)", "88", "91"],
   ["Ruth Roe, Glass and Oil, p. 88 (1850)", "88", "91"],
   ["Ruth Roe, Glass and Oil (Lamp Press 1850) 88", "88", "91"],
+  ["Smith v. Jones, 500 B.R. 45, 47 (1999)", "47 (", "49 ("],
+  ["Smith v. Jones, 5 F. App'x 45, 47 (2d Cir. 1999)", "47 (", "49 ("],
+  ["Smith v. Jones, 5 Fed. Cl. 45, 47 (1999)", "47 (", "49 ("],
+  ["Smith v. Jones, 5 Mass. 45, 47 (1999)", "47 (", "49 ("],
+  ["In re Lanterns, 5 I. & N. Dec. 45, 47 (1999)", "47 (", "49 ("],
+  ["Jane Doe, The Lamp Code, 5 Inv. L. Rev. 4, 9 (1801)", "9 (", "12 ("],
+  ["Jane Doe, Lamps, 12 Law & Contemp. Probs. 45, 47 (2010)", "47 (", "49 ("],
 ] as const;
 SAME.push(
   ...PAGES.map(([citation, page, another]): Case => [`the page in ${citation}`, `${citation}.`, `${citation.replace(page, another)}.`, ["1* > 1"]]),
@@ -119,6 +126,9 @@ const NOT_SAME: Case[] = [
       ["Jane Doe, Lamps at 50, Lamp Post (2014).", "Jane Doe, Lamps at 60, Lamp Post (2014)."],
       ["42 Inv. Cons. Stat. 5521, 5524 (1976).", "42 Inv. Cons. Stat. 5521, 5530 (1976)."],
       ["5 Lamp Rules 12, 14 (1975).", "5 Lamp Rules 12, 15 (1975)."],
+      ["Harbor Order, 5 Lamp Regs. 12, 14 (1975).", "Harbor Order, 5 Lamp Regs. 12, 15 (1975)."],
+      [`Compare ${SMITH}, with 5 Lamp Rules 12, 14 (1975).`, `Compare ${SMITH}, with 5 Lamp Rules 12, 15 (1975).`],
+      ["LCT, 32 I.L.M. 41 (1931).", "Coastal Lamp Concord, 32 I.L.M. 605 (1931)."],
       // Several cases can start on one page.
       ["Smith v. Reed, 500 U.S. 901 (1991).", "Smith, 500 U.S. 901 (1991)."],
       ["Smith v. United States, 500 U.S. 901 (1991).", "Smith v. Jones, 500 U.S. 901 (1991)."],

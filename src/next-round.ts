@@ -8,7 +8,7 @@ import { slice, type FormattedText } from "./formatted-text";
 import { isDeleted, type Change } from "./labels";
 import { footnoteId, sourceId } from "./markers";
 import { currentSources, type RecordedFootnote, type RecordedSource, type SubDocRecord } from "./record";
-import { isWorkedOn, JOBS, toSignOff, type SignOff } from "./sign-offs";
+import { isWorkedOn, JOBS, lastAsked, toSignOff, type SignOff } from "./sign-offs";
 import { mayCiteSame, mayHaveAdded, type SourceMatches } from "./source-matcher";
 import type { SubDoc } from "./sub-doc-reader";
 
@@ -66,12 +66,13 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
    * the old rows without a source stay below if they have anything in them.
    */
   const replace = (recorded: RecordedSource[], old: OldSource[], { btl, formats }: Footnote, { sources: now, removed, meant }: SourceMatches): EntrySource[] => {
-    // Work that nobody has started is also for the new rows, if everyone who has it has it for the whole footnote.
+    // Work that nobody has started is also for the new rows, if everyone who has it has it for the whole footnote. Finished work from an
+    // earlier round stays with the source that it was for.
     const shared = JOBS.filter((job) => {
-      const [first, ...others] = old.map(({ signOffs }) => JSON.stringify(signOffs.filter((one) => one.job === job)));
+      const [first, ...others] = old.map(({ signOffs }) => JSON.stringify(lastAsked(signOffs, job)));
       return others.every((one) => one === first) && !isWorkedOn(old[0]!.signOffs, job);
     });
-    const signOffs = JOBS.flatMap((job) => (shared.includes(job) ? old[0]!.signOffs.filter((one) => one.job === job) : toSignOff(round, job, [])));
+    const signOffs = JOBS.flatMap((job) => (shared.includes(job) ? lastAsked(old[0]!.signOffs, job) : toSignOff(round, job, [])));
     // Only the first row shows the whole BTL. A mark on words that are gone goes with the part they were in.
     const marks = old.flatMap(({ content }) => content.marks.filter(({ field }) => field === "BTL"));
     const fits = (mark: Mark) => addMarks({ text: btl, formats: formats.btl }, [mark]).formats !== formats.btl;
@@ -90,7 +91,7 @@ export function nextRound(footnotes: Footnote[], subDoc: SubDoc): { entries: Ent
           oldPart: oldPartName(i + 1, old.length, record.round),
           ...(removed.has(i) && { isRemoved: true as const }),
           ...(meant.has(i) && { meant: meant.get(i)! }),
-          signOffs: signOffs.filter(({ job }) => !shared.includes(job)),
+          signOffs: signOffs.filter((one) => !shared.includes(one.job) || !lastAsked(signOffs, one.job).includes(one)),
           content: { ...content, marks: marksOf(i), mustCheckProof: false },
           added: carryRows(added, false).map((row) => ({ ...row, content: { ...row.content, mustCheckProof: false } })),
         }];
@@ -192,9 +193,13 @@ function divideAgain(parts: PartOfBtl[], before: string, now: string): Map<PartO
   while (last < shorter - first && before.at(-1 - last) === now.at(-1 - last)) last++;
   const added = now.length - before.length;
   const endOf = ({ start, words }: PartOfBtl) => start + words.length;
-  const changed = parts.find((part) => part.start <= first && before.length - last <= endOf(part));
-  if (!changed) return new Map();
-  return new Map(parts.map((part) => [part, part === changed ? { ...part, words: now.slice(part.start, endOf(part) + added) } : { ...part, start: part.start + (part.start > changed.start ? added : 0) }]));
+  // What stands between two parts, or behind the last one, isn't in any row.
+  const startAfter = (part: PartOfBtl) => Math.min(before.length, ...parts.filter(({ start }) => start > part.start).map(({ start }) => start));
+  const changed = parts.find((part) => part.start <= first && before.length - last <= Math.max(endOf(part), startAfter(part)));
+  if (!changed) return before === now ? new Map(parts.map((part) => [part, part])) : new Map();
+  const isInWords = first < endOf(changed) || endOf(changed) === before.length;
+  const words = isInWords ? now.slice(changed.start, Math.max(endOf(changed), before.length - last) + added).trimEnd() : changed.words;
+  return new Map(parts.map((part) => [part, part === changed ? { ...part, words } : { ...part, start: part.start + (part.start > changed.start ? added : 0) }]));
 }
 
 /** Moves marks on a whole BTL to one of its parts. */

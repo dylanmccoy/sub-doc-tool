@@ -70,9 +70,11 @@ const COURT_FILE = /^(?:civ|cv|crim|cr|misc|mc|adv|bankr|bk|ch|civil|criminal)\.
 
 /** What shows that a name between two numbers is one of a reporter or journal, so that the second one is a page. In "5 Lamp Rules 12" it is a rule. */
 const REPORTER_NAME =
-  /(?<!\p{L})(?:Revs?|J|L\.?\s?J|Q|Journal|Review)(?!\p{L})|(?<!\p{L})(?:Rep|Reports|Rptr|Reg|Register|F|P|A|So|Supp|App|S\.\s?Ct|[NS]\.\s?[EW]|N\.\s?Y\.\s?S|U\.\s?S|L\.\s?Ed|WL|LEXIS|[LU]\.\s?N\.\s?T\.\s?S|I\.\s?L\.\s?M)\.?$|\s?\d(?:d|th|st|nd|rd)\.?$|^Stat\.$/u;
+  /(?<!\p{L})(?:Revs?|J|L\.?\s?J|Q|Journal|Review|Probs|Persp|Mag)(?!\p{L})|(?<!\p{L})(?:Rep|Reports|Rptr|Reg|Register|F|P|A|So|Supp|App|S\.\s?Ct|[NS]\.\s?[EW]|N\.\s?Y\.\s?S|U\.\s?S|L\.\s?Ed|WL|LEXIS|[LU]\.\s?N\.\s?T\.\s?S|I\.\s?L\.\s?M)\.?$|\s?\d(?:d|th|st|nd|rd)\.?$|^Stat\.$/u;
 /** The names in "12 F.3d 45" and "5 Lamp Rules 12, 14": all that stands between a number and another with more numbers behind it. */
-const allSeries = (text: string) => Array.from(text.matchAll(/(?<![\p{L}\p{N}.])\d+\s((?:(?:[\p{Lu}&]|\d+\p{Ll})[^\s,;()§]*\s)+)\d+(?:[–-]\d+)?,\s\d/gu), ([, name]) => name!.trim());
+const unknownSeries = (text: string) => Array.from(text.matchAll(/(?<![\p{L}\p{N}.])\d+\s((?:(?:[\p{Lu}&]|\d+\p{Ll})[^\s,;()§]*\s)+)\d+(?:[–-]\d+)?,\s\d/gu)).filter((one) => !isReporter(one[1]!, text.slice(0, one.index)));
+/** Behind the name of a case, any name between two numbers is one of a reporter. */
+const isReporter = (name: string, before: string) => REPORTER_NAME.test(name.trim()) || /(?:(?<!\p{L})vs?\.|(?<!\p{L})in\s+re)\s[^\d;()§¶]*,\s+$/iu.test(before);
 
 interface Published {
   volume: string;
@@ -85,8 +87,8 @@ function allPublished(citation: string): Published[] {
   return [...citation.matchAll(PUBLISHED)].flatMap((match) => {
     const [whole, volume, reporter = "", isPinpoint, page] = match;
     // "5 Nov. 1802" is a date.
-    const isReporter = /\.|^\p{Lu}{2}/u.test(reporter) && !/^(?:Jan|Feb|Mar|Apr|May|June?|July?|Aug|Sept?|Oct|Nov|Dec)\.?\s+$/.test(reporter);
-    if (!isReporter || !REPORTER_NAME.test(reporter.trim()) || FILE_NUMBER.test(citation.slice(0, match.index)) || COURT_FILE.test(reporter)) return [];
+    const isName = /\.|^\p{Lu}{2}/u.test(reporter) && !/^(?:Jan|Feb|Mar|Apr|May|June?|July?|Aug|Sept?|Oct|Nov|Dec)\.?\s+$/.test(reporter);
+    if (!isName || !(isPinpoint || isReporter(reporter, citation.slice(0, match.index))) || FILE_NUMBER.test(citation.slice(0, match.index)) || COURT_FILE.test(reporter)) return [];
     const name = `${volume} ${reporter.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")}`;
     return [{ volume: name, page: isPinpoint || page === "#" ? undefined : page, at: match.index, end: match.index + whole.length }];
   });
@@ -112,7 +114,7 @@ function readWork(citation: string): Work["published"] {
 }
 
 /** In a code, the numbers are sections. */
-const CODE = /(?<!\p{L})(?:U\.?\s?S\.?\s?C|C\.?\s?F\.?\s?R|Code|Stat\.\s+Ann|Gen\.\s+(?:Stat|Laws)|Rev\.\s+Stat)(?!\p{L})/u;
+const CODE = /(?<!\p{L})(?:U\.?\s?S\.?\s?C|C\.?\s?F\.?\s?R|Code|Stat\.\s+Ann|Gen\.\s+(?:Stat|Laws)|Rev\.\s+Stat)(?!\p{L})\.?(?:\s+Ann\.)?\s+(?:§|\d|tit|art|ch)/u;
 /** "Doe, Lamps, p. 88" says that it is a page. */
 const NAMED_PAGE = /(?<=(?<!\p{L})pp?\.\s)\d+(?:[–-]\d+)?/gu;
 
@@ -177,7 +179,7 @@ const mayNotBePage = (text: string) =>
   [...text.matchAll(/\s+at\s+\d/g)].some(({ index }) => !BEFORE_PAGE.test(cleaned(text.slice(0, index))) && !allPublished(text).some(({ at, end }) => at < index && index < end)) ||
   // "Lamp Rules (Oil Board 1975) 12" has a rule there, and "Lamps (Lamp Press 1975) 12" a page.
   /\((?![^()]*(?:Press|Publish\p{Ll}+|[CO]UP|edn?)(?!\p{L}))\p{Lu}[^()]*\d\)\s\d/u.test(text) ||
-  allSeries(text).some((series) => !REPORTER_NAME.test(series));
+  unknownSeries(text).length > 0;
 
 function workOf(meaning: Meaning, footnotes: Footnote[]): Work | undefined {
   const found = fullCitation(meaning);
@@ -203,7 +205,8 @@ const yearsOf = (citation: string) => Array.from(citation.matchAll(/\([^()]*?((?
 function areOthers(a: Work, b: Work): boolean {
   if (tellingWords(a.words).some((word) => tellingWords(b.words).includes(word))) return false;
   const [one, other] = [a, b].map(({ published }) => published?.at.replace(/^\d+ | \S+$/g, ""));
-  if (one !== undefined && one === other) return a.published!.at !== b.published!.at;
+  // A treaty can be in one volume twice, but a case or an article isn't.
+  if (one !== undefined && one === other && ([a, b].every(({ name }) => VERSUS.test(name)) || /rev|j|quarterly/.test(one))) return a.published!.at !== b.published!.at;
   const [years, others] = [a, b].map(({ words }) => yearsOf(words));
   return [a, b].some(({ name }) => VERSUS.test(name)) && years!.length === 1 && others!.length === 1 && years![0] !== others![0];
 }
