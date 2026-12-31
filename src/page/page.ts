@@ -108,7 +108,10 @@ const pendingAssignments = new Map<string, { cc?: string; qc?: string }>();
 const selectedKeys = new Set<string>();
 
 function batchAssignmentList(): BatchAssignment[] {
-  return [...pendingAssignments.entries()].map(([key, choice]) => ({ key, ...choice }));
+  return batchItems.flatMap(({ key, previewKey }) => {
+    const choice = pendingAssignments.get(previewKey);
+    return choice ? [{ key, ...choice }] : [];
+  });
 }
 
 function resetBatch() {
@@ -200,13 +203,13 @@ function renderBatch() {
     ...batchItems.map((item) => {
       const tr = document.createElement("tr");
       const checkTd = document.createElement("td");
-      const checkbox = Object.assign(document.createElement("input"), { type: "checkbox", checked: selectedKeys.has(item.key) });
+      const checkbox = Object.assign(document.createElement("input"), { type: "checkbox", checked: selectedKeys.has(item.previewKey) });
       const openJobs = [...(item.cc.open ? ["CC"] : []), ...(item.qc.open ? ["QC"] : [])].join(" and ");
       const details = [item.round ? `round ${item.round}` : "", item.hasDate ? "dated" : "", openJobs].filter(Boolean).join(", ");
       checkbox.setAttribute("aria-label", `Select ${item.footnote}${details ? ` (${details})` : ""}: ${item.source.slice(0, 60)}`);
       checkbox.addEventListener("change", () => {
-        if (checkbox.checked) selectedKeys.add(item.key);
-        else selectedKeys.delete(item.key);
+        if (checkbox.checked) selectedKeys.add(item.previewKey);
+        else selectedKeys.delete(item.previewKey);
       });
       checkTd.append(checkbox);
 
@@ -221,7 +224,7 @@ function renderBatch() {
       if (item.hasDate) {
         citeTd.append(Object.assign(element("span", "Earlier unfinished sign-off with a date — select individually to change who is assigned."), { className: "batch-note" }));
       }
-      const pending = pendingAssignments.get(item.key);
+      const pending = pendingAssignments.get(item.previewKey);
       tr.append(checkTd, fnTd, labelTd, citeTd, renderSlot(item.cc, pending?.cc), renderSlot(item.qc, pending?.qc));
       return tr;
     }),
@@ -229,7 +232,7 @@ function renderBatch() {
 }
 
 function applyBatch(clear: boolean) {
-  const chosen = batchItems.filter((item) => selectedKeys.has(item.key));
+  const chosen = batchItems.filter((item) => selectedKeys.has(item.previewKey));
   if (chosen.length === 0) {
     batchMessage.textContent = "Select at least one row first.";
     return;
@@ -255,13 +258,13 @@ function applyBatch(clear: boolean) {
     const openJobs = jobs.filter((job) => (job === "CC" ? item.cc.open : item.qc.open));
     if (openJobs.length < jobs.length) skippedDone++;
     if (openJobs.length === 0) continue;
-    const entry = pendingAssignments.get(item.key) ?? {};
+    const entry = pendingAssignments.get(item.previewKey) ?? {};
     for (const job of openJobs) {
       counts[job]++;
       if (job === "CC") entry.cc = name;
       else entry.qc = name;
     }
-    pendingAssignments.set(item.key, entry);
+    pendingAssignments.set(item.previewKey, entry);
     updatedRows++;
   }
   if (name) addKnownPerson(name);
@@ -338,17 +341,17 @@ function showPairs(found: UnsurePair[], input?: CreateSubDocInput) {
 }
 
 function updateBatch({ signOffsToAssign = [], knownPeople: people = [] }: SettingsCheck) {
-  // A different match can reuse a generated key for a different source or sign-off round.
-  const next = new Map(signOffsToAssign.map((item) => [item.key, item]));
+  // The same position may need different sign-offs after a match changes.
+  const next = new Map(signOffsToAssign.map((item) => [item.previewKey, item]));
   let cleared = false;
   for (const old of batchItems) {
-    const row = next.get(old.key);
+    const row = next.get(old.previewKey);
     if (row && row.footnote === old.footnote && row.source === old.source &&
         (row.label === "New") === (old.label === "New") &&
         row.cc.open === old.cc.open && row.cc.round === old.cc.round &&
         row.qc.open === old.qc.open && row.qc.round === old.qc.round) continue;
-    selectedKeys.delete(old.key);
-    if (pendingAssignments.delete(old.key)) cleared = true;
+    selectedKeys.delete(old.previewKey);
+    if (pendingAssignments.delete(old.previewKey)) cleared = true;
   }
   if (cleared) batchMessage.textContent = "Some rows changed and their assignments were cleared. Review the assignments below.";
   batchItems = signOffsToAssign;
@@ -504,7 +507,7 @@ batchApply.addEventListener("click", () => applyBatch(false));
 batchClear.addEventListener("click", () => applyBatch(true));
 batchSelectAll.addEventListener("click", () => {
   selectedKeys.clear();
-  for (const item of batchItems) if (!item.hasDate) selectedKeys.add(item.key);
+  for (const item of batchItems) if (!item.hasDate) selectedKeys.add(item.previewKey);
   const hasDated = batchItems.some((item) => item.hasDate);
   batchMessage.textContent = hasDated ? "Selected all unworked rows. Dated unfinished rows must be selected individually." : "";
   renderBatch();

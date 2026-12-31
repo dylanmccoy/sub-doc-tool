@@ -61,6 +61,16 @@ const seen = ({ fields, signOffs, proof }: SeenSource) => {
 const DONE = "1 CC Ana Lark: Oct 6, 2026, 1 QC Ana Lark: Oct 6, 2026";
 const WARNING = (...where: string[]) => `The BTL of these footnotes changed or may mean another source now, so someone has to move their earlier sourcing to the right source: ${where.join(", ")}.`;
 
+test("an Unsure reference to a different footnote keeps proof on the old source", () => {
+  const before = editRow(round1(LAMPS_AT_5, ICE, "Most oils burn in shops. | See supra note 1, at 7."), 2, prove("Proof only for lamps"));
+  const { subDoc } = next(before, LAMPS_AT_5, ICE, "Many oils burn in stores. | See supra note 2, at 7.");
+  const sources = sourcesOf(subDoc, "FN 3   Unsure");
+  expect(sources).toHaveLength(2);
+  expect(sources[0]!.proof).not.toContain("Proof only for lamps");
+  expect(seen(sources[1]!)[0]).toContain("Old BTL part 1 of 1, round 1: See supra note 1, at 7.");
+  expect(sources[1]!.proof).toEqual([expect.stringContaining("Someone has to place this"), "Proof only for lamps"]);
+});
+
 test("when the BTL changed, its sources have new rows, and the earlier sourcing stays in the entry, marked for someone to place", () => {
   const before = editRow(round1(), 0, both(sign("Ana Lark", "Oct 6, 2026"), type("Notes", "Ask Ana"), prove("Page 5 says so")));
   const { subDoc, warnings } = next(before, ICE, EDITED, OILS);

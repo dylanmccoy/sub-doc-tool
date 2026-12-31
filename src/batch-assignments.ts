@@ -30,8 +30,10 @@ export interface JobSlot {
 
 /** One source or added row with unfinished sign-offs in a later round. */
 export interface SignOffItem {
-  /** Stable key matching this row between checkSettings and createSubDoc. */
+  /** Matches this row between checkSettings and createSubDoc with the same choices. */
   key: string;
+  /** Position in the draft and sign-off group. Generated source IDs can shift when another match changes. */
+  previewKey: string;
   /** Entry heading name, such as "FN 2" or "FN 2 (was 1)". */
   footnote: string;
   label: Label;
@@ -134,7 +136,7 @@ function describeJob(signOffs: SignOff[], job: Job): JobSlot {
   return CLOSED_SLOT;
 }
 
-function itemsFor(baseKey: string, footnote: string, label: Label, source: string, signOffs: SignOff[]): SignOffItem[] {
+function itemsFor(baseKey: string, previewKey: string, footnote: string, label: Label, source: string, signOffs: SignOff[]): SignOffItem[] {
   const items: SignOffItem[] = [];
   const cc = describeJob(signOffs, "CC");
   const qc = describeJob(signOffs, "QC");
@@ -147,7 +149,7 @@ function itemsFor(baseKey: string, footnote: string, label: Label, source: strin
     const round = [cc, qc]
       .filter((slot) => slot.open && slot.round !== undefined)
       .sort((a, b) => (Number(b.round) || 0) - (Number(a.round) || 0))[0]?.round ?? "";
-    items.push({ key: baseKey, footnote, label, source, round, hasDate: false, cc, qc });
+    items.push({ key: baseKey, previewKey, footnote, label, source, round, hasDate: false, cc, qc });
   }
   const earlierGroups = new Map<string, { job: Job; round: string; rows: SignOff[] }>();
   for (const one of signOffs) {
@@ -164,6 +166,7 @@ function itemsFor(baseKey: string, footnote: string, label: Label, source: strin
     const openSlot: JobSlot = { ...openSlotFrom(rows, round), ...(newerDone && { newerDone }) };
     items.push({
       key: `${baseKey}:earlier:${tag}`,
+      previewKey: `${previewKey}:earlier:${tag}`,
       footnote,
       label,
       source,
@@ -191,6 +194,7 @@ function itemsFor(baseKey: string, footnote: string, label: Label, source: strin
     };
     items.push({
       key: datedKey(baseKey, one.job, one.round, idx),
+      previewKey: datedKey(previewKey, one.job, one.round, idx),
       footnote,
       label,
       source,
@@ -210,17 +214,18 @@ function itemsFor(baseKey: string, footnote: string, label: Label, source: strin
 export function listSignOffsToAssign(entries: Entry[], round: number): { items: SignOffItem[]; people: string[] } {
   const allSources = new Map(entries.flatMap((entry) => entry.sources.map((source) => [source.id, source.text] as const)));
   const items: SignOffItem[] = [];
-  for (const entry of entries) {
+  for (const [position, entry] of entries.entries()) {
     if (isDeleted(entry)) continue;
     const footnote = headingParts(entry)[0];
     const label: Label = entry.change?.label ?? "New";
     const current = currentSources(entry.sources);
-    for (const source of current) {
-      items.push(...itemsFor(source.id, footnote, label, source.text.trim(), signOffsOf(entry, source, round)));
+    for (const [index, source] of current.entries()) {
+      items.push(...itemsFor(source.id, `${position}:${index}`, footnote, label, source.text.trim(), signOffsOf(entry, source, round)));
     }
     const added = addedRowsOf({ added: entry.added, sources: current });
     added.forEach((row, index) => {
-      items.push(...itemsFor(`added:${entry.id}:${index}`, footnote, label, addedSource(row, allSources), row.signOffs));
+      const key = `added:${entry.id}:${index}`;
+      items.push(...itemsFor(key, key, footnote, label, addedSource(row, allSources), row.signOffs));
     });
   }
   return { items, people: collectPeople(entries, round) };

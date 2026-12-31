@@ -151,6 +151,34 @@ test("the lead can settle individual Unsure entries or skip them all in one clic
   expect(consoleErrors).toEqual([]);
 });
 
+test("changing a match keeps an assignment on the second of two identical citations", async ({ page }) => {
+  const doe = "Jane Doe, Lamps, 5 Inv. L. Rev. 4, 9 (1801).";
+  const moss = "Carl Moss, Wax 7 (1805).";
+  const draft = (old: boolean) => buildDraft({
+    body: (old ? ["Lamps glow.", "Wicks smoke."] : ["Wicks smoke.", "Oils burn.", "Ice cracks."])
+      .map((words, i) => p(t(words), fn(i + 1))).join(""),
+    footnotes: old ? { 1: doe, 2: moss } : { 1: moss, 2: doe, 3: "See Hale, Ice 88 (1807). See Hale, Ice 88 (1807)." },
+  });
+  const file = (buffer: Uint8Array) => ({ name: "draft.docx", mimeType: "", buffer: Buffer.from(buffer) });
+  await page.getByLabel("The next round").check();
+  await page.getByLabel("Current sub doc (.docx)").setInputFiles(file(createSubDoc({ draft: draft(true) }).subDoc));
+  await page.getByLabel("Article draft").setInputFiles(file(draft(false)));
+  const batch = page.getByRole("region", { name: "Assign CC and QC" });
+  const rows = batch.locator("tbody tr").filter({ hasText: "Hale, Ice" });
+  await expect(rows).toHaveCount(2);
+  await rows.nth(1).getByRole("checkbox").check();
+  await batch.getByLabel("Person").fill("Cy Fenn");
+  await batch.getByRole("button", { name: "Assign to selected" }).click();
+  await page.getByText("Review 1 Unsure entry").click();
+  await page.getByLabel("New footnote").check();
+  await expect(rows.first()).not.toContainText("Cy Fenn");
+  await expect(rows.nth(1)).toContainText("Cy Fenn");
+  const download = page.waitForEvent("download");
+  await createButton(page).click();
+  const entries = readBack(readFileSync(await (await download).path()));
+  expect(entries[2]!.sources.map(({ signOffs }) => signOffs.map(({ who }) => who))).toEqual([[NOBODY, NOBODY], ["Cy Fenn", "Cy Fenn"]]);
+});
+
 test("the next round is made from the current sub doc and a new draft, after a reminder that everyone should stop editing", async ({ page }) => {
   const reminder = page.getByText("Before you start, ask everyone to stop editing the current sub doc.");
   const notReady = page.getByText("The next round isn't ready for real use yet.");

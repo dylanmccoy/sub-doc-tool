@@ -226,6 +226,8 @@ class Differences {
 
   /** Whether the only BTL difference is cross-reference numbers that still point to the same footnotes. */
   isOnlyRenumberedRefs(b: number, n: number): boolean {
+    // The reference checks compare both texts only for a confirmed pair.
+    if (this.matches.get(b) !== n) return false;
     const [before, now] = [this.before[b]!, this.now[n]!];
     const info = this.mayCiteAnother[n]!;
     return (
