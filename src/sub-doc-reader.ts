@@ -15,7 +15,7 @@ import { isGone, readParagraphs, type Paragraph } from "./paragraphs";
 import { addedSignOffs, newRecord, readRecord, RECORD_NAMESPACE, type RecordedFootnote, type SubDocRecord } from "./record";
 import { fingerprint } from "./screenshots";
 import { DONE, isDone, NOT_COUNTED, NOT_DONE, STRUCK_OUT, UPDATED, writtenSignOffs, type SignOff } from "./sign-offs";
-import { Styles } from "./styles";
+import { isOn, Styles } from "./styles";
 import type { NewDraft } from "./older-comments";
 import { commentMarks, readCommentedWords, sortByDraft, sortComments, type Commented, type SubDocComments } from "./sub-doc-comments";
 import { attr, childElements, damaged, elements, findW, isW, valOf, W, WordFile } from "./word-file";
@@ -745,11 +745,17 @@ class BodyReader {
   private readSignOff(line: Element): SignOff | undefined {
     const cells = outermost(line, "tc");
     if (cells.length !== SIGN_OFF_HEADER.length) return undefined;
-    const [round, job, name, date] = cells.map((cell) => this.cellText(cell));
+    const [round, job] = cells.slice(0, 2).map((cell) => this.cellText(cell));
     if (!/^(CC|QC)$/i.test(job!)) return undefined;
+    const readCell = (cell: Element) => (isInsidePlaceholder(cell, line) ? undefined : withoutPlaceholderControls(cell));
+    const nameCell = readCell(cells[2]!);
+    const dateCell = readCell(cells[3]!);
+    const name = nameCell ? this.cellText(nameCell) : "";
+    const date = dateCell ? this.cellText(dateCell) : "";
     // A date that Word keeps changing doesn't say when the work was done. The words keep the next round from trusting it.
-    const updates = date && UPDATING_FIELD.test(ownParts(cells[3]!).map((el) => (isW(el, "instrText") ? el.textContent : isW(el, "fldSimple") ? attr(el, "instr") : "")).join(""));
-    const storedDate = ownParts(cells[3]!).flatMap((el) => (isW(el, "date") ? (attr(el, "fullDate") ?? "") : [])).find(Boolean);
+    const dateParts = dateCell ? ownParts(dateCell) : [];
+    const updates = date && UPDATING_FIELD.test(dateParts.map((el) => (isW(el, "instrText") ? el.textContent : isW(el, "fldSimple") ? attr(el, "instr") : "")).join(""));
+    const storedDate = dateParts.flatMap((el) => (isW(el, "date") ? (attr(el, "fullDate") ?? "") : [])).find(Boolean);
     const backgrounds = cells.flatMap((cell, i): [number, string][] => {
       const fill = attr(findW(findW(cell, "tcPr"), "shd") ?? cell, "fill")?.toUpperCase();
       return fill && !["AUTO", DONE, NOT_DONE].includes(fill) ? [[i, fill]] : [];
@@ -757,8 +763,8 @@ class BodyReader {
     return {
       round: round!,
       job: job!.toUpperCase() as Job,
-      name: name!,
-      date: updates ? `${date} ${UPDATED}` : date && isStruckOut(cells[3]!, this.styles) ? `${date} ${STRUCK_OUT}` : date!,
+      name,
+      date: updates ? `${date} ${UPDATED}` : date && dateCell && isStruckOut(dateCell, this.styles) ? `${date} ${STRUCK_OUT}` : date,
       // Word can keep the date of a sign-off that someone cleared.
       ...(date && storedDate && { storedDate: storedDate.slice(0, 10) }),
       ...(backgrounds.length > 0 && { backgrounds: Object.fromEntries(backgrounds) }),
@@ -871,6 +877,31 @@ function outermost(root: Element, name: string): Element[] {
 function ownParts(cell: Element): Element[] {
   const nested = new Set(elements(cell, "tbl").flatMap((table) => [table, ...elements(table, "*")]));
   return visible(cell).filter((el) => !nested.has(el));
+}
+
+const isPlaceholder = (control: Element) => {
+  const flag = findW(findW(control, "sdtPr"), "showingPlcHdr");
+  return flag !== undefined && isOn(attr(flag, "val"), true);
+};
+
+/** Whether a sign-off cell sits inside a control displaying placeholder text. */
+function isInsidePlaceholder(cell: Element, line: Element): boolean {
+  let above = cell.parentNode as Element | null;
+  while (above?.localName && above !== line) {
+    if (isW(above, "sdt") && isPlaceholder(above)) return true;
+    above = above.parentNode as Element | null;
+  }
+  return false;
+}
+
+/** Read around a displayed prompt without changing the original Word content. */
+function withoutPlaceholderControls(cell: Element): Element {
+  if (!elements(cell, "sdt").some(isPlaceholder)) return cell;
+  const copy = cell.cloneNode(true) as Element;
+  for (const control of elements(copy, "sdt").filter(isPlaceholder)) {
+    control.parentNode?.removeChild(control);
+  }
+  return copy;
 }
 
 const linesIn = (table: Element) => visible(table).filter((el) => isW(el, "tr") && closest(el, "tbl") === table);
