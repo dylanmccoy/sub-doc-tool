@@ -29,18 +29,22 @@ const AFTER_LIST_END = String.raw`(?=$|[.,;:?!)\]”"’'\u2010-\u2015-]|\s+(?:[
 const ONE_MORE = new RegExp(String.raw`,\s*(\d+)${END}${AFTER_MORE}`, "uy");
 const ONE_MORE_LAST = new RegExp(String.raw`(?:,\s*|(?=\s+(?:and|or|&)\s))(\s*(?:and|or|&)\s+)(\d+)${END}${AFTER_LIST_END}`, "uy");
 /** A quotation refers to the footnotes of what it quotes. */
-const QUOTATION = /“[^”]*”|(?<![^\s([—–])"(?=\S)[^"]*"/gu;
+const QUOTATION = /“[^”]*”|„[^“]*“|«[^»]*»|‘(?:[^’]|’(?=[\p{L}\p{N}]))*’(?![\p{L}\p{N}])|(?<![^\s([—–])(?:"(?=\S)[^"]*"|'(?=\S)(?:[^']|'(?=[\p{L}\p{N}]))*'(?![\p{L}\p{N}]))/gu;
+
+function matchesOutsideQuotations(text: string, ...patterns: RegExp[]): RegExpExecArray[] {
+  const quotations = Array.from(text.matchAll(QUOTATION), ({ index, 0: quotation }) => ({ start: index, end: index + quotation.length }));
+  return patterns.flatMap((pattern) =>
+    Array.from(text.matchAll(pattern)).filter(({ index }) => !quotations.some(({ start, end }) => start < index && index < end)),
+  );
+}
 
 /** Finds where a text refers to other footnotes, such as "note 12" in "supra note 12". */
 export function findCrossReferences(text: string): CrossReference[] {
-  const quotations = Array.from(text.matchAll(QUOTATION), ({ index, 0: quotation }) => ({ start: index, end: index + quotation.length }));
-  return Array.from(text.matchAll(NOTE))
-    .filter(({ index }) => !quotations.some(({ start, end }) => start < index && index < end))
-    .flatMap((match) => {
-      const word = match[1] ?? match[2]!;
-      const at = match.index + match[0].length;
-      return readNumbers(text, match.index + match[0].lastIndexOf(word), at, IS_PLURAL.test(word));
-    });
+  return matchesOutsideQuotations(text, NOTE).flatMap((match) => {
+    const word = match[1] ?? match[2]!;
+    const at = match.index + match[0].length;
+    return readNumbers(text, match.index + match[0].lastIndexOf(word), at, IS_PLURAL.test(word));
+  });
 }
 
 interface FoundNumber {
@@ -149,7 +153,7 @@ function addSpan(found: Set<number>, { from, to }: { from: number; to: number })
 }
 
 function rawMentionSpans(text: string): RawMentionSpan[] {
-  return [...text.matchAll(ANY_NOTE), ...text.matchAll(SHORT_NOTE)].flatMap((match) => {
+  return matchesOutsideQuotations(text, ANY_NOTE, SHORT_NOTE).flatMap((match) => {
     const [words, isPlural, list] = match;
     // Only a bare pair at the end of a citation. Following words can point back to the article.
     if (/^n\./i.test(words) && /\d+\s+n\.\s*\d+\s*(?:&|and)\s*$/i.test(text.slice(0, match.index)) &&
