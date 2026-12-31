@@ -7,7 +7,7 @@ import { readBack } from "./support/read-back";
 for (const [strict, usual] of [
   ["http://purl.oclc.org/ooxml/wordprocessingml/main", "http://schemas.openxmlformats.org/wordprocessingml/2006/main"],
   ["http://purl.oclc.org/ooxml/officeDocument/relationships/hyperlink", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"],
-]) {
+] as const) {
   test(`literal ${strict.split("/").at(-1)} URL stays in ATL and BTL and its edit changes the entry`, () => {
     const draft = (url: string) => buildDraft({
       body: p(t(`See ${strict}.`), fn(1)),
