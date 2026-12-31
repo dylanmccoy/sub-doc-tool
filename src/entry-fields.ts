@@ -53,6 +53,12 @@ export function deletedPrompt(prompt: string, hasObjectOnLeft = false): string |
   if (hasObjectOnLeft) return undefined;
   return [EARLIER_PROOF, EARLIER_DELETED_PROOF].includes(prompt) ? EARLIER_DELETED_PROOF : DELETED_PROOF;
 }
+/** A returning entry once again has work to do. Keep warnings about missing proof. */
+export function restoredPrompt(prompt: string): string {
+  if (prompt === DELETED_PROOF) return NO_PROOF;
+  return prompt === EARLIER_DELETED_PROOF ? EARLIER_PROOF : prompt;
+}
+
 export const SIGN_OFF_HEADER = ["Round", "Job", "Who", "Date done"];
 /** What a blank name or date shows until someone types. */
 export const PROMPTS = { name: "Unassigned: type a name", date: "pick a date" };

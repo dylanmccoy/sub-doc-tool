@@ -312,8 +312,15 @@ const isUnclear = ({ text }: Unit) => hasPlaceholder(text) || POINTS_BACK.test(t
 
 /** "Smith at 47" or "Doe, Lamps, at 9", with nothing else to follow. */
 const NAME_AND_PAGE = /^[^\d#]*\sat\s+\*?\d[\d,\s–-]*$/u;
+const isNameAndPage = (text: string) => NAME_AND_PAGE.test(cleaned(text)) && !PREVIOUS_SOURCE.test(text);
+
+/** A deleted entry no longer has the other full citations needed to resolve these short forms. */
+export function needsFullCitation({ sources }: Footnote): boolean {
+  return sources.some(({ text }) => splitAtSemicolons(text).some((part) => isNameAndPage(part) || isShortCase(cleaned(part))));
+}
+
 function findNamed(text: string, footnotes: Footnote[]): string | undefined {
-  if (!NAME_AND_PAGE.test(cleaned(text)) || PREVIOUS_SOURCE.test(text)) return undefined;
+  if (!isNameAndPage(text)) return undefined;
   const names = lettersOf(text.replace(/\sat\s.*$/su, "")).filter((word) => !COMMON_WORDS.has(word) && !/^(?:see|cf|also|but|accord)$/.test(word));
   const all = footnotes.flatMap(({ btl }) => splitAtSemicolons(btl)).filter((one) => yearsOf(one).length > 0 && isWithin(names, lettersOf(one)));
   return [...new Set(all.map((one) => withoutSignal(withoutPages(one))))].sort().join(";");

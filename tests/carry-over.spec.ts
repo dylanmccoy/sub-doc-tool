@@ -672,3 +672,102 @@ test.describe("a corrected line or a retyped copy isn't taken for the tool's tex
     for (const typed of ["Look at records", "With guild ledgers;"]) expect(words).toContain(typed);
   });
 });
+
+test("a returning footnote brings back its sourcing and history and asks for fresh checks in the index", () => {
+  const worked = editRow(screenshots(round1(), 1), 0, both(sign("Di Reed", "Oct 6, 2026"), prove(p(picture("rIdShot1", 914400, 457200))), type("Notes", t("Page five"))));
+  const absent = next(next(worked, OILS).subDoc, OILS);
+  const back = next(absent.subDoc, OILS, LAMPS);
+  expect(back).toMatchObject({ entryCount: 2, deletedEarlier: 0, labels: { New: 1, Unchanged: 1 } });
+  const rows = sourcesOf(back.subDoc, "FN 2");
+  expect(rows[0]!.fields.Notes).toEqual(["Page five"]);
+  expect(readPictures(back.subDoc)).toEqual(readPictures(worked));
+  expect(rows[0]!.signOffs.map(({ round, job, who, date }) => [round, job, who, date])).toEqual([
+    ["1", "CC", "Di Reed", "Oct 6, 2026"], ["1", "QC", "Di Reed", "Oct 6, 2026"],
+    ["4", "CC", NOBODY, "[pick a date]"], ["4", "QC", NOBODY, "[pick a date]"],
+  ]);
+  expect(readIndexTable(back.subDoc, "All footnotes")[1]![4]!.join()).toMatch(/Returned.*new CC and QC/);
+  expect(readIndexTable(back.subDoc, "Needs attention this round").flat(2).join()).toContain("FN 2");
+});
+
+test("ten rounds keep each row once, including while deleted, and show only the latest comparison", () => {
+  let previous = editRow(screenshots(round1(), 1), 1, both(sign("Di Reed", "Oct 6, 2026"), prove(p(picture("rIdShot1", 914400, 457200))), type("Notes", t("Page six")), type("Topic", t("Fuel"))));
+  const pictures = readPictures(previous);
+  const ids = (doc: Uint8Array) => readSubDoc(doc).record.footnotes.map(({ id, sources }) => [id, ...sources.map((one) => one.id)]).sort();
+  const original = ids(previous);
+  const edited = LAMPS.replace("Lamps", "Most lamps");
+  for (let round = 2; round <= 10; round++) {
+    const gone = round >= 4 && round <= 7;
+    const result = next(previous, ...(gone ? [OILS] : [edited, OILS]));
+    expect(result.round).toBe(round);
+    const entries = readBack(result.subDoc, { hasSourcing: true });
+    expect(entries).toHaveLength(2);
+    const lamps = entries[gone ? 1 : 0]!;
+    expect(lamps.section).toBe(gone ? "Deleted footnotes" : undefined);
+    expect(lamps.heading).toContain(gone ? "Deleted" : round === 2 ? "Changed" : round === 8 ? "Returned" : "Unchanged");
+    expect(lamps.fields["Previous ATL"]).toEqual(round === 2 ? ["Lamps glow."] : undefined);
+    expect(lamps.sources).toHaveLength(2);
+    const row = lamps.sources[1]!;
+    expect(row.fields.Notes).toEqual(["Page six"]);
+    expect(row.fields.Topic).toEqual(["Fuel"]);
+    expect(row.signOffs.map(({ round, job }) => round + job)).toEqual(["1CC", "1QC", "2CC", "2QC"]);
+    expect(ids(result.subDoc)).toEqual(original);
+    const saved = readSubDoc(result.subDoc).record.footnotes[gone ? 1 : 0]!;
+    expect(saved.sources.map(({ screenshots }) => screenshots.length)).toEqual([0, 1]);
+    expect(readPictures(result.subDoc)).toEqual(pictures);
+    if (!gone) expect(lamps.sources[0]!.proof).toEqual([NO_PROOF]);
+    previous = result.subDoc;
+  }
+});
+
+test("unchanged rounds keep the Word file within one percent of round two", () => {
+  const worked = editRow(screenshots(round1(), 1), 1, both(sign("Di Reed", "Oct 6, 2026"), prove(p(picture("rIdShot1", 914400, 457200))), type("Notes", t("Page six"))));
+  for (const draft of [[LAMPS, OILS], [OILS]]) {
+    let previous = next(worked, ...draft).subDoc;
+    const size = previous.byteLength;
+    for (let round = 3; round <= 10; round++) {
+      previous = next(previous, ...draft).subDoc;
+      expect(previous.byteLength).toBeLessThanOrEqual(size * 1.01);
+    }
+  }
+});
+
+test("a page edit of an active citation can look exactly like an earlier deletion", () => {
+  const old = "Lamps glow. | 17 Guild 12, 19.";
+  const current = "Lamps glow. | 17 Guild 12, 20.";
+  const worked = editRow(editRow(round1(old, current), 0, type("Notes", t("First copy"))), 1, type("Notes", t("Second copy")));
+  const back = next(next(worked, current).subDoc, old);
+  const entries = readBack(back.subDoc, { hasSourcing: true });
+  expect(entries[0]!.heading).toContain("May be an edit or a returning footnote");
+  expect(entries).toHaveLength(3);
+  expect(entries.filter(({ section }) => section).flatMap(({ fields }) => fields.Notes)).toContain("First copy");
+  expect(entries.flatMap(({ fields }) => fields.Notes ?? []).filter((note) => note === "Second copy")).toHaveLength(1);
+});
+
+test("a return between identical active footnotes keeps both copies in order", () => {
+  const first = round1(ICE, OILS, OILS, WAX, LAMPS);
+  const worked = editRow(editRow(first, 1, type("Notes", t("First copy"))), 2, type("Notes", t("Second copy")));
+  const back = next(next(worked, ICE, OILS, OILS, LAMPS).subDoc, ICE, OILS, WAX, OILS, LAMPS);
+  expect(back.entryCount).toBe(5);
+  const entries = readBack(back.subDoc, { hasSourcing: true });
+  expect(entries[2]!.heading).toContain("Returned");
+  expect([entries[1]!.fields.Notes, entries[3]!.fields.Notes]).toEqual([["First copy"], ["Second copy"]]);
+});
+
+test("a possible edit still competes with a return when another footnote got the suggestion", () => {
+  const cite = (page: number) => `Lamps glow. | 17 Guild 12, ${page}.`;
+  const worked = editRow(round1(cite(19), cite(20)), 0, type("Notes", t("First copy")));
+  const back = next(next(worked, cite(20)).subDoc, cite(21), cite(19));
+  const entries = readBack(back.subDoc, { hasSourcing: true });
+  expect(entries[1]!.heading).toContain("May be an edit or a returning footnote");
+  expect(entries.filter(({ section }) => section).flatMap(({ fields }) => fields.Notes)).toContain("First copy");
+});
+
+test("Id. after its own full citation returns with its sourcing", () => {
+  for (const sentence of ["Lamps glow.", ""]) {
+    const local = sentence + " | P. Wax, The Lamp 12 (1805). See id. at 19.";
+    const worked = editRow(round1(local, OILS), 1, type("Notes", t("Check page nineteen")));
+    const back = next(next(worked, OILS).subDoc, OILS, local);
+    expect(back.entryCount).toBe(2);
+    expect(sourcesOf(back.subDoc, "FN 2")[1]!.fields.Notes).toEqual(["Check page nineteen"]);
+  }
+});

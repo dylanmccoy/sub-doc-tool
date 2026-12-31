@@ -8,7 +8,7 @@ import type { OtherThread } from "./comment-places";
 import { WrittenComments } from "./comment-writer";
 import { differences } from "./differences";
 import { addedRowsOf, hasSourcing, NO_CONTENT, notesOf, signOffsOf, type AddedRow, type CommentPlace, type Entry, type EntrySource, type PartOfBtl, type RowContent } from "./entry";
-import { BACK_TO_INDEX, CHECK_PROOF, DELETED, deletedPrompt, GAP, HEADING_GAP, headingParts, MISSING_PROOF, NAME_STYLE, NEW_PROOF, NO_PROOF, NOT_CITED, NOTES, NOTHING_TO_PLACE, OTHER_COMMENTS, PROMPTS, SIGN_OFF_HEADER, TO_PLACE, toolFields, UNPLACED, type ToolField } from "./entry-fields";
+import { BACK_TO_INDEX, CHECK_PROOF, DELETED, deletedPrompt, restoredPrompt, GAP, HEADING_GAP, headingParts, MISSING_PROOF, NAME_STYLE, NEW_PROOF, NO_PROOF, NOT_CITED, NOTES, NOTHING_TO_PLACE, OTHER_COMMENTS, PROMPTS, SIGN_OFF_HEADER, TO_PLACE, toolFields, UNPLACED, type ToolField } from "./entry-fields";
 import { slice, type FormattedText } from "./formatted-text";
 import { writeIndex } from "./index-page";
 import { isDeleted, LABEL_COLORS } from "./labels";
@@ -199,7 +199,7 @@ function entry(one: Entry, round: number, { showFullSentence = true, customField
       (signOffs.length > 0 || oddLines ? signOffTable(signOffs, controls, oddLines) : "") +
       copy(content.belowSignOffs) +
       [...customFields, NOTES].map((name) => peoplesField(name, content, isAdded)).join("");
-    const prompt = content.prompt && (isDeleted(one) ? deletedPrompt(content.prompt, content.hasObjectOnLeft) : content.prompt);
+    const prompt = content.prompt && (isDeleted(one) ? deletedPrompt(content.prompt, content.hasObjectOnLeft) : restoredPrompt(content.prompt));
     // Nobody has to paste a screenshot in a row for an old part, but its own row can be missing.
     const prompts = oldPrompt ? [oldPrompt, prompt === MISSING_PROOF && prompt] : [content.mustCheckProof && !isDeleted(one) && CHECK_PROOF, prompt];
     const right = prompts.map((words) => (words ? paragraph(run(words, {}), "NoProof") : "")).join("") + screenshots + copy(content.rightSide);
