@@ -666,3 +666,19 @@ test.describe("a corrected line or a retyped copy isn't taken for the tool's tex
     for (const typed of ["Look at records", "With guild ledgers;"]) expect(words).toContain(typed);
   });
 });
+
+test("a returning footnote brings back its sourcing and history and asks for fresh checks in the index", () => {
+  const worked = editRow(screenshots(round1(), 1), 0, both(sign("Di Reed", "Oct 6, 2026"), prove(p(picture("rIdShot1", 914400, 457200))), type("Notes", t("Page five"))));
+  const absent = next(next(worked, OILS).subDoc, OILS);
+  const back = next(absent.subDoc, OILS, LAMPS);
+  expect(back).toMatchObject({ entryCount: 2, deletedEarlier: 0, labels: { New: 1, Unchanged: 1 } });
+  const rows = sourcesOf(back.subDoc, "FN 2");
+  expect(rows[0]!.fields.Notes).toEqual(["Page five"]);
+  expect(readPictures(back.subDoc)).toEqual(readPictures(worked));
+  expect(rows[0]!.signOffs.map(({ round, job, who, date }) => [round, job, who, date])).toEqual([
+    ["1", "CC", "Di Reed", "Oct 6, 2026"], ["1", "QC", "Di Reed", "Oct 6, 2026"],
+    ["4", "CC", NOBODY, "[pick a date]"], ["4", "QC", NOBODY, "[pick a date]"],
+  ]);
+  expect(readIndexTable(back.subDoc, "All footnotes")[1]![4]!.join()).toMatch(/Returned.*new CC and QC/);
+  expect(readIndexTable(back.subDoc, "Needs attention this round").flat(2).join()).toContain("FN 2");
+});

@@ -62,8 +62,11 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
         };
       });
     });
-  const divided = before.map(({ sources }) => divide(sources));
-  const { footnotes: compared, deleted } = compare(before.map((one, i) => ({ ...one, sources: divided[i]!.map(({ source }) => source) })), footnotes, record.round, recordsColors(record));
+  const earlier = record.footnotes.filter(isDeleted);
+  const divided = [...before, ...earlier].map(({ sources }) => divide(sources));
+  const skeleton = [...before, ...earlier].map((one, i) => ({ ...one, sources: divided[i]!.map(({ source }) => source) }));
+  const { footnotes: compared, deleted } = compare(skeleton.slice(0, before.length), footnotes, record.round, recordsColors(record), skeleton.slice(before.length));
+  const restored = new Set<number>();
   const changedSources = new Set(compared.flatMap(({ needsNewSignOffs, previous, sources: matched }) => {
     if (previous === undefined || !matched) return [];
     const oldSources = divided[previous]!;
@@ -203,7 +206,14 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
   });
 
   const current = footnotes.map((footnote, i): Entry => {
-    const { change, previous, citesAnother, sources: matches, needsNewSignOffs } = compared[i]!;
+    const { change, previous, returned, citesAnother, sources: matches, needsNewSignOffs } = compared[i]!;
+    if (returned !== undefined) {
+      restored.add(returned);
+      const old = earlier[returned]!;
+      const needByRow = new Map(divided[before.length + returned]!.map(({ rowContent }, k) => [rowContent, needsNewSignOffs[k]!]));
+      const sources = carryAll(old.sources, divideLike(currentSources(old.sources), footnote), needByRow);
+      return { ...footnote, ...carryAround(old, true), id: old.id, change, cc: [], qc: [], sources };
+    }
     const people = { cc: [], qc: [] };
     if (previous === undefined) {
       const sources = footnote.sources.map((source) => ({ ...source, id: newIds.source(), ...(subDoc.isRecordLost && { content: { ...NO_CONTENT, prompt: LOST_PROOF } }) }));
@@ -220,7 +230,7 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
     const sources = isSame ? carryAll(old.sources, divideLike(currentSources(old.sources), footnote), needByRow) : replace(old.sources, divided[previous]!, footnote, matches!, needsNewSignOffs);
     return { ...footnote, ...carryAround(old, isAnyChanged), id: old.id, change, ...people, sources };
   });
-  const deletedEarlier = record.footnotes.filter(isDeleted).map((one) => carryDeleted(one));
+  const deletedEarlier = earlier.filter((_, i) => !restored.has(i)).map((one) => carryDeleted(one));
   const entries = [
     ...current,
     ...deleted.map(({ previous, change }) => carryDeleted(before[previous]!, change)),

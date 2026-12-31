@@ -38,7 +38,28 @@ export interface Matches {
 const wordsIn = ({ atl, fullSentence }: Footnote) => `${atl} ${fullSentence}`;
 
 /** Finds the footnotes that are the same in both rounds, by their places in each. A wrong match is worse than a missed one. */
-export const matchFootnotes = (before: Footnote[], now: Footnote[]): Matches => new Matcher(before, now).run();
+export const matchFootnotes = (before: Footnote[], now: Footnote[], reserved: Iterable<number> = []): Matches => new Matcher(before, now, reserved).run();
+
+/** No neighbors survive in the deleted section. Require unique, identical wording and no dependence on a missing citation context. */
+export function returningFootnotes(before: Footnote[], now: Footnote[], deleted: Footnote[]): Map<number, number> {
+  const returned = new Map<number, number>();
+  if (!deleted.length) return returned;
+  const active = new Set(before.map(EVERYTHING));
+  const unique = new Map<string, number | undefined>();
+  deleted.forEach((one, i) => {
+    const key = EVERYTHING(one);
+    unique.set(key, unique.has(key) ? undefined : i);
+  });
+  const keys = now.map(EVERYTHING);
+  keys.forEach((key, n) => {
+    const old = unique.get(key);
+    if (old === undefined || active.has(key) || keys.indexOf(key) !== keys.lastIndexOf(key)) return;
+    const { btl, fullSentence } = now[n]!;
+    if ((hasWords(fullSentence) || standsAlone(btl)) && !POINTS_BACK.test(btl) && !PREVIOUS_SOURCE.test(btl) &&
+        !/\b(?:supra|infra)\b/i.test(btl) && !mentionedNeighbors(btl).length && !mentionedFootnotes(btl).length) returned.set(n, old);
+  });
+  return returned;
+}
 
 /** How alike two footnotes are. Each part goes from 0 to 1, and their sum from 0 to 2. */
 interface Likeness {
@@ -70,7 +91,9 @@ class Matcher {
 
   private readonly likenesses = new Map<string, Likeness>();
 
-  constructor(private readonly before: Footnote[], private readonly now: Footnote[]) {}
+  constructor(private readonly before: Footnote[], private readonly now: Footnote[], reserved: Iterable<number>) {
+    for (const n of reserved) this.taken.add(n);
+  }
 
   run(): Matches {
     // The surest comes first. Each match can make others sure, so it starts over after any that finds something.
