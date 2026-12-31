@@ -18,6 +18,7 @@ for (const [name, date, reminder] of [
   const first = createSubDoc({ draft: draft(5) }).subDoc;
   const withProof = editRow(screenshots(first, 1), 0, prove(p(picture("rIdShot1", 914400, 457200))));
   const second = createSubDoc({ draft: draft(7), previousSubDoc: withProof }).subDoc;
+  expect(readPictures(second)).toHaveLength(1);
   expect(hasReminder(second)).toBe(true);
   const partial = editRow(second, 0, sign(name, date));
   const third = createSubDoc({ draft: draft(7), previousSubDoc: partial }).subDoc;
@@ -29,6 +30,7 @@ test("one completed job keeps the reminder until the other is finished", () => {
   const first = createSubDoc({ draft: draft(5) }).subDoc;
   const withProof = editRow(screenshots(first, 1), 0, prove(p(picture("rIdShot1", 914400, 457200))));
   const second = createSubDoc({ draft: draft(7), previousSubDoc: withProof }).subDoc;
+  expect(readPictures(second)).toHaveLength(1);
   const mixed = editRow(second, 0, (row) => sign("A", "Oct 6, 2026")(row).replace("Oct 6, 2026", "by Friday"));
   const third = createSubDoc({ draft: draft(7), previousSubDoc: mixed }).subDoc;
   expect(hasReminder(third)).toBe(true);
