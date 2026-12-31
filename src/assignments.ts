@@ -10,6 +10,9 @@ export interface AssignmentInput {
 /** What people type when they mean that nobody is assigned. */
 const NOBODY = /^(unassigned|not assigned|nobody|no[ -]one|none|tbd|tba|n\/a|[^\p{L}\p{N}]+)$/iu;
 
+/** Whether a typed name means nobody is assigned, such as "Unassigned" or "TBD". */
+export const isNobody = (name: string) => NOBODY.test(name);
+
 export type Job = "CC" | "QC";
 
 interface Range {
