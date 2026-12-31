@@ -113,7 +113,7 @@ const WORD_COUNT = String.raw`(?:(?:${UNDER_THOUSAND}|a)\s+thousand(?:\s+(?:and\
 
 /** "the preceding note", "the next two footnotes" or "the note above". */
 const NEIGHBOR = new RegExp(
-  String.raw`(?<!\p{L})(?:(preceding|previous|prior|foregoing|last|next|following|subsequent|succeeding|(?:above|below)(?!\s+(?:foot)?notes?\s*\d))\s+(?:(${WORD_COUNT}|\d+|\p{L}+)\s+)?(?:foot)?note(s)?|(?:foot)?note(s)?\s+(?:(?:immediately|just|directly|right)\s+)?(above|below|(?:before|after)\s+this))(?!\p{L})`,
+  String.raw`(?<!\p{L})(?:(preceding|previous|prior|foregoing|last|next|following|subsequent|succeeding|(?:above|below)(?!\s+(?:foot)?notes?\s*\d))\s+(?:(${WORD_COUNT}|\d{1,3}(?:,\d{3})+|\d+|\p{L}+)\s+)?(?:foot)?note(s)?|(?:foot)?note(s)?\s+(?:(?:immediately|just|directly|right)\s+)?(above|below|(?:before|after)\s+this))(?!\p{L})`,
   "giu",
 );
 const TO = /^\s*(?:to|through|[-\u2010-\u2015\u2212])\s*$/;
@@ -219,7 +219,7 @@ export function crossReferenceRanges(text: string): CrossReferenceRange[] {
 
 function explicitCount(text: string | undefined): number | undefined {
   if (text === undefined) return undefined;
-  if (/^\d+$/.test(text)) return Number(text);
+  if (/^\d/.test(text)) return Number(text.replaceAll(",", ""));
   if (text.toLowerCase() === "a") return undefined;
   const words = text.toLowerCase().split(/[-\u2010\u2011\s]+/);
   let total = 0;
@@ -247,7 +247,10 @@ function explicitCount(text: string | undefined): number | undefined {
  * Callers bound the offsets by the positions they can observe, even when the text names a huge number.
  */
 export function mentionedNeighbors(text: string, limit: number, forwardLimit = limit): number[] {
-  return Array.from(text.matchAll(NEIGHBOR)).flatMap(([, place, count, isPlural, isPluralBeside, beside]) => {
+  const quotations = Array.from(text.matchAll(QUOTATION));
+  return Array.from(text.matchAll(NEIGHBOR)).flatMap((match) => {
+    if (quotations.some(({ index, 0: quote }) => index < match.index && match.index < index + quote.length)) return [];
+    const [, place, count, isPlural, isPluralBeside, beside] = match;
     const forward = /^(?:next|following|subsequent|succeeding|below|after\s+this)$/i.test(place ?? beside!);
     const length = Math.min(forward ? forwardLimit : limit, explicitCount(count) ?? (isPlural || isPluralBeside ? 5 : 1));
     return Array.from({ length }, (_, i) => (forward ? i + 1 : -i - 1));
