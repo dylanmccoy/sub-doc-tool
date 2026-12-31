@@ -44,6 +44,18 @@ for (const [style, open, close] of quotePairs) {
   });
 }
 
+for (const [owner, changed] of [["the statute", false], ["this Article", true]] as const) {
+  test(`a nested reference to ${owner}’s preceding footnote`, () => {
+    const btl = `See this Article’s “discussion of ${owner}’s ‘preceding footnote’.”`;
+    const before = readDraft(draftWith(btl)).footnotes;
+    const after = readDraft(draftWith(btl, 6)).footnotes;
+    expect(compare(before, after, 1).footnotes[1]).toMatchObject({
+      change: { label: changed ? "Changed" : "Unchanged" },
+      needsNewSignOffs: [changed],
+    });
+  });
+}
+
 test("references outside a quotation still require new sign-offs when their target changes", () => {
   const btl = "Oil Act § 7 (‘See the appendix.’); see supra note 1.";
   const before = readDraft(draftWith(btl)).footnotes;

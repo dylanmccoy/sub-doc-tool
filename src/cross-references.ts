@@ -377,12 +377,25 @@ export function crossReferenceRanges(text: string): CrossReferenceRange[] {
   return ranges;
 }
 
+/** Only look inside a quotation if it explicitly belongs to this article. */
+function externalQuotations(text: string, offset = 0): TextSpan[] {
+  return findQuotationSpans(text).flatMap(({ start, end }) => {
+    if (/\bthis\s+article[’']s\s*$/iu.test(text.slice(0, start))) {
+      return externalQuotations(text.slice(start + 1, end - 1), offset + start + 1);
+    }
+    return [{ start: offset + start, end: offset + end }];
+  });
+}
+
 /**
  * Where the footnotes are that a text mentions by their place, in steps from its own: -1 for "the preceding note". For more
  * than one, as in "the next two notes", it is the nearest five, since the text doesn't always say how many.
  */
 export function mentionedNeighbors(text: string): number[] {
-  return Array.from(text.matchAll(NEIGHBOR)).flatMap(([, place, isPlural, isPluralBeside, beside]) => {
+  const quotations = externalQuotations(text);
+  return Array.from(text.matchAll(NEIGHBOR)).flatMap((match) => {
+    if (quotations.some(({ start, end }) => start < match.index && match.index < end)) return [];
+    const [, place, isPlural, isPluralBeside, beside] = match;
     const direction = /^(?:next|following|subsequent|succeeding|below|after\s+this)$/i.test(place ?? beside!) ? 1 : -1;
     return (isPlural || isPluralBeside ? [1, 2, 3, 4, 5] : [1]).map((steps) => steps * direction);
   });
