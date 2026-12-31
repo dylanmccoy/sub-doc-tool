@@ -46,7 +46,7 @@ Every entry heading writes out its label (color is never the only cue).
 | **Changed** | Orange | Text, ATL, full sentence, or source changed, or a cross-reference / *Id.* may now point somewhere else. Previous text is shown below the current text with pink (old) and green (new) shading for one round. | New CC/QC sign-offs are requested for affected sources (earlier finished sign-offs stay as history). Check any row asking you to verify or place earlier proof. |
 | **Unsure** | Purple | Could be an edited old footnote or a new one. | Compare the previous and current ATL/BTL in Word. Keep sourcing that still applies, delete what does not, and complete the new sign-offs. |
 | **New** | Green | No match in the previous round (or split off another footnote). | Complete CC and QC. If it was split off another entry, the heading points to that entry for earlier sourcing. |
-| **Deleted** | Red | No match in the new draft. Moved to **Deleted footnotes** at the end. | No new work required. If an edit was missed, move its sourcing to the new entry. If the footnote returns in a later round with the exact same text, its sourcing comes back automatically. |
+| **Deleted** | Red | No match in the new draft. Moved to **Deleted footnotes** at the end. | No new work required. If an edit was missed, move its sourcing to the new entry. If the exact same ATL, full sentence, and BTL return later (with no ambiguity, placeholders, or relative references like *Id.*/*supra*), the footnote comes back labeled **New** with its sourcing and asks for new CC/QC sign-offs. |
 
 ## Quick reminders
 

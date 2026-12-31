@@ -301,7 +301,7 @@ class Matcher {
     return confirmed;
   }
 
-  /** Whether every cross-reference number that changed in a split still maps to the same matched footnote. */
+  /** Whether every cross-reference in a split still maps to the same matched footnote and still names its sources. */
   private splitRefsMatch(oldBtl: string, joinedNewBtl: string): boolean {
     const oldParts = splitAtSemicolons(oldBtl);
     const newParts = splitAtSemicolons(joinedNewBtl);
@@ -309,12 +309,8 @@ class Matcher {
     const remaining = [...newParts];
     for (const oldP of oldParts) {
       const exactAt = remaining.findIndex((q) => plainPart(q) === plainPart(oldP));
-      if (exactAt >= 0) {
-        remaining.splice(exactAt, 1);
-        continue;
-      }
       const key = oldKey(oldP);
-      const matchAt = remaining.findIndex((q) => oldKey(q) === key);
+      const matchAt = exactAt >= 0 ? exactAt : remaining.findIndex((q) => oldKey(q) === key);
       if (matchAt < 0) return false;
       const newP = remaining.splice(matchAt, 1)[0]!;
       const oldNums = mentionedFootnotes(oldP);
@@ -323,7 +319,7 @@ class Matcher {
       for (let i = 0; i < oldNums.length; i++) {
         const bIdx = this.before.findIndex((f) => f.number === oldNums[i]!);
         const nIdx = bIdx >= 0 ? this.found.get(bIdx) : undefined;
-        if (nIdx === undefined || this.now[nIdx]!.number !== newNums[i]!) return false;
+        if (nIdx === undefined || this.now[nIdx]!.number !== newNums[i]! || !this.stillNames(bIdx, nIdx)) return false;
       }
     }
     return true;
