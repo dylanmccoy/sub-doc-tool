@@ -8,7 +8,7 @@ import { slice, type FormattedText } from "./formatted-text";
 import { isDeleted, type Change } from "./labels";
 import { footnoteId, sourceId } from "./markers";
 import { currentSources, recordsColors, type RecordedFootnote, type RecordedSource, type SubDocRecord } from "./record";
-import { isWorkedOn, JOBS, lastAsked, toSignOff, type SignOff } from "./sign-offs";
+import { isDone, isWorkedOn, JOBS, lastAsked, toSignOff, type SignOff } from "./sign-offs";
 import { mayCiteSame, mayHaveAdded, type SourceMatches } from "./source-matcher";
 import { findNewComments, matchComments, placeAll, placeAnswers, type NewComment } from "./sub-doc-comments";
 import type { SubDoc } from "./sub-doc-reader";
@@ -329,7 +329,7 @@ type OldSource = Required<Pick<EntrySource, "signOffs" | "content" | "added">> &
 
 const hasToBePlaced = (source: EntrySource) => source.oldPart !== undefined && !source.isRemoved && hasSourcing(source);
 /** Whether nobody has checked the proof since its citation changed. Someone who has can also delete the line that asks for it. */
-const stillToCheck = (content: RowContent, signOffs: SignOff[]) => content.mustCheckProof === true && !JOBS.every((job) => isWorkedOn(signOffs, job));
+const stillToCheck = (content: RowContent, signOffs: SignOff[]) => content.mustCheckProof === true && !JOBS.every((job) => lastAsked(signOffs, job).some(isDone));
 
 /** Makes IDs that no footnote or source has had in any round. The record keeps the deleted ones, so none is used again. */
 function idsAfter({ footnotes }: SubDocRecord): { footnote: () => string; source: () => string } {
