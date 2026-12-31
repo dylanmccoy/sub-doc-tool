@@ -69,7 +69,9 @@ export class Meanings {
       const isPrevious = PREVIOUS_SOURCE.test(text);
       const earlier = isPrevious ? lastSoFar() : NOTHING;
       const page = isPrevious && !ownPage(text) ? earlier.page : clean(numberless(text));
-      const notes = [...mentionedFootnotes(text).map((number) => this.byNumber(number)), ...mentionedNeighbors(text).map((steps) => this.byPlace(place + steps))];
+      // One missing target records that the reference extends beyond the draft.
+      const neighbors = mentionedNeighbors(text, place + 1, this.footnotes.length - place);
+      const notes = [...mentionedFootnotes(text).map((number) => this.byNumber(number)), ...neighbors.map((steps) => this.byPlace(place + steps))];
       const meaning: Meaning = { words: clean(withoutPages(text)), written: clean(text), earlier: earlier.meanings, page: isPrevious && !ownPage(text) ? page : "", notes, unclearAfter: earlier.unclearAfter };
       cited.push(meaning);
       if (citesItself(text) || SHORT_FORM.test(clean(text))) last = { meanings: [meaning], page };

@@ -478,3 +478,50 @@ test.describe("the full-length pair, made from the local article", () => {
     checkAnswerKey(r1, r2, key, [126]);
   });
 });
+
+for (const [direction, reference, step] of [["preceding", 6, -1], ["next", 0, 1]] as const) {
+  const cases = [
+    ["2", 1, "Changed"],
+    ["2", 2, "Changed"],
+    ["two", 1, "Changed"],
+    ["two", 2, "Changed"],
+    ["two", 3, "Unchanged"],
+    ["six", 6, "Changed"],
+    ["twenty‑one", 6, "Changed"],
+    ["one hundred", 6, "Changed"],
+    ["9".repeat(320), 6, "Changed"],
+    ["1,000", 6, "Changed"],
+    ["2", 1, "Unchanged", "external"],
+    ["two", 1, "Changed", "local"],
+    ["two", 1, "Changed", "nested"],
+    ["two", 6, "Unchanged", "nested"],
+    ["two", 1, "Changed", "nested local"],
+  ] as const;
+  for (const [count, distance, label, quoted] of cases) {
+    test(`${quoted ? `${quoted} quote, ` : ""}the ${direction} ${count} footnotes, with a replacement ${distance} away, are ${label}`, () => {
+      const citations = ["Lamp Act § 5.", "Wax Code § 7.", "Wick Act § 9.", "Glass Act § 3.", "Ink Act § 2.", "Clay Act § 4.", "Ash Act § 6."];
+      const words = `${direction} ${count} footnotes`;
+      citations[reference] =
+        quoted === "external" ? `The statute omits “the ${words}” from the reproduction.`
+        : quoted === "local" ? `See this Article’s “${words}” for the authorities.`
+        : quoted === "nested" ? `See this Article’s „the ${words} discuss the statute’s ‘${direction} six footnotes’.“`
+        : quoted === "nested local" ? `See this Article’s “see this Article’s ‘${words}’ for examples.”`
+        : `See the ${words}.`;
+      const draft = () => citations.map((btl, index) => `Rule ${index + 1} applies. | ${btl}`);
+      const first = signAll(round1(draft()));
+      citations[reference + step * distance] = "Water Code § 14.";
+      const { subDoc } = next(first, ...draft());
+
+      const entry = readBack(subDoc, { hasSourcing: true })[reference]!;
+      expect.soft(entry.heading).toMatch(new RegExp(`\\b${label}\\b`));
+      const signOffs = entry.sources.flatMap((source) => source.signOffs);
+      expect(signOffs.filter((line) => line.round === "1").map(({ job, date }) => [job, date])).toEqual([
+        ["CC", "Oct 6, 2026"],
+        ["QC", "Oct 6, 2026"],
+      ]);
+      expect(signOffs.filter((line) => line.round === "2").map(({ job, date }) => [job, date])).toEqual(
+        label === "Changed" ? [["CC", "[pick a date]"], ["QC", "[pick a date]"]] : [],
+      );
+    });
+  }
+}

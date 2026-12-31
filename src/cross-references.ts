@@ -273,9 +273,20 @@ const SHORT_NOTE = new RegExp(
   String.raw`(?<![\p{L}\p{N}])(?:(?<!(?<!\d|(?<!\p{L})f?n[ns]?\.?\s*)\d+[\s,]*(?:(?:&|and)\s*)?)|(?=f?n[ns]?\.?\s*${NUMBERS}\s+(?:above|below|supra|infra)))f?n([ns])?\.?\s*(${NUMBERS})`,
   "giu",
 );
-/** "the preceding note", "the next two footnotes" or "the note above". Groups 2 and 3 are there for more than one. */
-const NEIGHBOR =
-  /(?<!\p{L})(?:(preceding|previous|prior|foregoing|last|next|following|subsequent|succeeding|(?:above|below)(?!\s+(?:foot)?notes?\s*\d))\s+(?:\p{L}+\s+)?(?:foot)?note(s)?|(?:foot)?note(s)?\s+(?:(?:immediately|just|directly|right)\s+)?(above|below|(?:before|after)\s+this))(?!\p{L})/giu;
+const UNITS = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
+const TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
+const COUNT_SEPARATOR = String.raw`[-\u2010\u2011\s]+`;
+const ONES = UNITS.slice(1, 10).join("|");
+const UNDER_HUNDRED = String.raw`(?:(?:${TENS.join("|")})(?:${COUNT_SEPARATOR}(?:${ONES}))?|${UNITS.join("|")})`;
+const HUNDREDS = String.raw`(?:${ONES}|a)\s+hundred(?:\s+(?:and\s+)?${UNDER_HUNDRED})?`;
+const UNDER_THOUSAND = String.raw`(?:${HUNDREDS}|${UNDER_HUNDRED})`;
+const WORD_COUNT = String.raw`(?:(?:${UNDER_THOUSAND}|a)\s+thousand(?:\s+(?:and\s+)?${UNDER_THOUSAND})?|${UNDER_THOUSAND})`;
+
+/** "the preceding note", "the next two footnotes" or "the note above". */
+const NEIGHBOR = new RegExp(
+  String.raw`(?<!\p{L})(?:(preceding|previous|prior|foregoing|last|next|following|subsequent|succeeding|(?:above|below)(?!\s+(?:foot)?notes?\s*\d))\s+(?:(${WORD_COUNT}|\d{1,3}(?:,\d{3})+|\d+|\p{L}+)\s+)?(?:foot)?note(s)?|(?:foot)?note(s)?\s+(?:(?:immediately|just|directly|right)\s+)?(above|below|(?:before|after)\s+this))(?!\p{L})`,
+  "giu",
+);
 const TO = /^\s*(?:to|through|[-\u2010-\u2015\u2212])\s*$/;
 
 /**
@@ -377,6 +388,31 @@ export function crossReferenceRanges(text: string): CrossReferenceRange[] {
   return ranges;
 }
 
+function explicitCount(text: string | undefined): number | undefined {
+  if (text === undefined) return undefined;
+  if (/^\d/.test(text)) return Number(text.replaceAll(",", ""));
+  if (text.toLowerCase() === "a") return undefined;
+  const words = text.toLowerCase().split(/[-\u2010\u2011\s]+/);
+  let total = 0;
+  let group = 0;
+  for (const word of words) {
+    if (word === "and") continue;
+    if (word === "hundred") group *= 100;
+    else if (word === "thousand") {
+      total += group * 1000;
+      group = 0;
+    } else {
+      const units = UNITS.indexOf(word);
+      const tens = TENS.indexOf(word);
+      if (word === "a") group++;
+      else if (units !== -1) group += units;
+      else if (tens !== -1) group += (tens + 2) * 10;
+      else return undefined;
+    }
+  }
+  return total + group;
+}
+
 /** Only look inside a quotation if it explicitly belongs to this article. */
 function externalQuotations(text: string, offset = 0): TextSpan[] {
   return findQuotationSpans(text).flatMap(({ start, end }) => {
@@ -388,15 +424,16 @@ function externalQuotations(text: string, offset = 0): TextSpan[] {
 }
 
 /**
- * Where the footnotes are that a text mentions by their place, in steps from its own: -1 for "the preceding note". For more
- * than one, as in "the next two notes", it is the nearest five, since the text doesn't always say how many.
+ * Offsets of relative footnote references. A plural without a recognized count means the nearest five.
+ * Callers bound the offsets by the positions they can observe, even when the text names a huge number.
  */
-export function mentionedNeighbors(text: string): number[] {
+export function mentionedNeighbors(text: string, limit: number, forwardLimit = limit): number[] {
   const quotations = externalQuotations(text);
   return Array.from(text.matchAll(NEIGHBOR)).flatMap((match) => {
     if (quotations.some(({ start, end }) => start < match.index && match.index < end)) return [];
-    const [, place, isPlural, isPluralBeside, beside] = match;
-    const direction = /^(?:next|following|subsequent|succeeding|below|after\s+this)$/i.test(place ?? beside!) ? 1 : -1;
-    return (isPlural || isPluralBeside ? [1, 2, 3, 4, 5] : [1]).map((steps) => steps * direction);
+    const [, place, count, isPlural, isPluralBeside, beside] = match;
+    const forward = /^(?:next|following|subsequent|succeeding|below|after\s+this)$/i.test(place ?? beside!);
+    const length = Math.min(forward ? forwardLimit : limit, explicitCount(count) ?? (isPlural || isPluralBeside ? 5 : 1));
+    return Array.from({ length }, (_, i) => (forward ? i + 1 : -i - 1));
   });
 }

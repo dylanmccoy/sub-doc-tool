@@ -286,6 +286,10 @@ class Differences {
     meansDiffer: boolean;
   }[] = [];
 
+  private get neighborLimit(): number {
+    return Math.max(this.before.length, this.now.length);
+  }
+
   constructor(
     private readonly before: Footnote[],
     private readonly now: Footnote[],
@@ -306,8 +310,8 @@ class Differences {
       const sentenceBefore = b === undefined ? undefined : new Set(mentionedFootnotes(before[b]!.fullSentence));
       const sentenceNotes = mentionedFootnotes(footnote.fullSentence).filter((number) => (sentenceBefore?.has(number) ?? true) && !this.isSameNote(number));
       const notes = [...new Set([...btlNotes, ...sentenceNotes])];
-      const btlNeighbor = mentionedNeighbors(footnote.btl).some((steps) => b === undefined || !this.isSameNeighbor(b, n, steps));
-      const sentenceNeighbor = mentionedNeighbors(footnote.fullSentence).some((steps) => b === undefined || !this.isSameNeighbor(b, n, steps));
+      const btlNeighbor = mentionedNeighbors(footnote.btl, this.neighborLimit).some((steps) => b === undefined || !this.isSameNeighbor(b, n, steps));
+      const sentenceNeighbor = mentionedNeighbors(footnote.fullSentence, this.neighborLimit).some((steps) => b === undefined || !this.isSameNeighbor(b, n, steps));
       const neighbor = btlNeighbor || sentenceNeighbor;
       const followsAnother = mayDiffer || b === undefined || !this.isSameNeighbor(b, n, -1);
       const namesNone = !footnote.sources.some(({ text }) => citesItself(text));
@@ -462,7 +466,7 @@ class Differences {
         source.isEdited === true ||
         hasUnknown ||
         hasBadRef ||
-        (btlNeighbor && mentionedNeighbors(source.text).some((steps) => !this.isSameNeighbor(b, n, steps))) ||
+        (btlNeighbor && mentionedNeighbors(source.text, this.neighborLimit).some((steps) => !this.isSameNeighbor(b, n, steps))) ||
         refersBefore
       );
     });
@@ -473,7 +477,7 @@ class Differences {
     const [before, now] = [this.before[oldB]!, this.now[n]!];
     const sentenceBefore = new Set(mentionedFootnotes(before.fullSentence));
     const sentenceNotes = mentionedFootnotes(now.fullSentence).filter((number) => sentenceBefore.has(number) && !this.isSameNote(number));
-    const sentenceNeighbor = mentionedNeighbors(now.fullSentence).some((steps) => !this.isSameNeighbor(oldB, n, steps));
+    const sentenceNeighbor = mentionedNeighbors(now.fullSentence, this.neighborLimit).some((steps) => !this.isSameNeighbor(oldB, n, steps));
     if (
       now.fullSentence !== before.fullSentence ||
       now.atl !== before.atl ||
@@ -485,7 +489,7 @@ class Differences {
     ) return true;
     const [oldText, newText] = [cleanSource(oldSource.text), cleanSource(source.text)];
     const btlRefs = this.changedRefSpans(oldText, newText);
-    const btlNeighbor = mentionedNeighbors(source.text).some((steps) => !this.isSameNeighbor(oldB, n, steps));
+    const btlNeighbor = mentionedNeighbors(source.text, this.neighborLimit).some((steps) => !this.isSameNeighbor(oldB, n, steps));
     return btlRefs.length > 0 || btlNeighbor || (PREVIOUS_SOURCE.test(source.text) && !this.isSameNeighbor(oldB, n, -1));
   }
 
@@ -507,7 +511,7 @@ class Differences {
     for (const source of matched.sources) {
       if (source.previous === undefined) {
         for (const { number } of this.changedRefSpans(undefined, source.text)) btlNotes.add(number);
-        if (oldBs.some((oldB) => mentionedNeighbors(source.text).some((steps) => !this.isSameNeighbor(oldB, n, steps)))) neighbor = true;
+        if (oldBs.some((oldB) => mentionedNeighbors(source.text, this.neighborLimit).some((steps) => !this.isSameNeighbor(oldB, n, steps)))) neighbor = true;
         if (oldBs.some((oldB) => PREVIOUS_SOURCE.test(source.text) && !this.isSameNeighbor(oldB, n, -1))) previousSource = true;
         continue;
       }
@@ -520,8 +524,8 @@ class Differences {
       for (const number of mentionedFootnotes(now.fullSentence)) {
         if (sentenceBefore.has(number) && !this.isSameNote(number)) sentenceNotes.add(number);
       }
-      if (mentionedNeighbors(source.text).some((steps) => !this.isSameNeighbor(oldB, n, steps))) neighbor = true;
-      if (mentionedNeighbors(now.fullSentence).some((steps) => !this.isSameNeighbor(oldB, n, steps))) neighbor = true;
+      if (mentionedNeighbors(source.text, this.neighborLimit).some((steps) => !this.isSameNeighbor(oldB, n, steps))) neighbor = true;
+      if (mentionedNeighbors(now.fullSentence, this.neighborLimit).some((steps) => !this.isSameNeighbor(oldB, n, steps))) neighbor = true;
       if (PREVIOUS_SOURCE.test(source.text) && !this.isSameNeighbor(oldB, n, -1)) previousSource = true;
     }
     const notes = [...new Set([...btlNotes, ...sentenceNotes])];
