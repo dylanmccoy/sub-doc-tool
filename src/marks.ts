@@ -16,6 +16,8 @@ export interface Mark {
   /** The rest of the word that they start or end in. */
   before: string;
   after: string;
+  /** The rest of the original Word run and its boundary words, if it was split. */
+  runContext?: { before: string; after: string };
   format: Format;
 }
 
@@ -66,12 +68,19 @@ export function readMarks(paragraph: Element, { field, content }: Pick<ToolLine,
     const words = content.text.slice(start, start + typed.length);
     if (!words.trim() || words.toLowerCase() !== typed.toLowerCase()) continue;
     // Word can save one run across several spans of draft formatting.
+    const runEnd = start + words.length;
+    const outer = restOfWords(content.text, start, runEnd);
     let from = start;
-    for (const { text: part, format: draft } of pieces(slice(content, start, start + words.length))) {
+    for (const { text: part, format: draft } of pieces(slice(content, start, runEnd))) {
       const to = from + part.length;
       const format = addedFormat(run, draft);
       if (part.trim() && Object.keys(format).length > 0) {
-        marks.push({ field, start: from, words: part, ...restOfWords(content.text, from, to), format });
+        const runContext = {
+          before: outer.before + content.text.slice(start, from),
+          after: content.text.slice(to, runEnd) + outer.after,
+        };
+        const boundary = from === start && to === runEnd ? outer : restOfWords(content.text, from, to);
+        marks.push({ field, start: from, words: part, ...boundary, ...(part === words ? {} : { runContext }), format });
       }
       from = to;
     }
@@ -95,7 +104,9 @@ function paragraphOf(run: Element): Element {
 /** Puts marks back on the same words, if the field still has them. */
 export function addMarks(content: FormattedText, marks: Mark[]): FormattedText {
   let { formats } = content;
-  for (const { start, words, before, after, format } of marks) {
+  for (const mark of marks) {
+    const { start, words, format } = mark;
+    const { before, after } = mark.runContext ?? mark;
     const whole = before + words + after;
     const wasAt = start - before.length;
     const found = findWords(content.text, whole, wasAt) === wasAt ? wasAt : findWords(content.text, whole);
@@ -109,7 +120,8 @@ export function addMarks(content: FormattedText, marks: Mark[]): FormattedText {
 
 /** Keeps a mark on a text that was edited in one place. The mark stays on the words before and after the edit. */
 export function keepMark(mark: Mark, before: string, now: string): Mark[] {
-  const isThere = findWords(now, mark.before + mark.words + mark.after) >= 0;
+  const context = mark.runContext ?? mark;
+  const isThere = findWords(now, context.before + mark.words + context.after) >= 0;
   if (isThere) return [mark];
   let [same, sameAtEnd] = [0, 0];
   const shorter = Math.min(before.length, now.length);
@@ -119,7 +131,7 @@ export function keepMark(mark: Mark, before: string, now: string): Mark[] {
   while (sameAtEnd > 0 && (isInWord(before, before.length - sameAtEnd) || isInWord(now, now.length - sameAtEnd))) sameAtEnd--;
   const end = mark.start + mark.words.length;
   const part = (from: number, to: number, moved: number): Mark[] =>
-    from < to && before.slice(from, to).trim() ? [{ ...mark, start: from + moved, words: before.slice(from, to), before: from === mark.start ? mark.before : "", after: to === end ? mark.after : "" }] : [];
+    from < to && before.slice(from, to).trim() ? [{ ...mark, runContext: undefined, start: from + moved, words: before.slice(from, to), before: from === mark.start ? mark.before : "", after: to === end ? mark.after : "" }] : [];
   return [...part(mark.start, Math.min(end, same), 0), ...part(Math.max(mark.start, before.length - sameAtEnd), end, now.length - before.length)];
 }
 

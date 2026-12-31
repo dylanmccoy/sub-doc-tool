@@ -46,3 +46,16 @@ for (const [original, reviewer] of [["strike", "dstrike"], ["dstrike", "strike"]
     }
   });
 }
+
+test("a mark on repeated words moves with the full reviewer run", () => {
+  const first = t("Lights ") + formatted("<w:i/>", "glow") + t(" brightly, then glow dimly.");
+  const draftOf = (prefix: string) => buildDraft({ body: p(prefix + first, fn(1)), footnotes: { 1: "Lamp Act § 5." } });
+  const before = createSubDoc({ draft: draftOf("") }).subDoc;
+  const highlight = '<w:i/><w:highlight w:val="yellow"/>';
+  const previousSubDoc = editEntries(before, (xml) => xml.replace(first, formatted(highlight, "Lights glow brightly,") + t(" then glow dimly.")));
+
+  const { subDoc } = createSubDoc({ draft: draftOf(t("Now ")), previousSubDoc });
+  const xml = strFromU8(unzipSync(subDoc)["word/document.xml"]!);
+  expect(xml).toContain(formatted(highlight, "glow"));
+  expect(xml).toContain(t(" then glow dimly."));
+});
