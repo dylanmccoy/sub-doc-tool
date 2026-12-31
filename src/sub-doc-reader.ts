@@ -758,7 +758,7 @@ class BodyReader {
       round: round!,
       job: job!.toUpperCase() as Job,
       name: name!,
-      date: updates ? `${date} ${UPDATED}` : date && isStruckOut(cells[3]!) ? `${date} ${STRUCK_OUT}` : date!,
+      date: updates ? `${date} ${UPDATED}` : date && isStruckOut(cells[3]!, this.styles) ? `${date} ${STRUCK_OUT}` : date!,
       // Word can keep the date of a sign-off that someone cleared.
       ...(date && storedDate && { storedDate: storedDate.slice(0, 10) }),
       ...(backgrounds.length > 0 && { backgrounds: Object.fromEntries(backgrounds) }),
@@ -888,11 +888,59 @@ function isMarked(table: Element, row: Element): boolean {
   return false;
 }
 
-/** Whether someone put a line through all the words, such as to take back a sign-off. */
-function isStruckOut(cell: Element): boolean {
-  const runs = ownParts(cell).filter((el) => isW(el, "r")).filter((run) => run.textContent?.trim());
-  const isOn = (el: Element | undefined) => el !== undefined && !/^(?:0|false|off)$/.test(attr(el, "val") ?? "");
-  return runs.length > 0 && runs.every((run) => ["strike", "dstrike"].some((name) => isOn(findW(findW(run, "rPr"), name))));
+/** Whether someone put a line through all the words, such as to take back a sign-off. Leftover prompt words ignored by cellText don't count. */
+function isStruckOut(cell: Element, styles: Styles): boolean {
+  let text = "";
+  const struck: boolean[] = [];
+  let lastParagraph: Element | undefined;
+  for (const run of ownParts(cell).filter((el) => isW(el, "r"))) {
+    const words = wordsOf(run);
+    if (!words) continue;
+    const paragraph = closest(run, "p");
+    if (lastParagraph && paragraph !== lastParagraph) {
+      text += " ";
+      struck.push(false);
+    }
+    lastParagraph = paragraph;
+    const format = paragraph ? styles.read(run, paragraph).format : {};
+    const isStruck = Boolean(format.strikethrough || format.doubleStrikethrough);
+    text += words;
+    for (let i = 0; i < words.length; i++) struck.push(isStruck);
+  }
+  let clean = "";
+  let cleanFlags: boolean[] = [];
+  let inSpace = false;
+  for (let i = 0; i < text.length; i++) {
+    if (/\s/.test(text[i]!)) {
+      if (clean.length > 0 && !inSpace) {
+        clean += " ";
+        cleanFlags.push(struck[i]!);
+      }
+      inSpace = true;
+    } else {
+      clean += text[i]!;
+      cleanFlags.push(struck[i]!);
+      inSpace = false;
+    }
+  }
+  while (clean.endsWith(" ")) {
+    clean = clean.slice(0, -1);
+    cleanFlags.pop();
+  }
+  for (const prompt of ALL_PROMPTS) {
+    const at = clean.indexOf(prompt);
+    if (at >= 0) {
+      clean = clean.slice(0, at) + clean.slice(at + prompt.length);
+      cleanFlags = [...cleanFlags.slice(0, at), ...cleanFlags.slice(at + prompt.length)];
+    }
+  }
+  let hasText = false;
+  for (let i = 0; i < clean.length; i++) {
+    if (!clean[i]!.trim()) continue;
+    if (!cleanFlags[i]) return false;
+    hasText = true;
+  }
+  return hasText;
 }
 
 export interface ToolLine {
