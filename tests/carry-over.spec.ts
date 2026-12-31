@@ -720,3 +720,25 @@ test("unchanged rounds keep the Word file within one percent of round two", () =
     expect(previous.byteLength).toBeLessThanOrEqual(size * 1.01);
   }
 });
+
+test("a page edit of an active citation can look exactly like an earlier deletion", () => {
+  const old = "Lamps glow. | 17 Guild 12, 19.";
+  const current = "Lamps glow. | 17 Guild 12, 20.";
+  const worked = editRow(editRow(round1(old, current), 0, type("Notes", t("First copy"))), 1, type("Notes", t("Second copy")));
+  const back = next(next(worked, current).subDoc, old);
+  const entries = readBack(back.subDoc, { hasSourcing: true });
+  expect(entries[0]!.heading).toContain("May be an edit or a returning footnote");
+  expect(entries).toHaveLength(3);
+  expect(entries.filter(({ section }) => section).flatMap(({ fields }) => fields.Notes)).toContain("First copy");
+  expect(entries.flatMap(({ fields }) => fields.Notes ?? []).filter((note) => note === "Second copy")).toHaveLength(1);
+});
+
+test("a return between identical active footnotes keeps both copies in order", () => {
+  const first = round1(ICE, OILS, OILS, WAX, LAMPS);
+  const worked = editRow(editRow(first, 1, type("Notes", t("First copy"))), 2, type("Notes", t("Second copy")));
+  const back = next(next(worked, ICE, OILS, OILS, LAMPS).subDoc, ICE, OILS, WAX, OILS, LAMPS);
+  expect(back.entryCount).toBe(5);
+  const entries = readBack(back.subDoc, { hasSourcing: true });
+  expect(entries[2]!.heading).toContain("Returned");
+  expect([entries[1]!.fields.Notes, entries[3]!.fields.Notes]).toEqual([["First copy"], ["Second copy"]]);
+});

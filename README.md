@@ -56,7 +56,7 @@ the current one first. The new index and headings give each footnote a label, it
 
 When a footnote returns with the same ATL, full sentence and BTL, the index says it returned and asks for CC and QC again.
 The entry keeps its sourcing, comments and sign-off history. As with changes, undated work stays open. If there are
-identical candidates, missing words the tool cannot compare, or references such as “Id.” that might mean something
+competing edits, identical candidates, missing words the tool cannot compare, or references such as “Id.” that might mean something
 else now, look under “Deleted footnotes” for earlier work.
 
 When the ATL or BTL changes, the first source row shows its previous text just below the current text. Green shading marks

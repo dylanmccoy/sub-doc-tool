@@ -36,7 +36,16 @@ export interface Comparison {
  */
 export function compare(before: Footnote[], now: Footnote[], previousRound: number, hasColorHistory = true, deleted: Footnote[] = []): Comparison {
   const returns = returningFootnotes(before, now, deleted);
-  const { matches, possible, citesAnother } = matchFootnotes(before, now, returns.keys());
+  // An edit of an active footnote can reproduce a deleted one exactly. Leave both sets of work
+  // separate when the preceding draft also has a candidate, even a tentative one.
+  const { matches, possible, citesAnother } = matchFootnotes(before, now);
+  const disputed = new Set<number>();
+  for (const [b, n] of [...matches, ...possible]) {
+    if (!returns.delete(n)) continue;
+    matches.delete(b);
+    possible.set(b, n);
+    disputed.add(n);
+  }
   const swap = (pairs: Map<number, number>) => new Map([...pairs].map(([b, n]) => [n, b]));
   const [previousOf, possiblePreviousOf] = [swap(matches), swap(possible)];
   const [meant, means] = [new Meanings(before), new Meanings(now)];
@@ -75,6 +84,10 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
       }
       const needsNewSignOffs = ownSources.map(() => true);
       const maybe = possiblePreviousOf.get(n);
+      if (disputed.has(n)) {
+        const reason = `May be an edit or a returning footnote. Look for earlier work under “${DELETED_TITLE}”`;
+        return { possible: maybe, change: { label: "New", reason }, needsNewSignOffs };
+      }
       if (maybe !== undefined) {
         const reason = `Added, moved or edited in ${current}. It may be old footnote ${before[maybe]!.number}, under “${DELETED_TITLE}”`;
         return { possible: maybe, change: { label: "New", reason }, needsNewSignOffs };

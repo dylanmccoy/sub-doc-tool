@@ -40,7 +40,7 @@ export interface Matches {
 const wordsIn = ({ atl, fullSentence }: Footnote) => `${atl} ${fullSentence}`;
 
 /** Finds the footnotes that are the same in both rounds, by their places in each. A wrong match is worse than a missed one. */
-export const matchFootnotes = (before: Footnote[], now: Footnote[], reserved: Iterable<number> = []): Matches => new Matcher(before, now, reserved).run();
+export const matchFootnotes = (before: Footnote[], now: Footnote[]): Matches => new Matcher(before, now).run();
 
 /** No neighbors survive in the deleted section. Require unique, identical wording and no dependence on a missing citation context. */
 export function returningFootnotes(before: Footnote[], now: Footnote[], deleted: Footnote[]): Map<number, number> {
@@ -92,9 +92,7 @@ class Matcher {
 
   private readonly likenesses = new Map<string, Likeness>();
 
-  constructor(private readonly before: Footnote[], private readonly now: Footnote[], reserved: Iterable<number>) {
-    for (const n of reserved) this.taken.add(n);
-  }
+  constructor(private readonly before: Footnote[], private readonly now: Footnote[]) {}
 
   run(): Matches {
     // The surest comes first. Each match can make others sure, so it starts over after any that finds something.
