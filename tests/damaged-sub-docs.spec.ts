@@ -1189,6 +1189,14 @@ test.describe("finished sign-offs don't go, and don't count for another source, 
 });
 
 test.describe("a sub doc whose hidden record is missing or damaged can still start a new round", () => {
+  const editJson = (change: (record: Record<string, any>) => void) =>
+    editPart(WORKED, RECORD, (xml) =>
+      xml.replace(/>(\{.*\})</s, (_, json: string) => {
+        const record = JSON.parse(json) as Record<string, any>;
+        change(record);
+        return `>${JSON.stringify(record).replace(/[^ -~]|[<>&]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`)}<`;
+      }),
+    );
   const files: Record<string, () => Uint8Array> = {
     "it is gone": () => withoutPart(WORKED),
     "it is gone with every marker, as when someone copied it all to another program": () => editPart(withoutPart(WORKED), PAGES, (xml) => withoutBookmarks(xml).replace(/<w:tag [^>]*>/g, "").replace(/<w:hyperlink [^>]*>|<\/w:hyperlink>/g, "")),
@@ -1197,11 +1205,60 @@ test.describe("a sub doc whose hidden record is missing or damaged can still sta
     "a part of it is missing": () => editPart(WORKED, RECORD, (xml) => xml.replace(/"sources":/, '"gone":')),
     "a source has lost its ID": () => editPart(WORKED, RECORD, (xml) => xml.replace(/("sources":\[\{(?:(?!\}).)*?)"id":"s1",?/, "$1")),
     "a source has lost its text": () => editPart(WORKED, RECORD, (xml) => xml.replace(/("sources":\[\{(?:(?!\}).)*?)"text":/, '$1"gone":')),
+    "the full sentence of a footnote is missing": () => editPart(WORKED, RECORD, (xml) => xml.replace(/,"fullSentence":"[^"]*"/, "")),
+    "the ATL format spans are missing": () => editPart(WORKED, RECORD, (xml) => xml.replace(/("formats":\{)"atl":\[[^\]]*\],/, "$1")),
+    "the number of a footnote is missing": () => editPart(WORKED, RECORD, (xml) => xml.replace(/"number":\d+,/, "")),
+    "a saved source sign-off is null": () => editPart(WORKED, RECORD, (xml) => xml.replace(/"signOffs":\[[^\]]*\]/, '"signOffs":[null]')),
+    "a saved custom field name is null": () => editPart(WORKED, RECORD, (xml) => xml.replace(/"customFields":\[[^\]]*\]/, '"customFields":[null]')),
+    "the unplaced screenshot list is an object": () => editPart(WORKED, RECORD, (xml) => xml.replace(/>\{/, '>{"unplacedScreenshots":{},')),
+    "an extra row's saved sign-off is null": () => editPart(WORKED, RECORD, (xml) => xml.replace(/"footnotes":\[\{/, '"footnotes":[{"added":{"signOffs":[null],"screenshots":[]},')),
+    "an extra row's screenshot list is an object": () => editPart(WORKED, RECORD, (xml) => xml.replace(/"footnotes":\[\{/, '"footnotes":[{"added":{"signOffs":[],"screenshots":{}},')),
+    "a source's old part label is an object": () => editPart(WORKED, RECORD, (xml) => xml.replace(/"sources":\[\{/, '"sources":[{"oldPart":{},')),
+    "a footnote number is fractional": () => editPart(WORKED, RECORD, (xml) => xml.replace(/"number":\d+,/, '"number":1.5,')),
+    "a source ID is an object": () => editPart(WORKED, RECORD, (xml) => xml.replace('"id":"s1"', '"id":{}')),
+    "a saved new comment is null": () => editPart(WORKED, RECORD, (xml) => xml.replace(/"newComments":(?:null|\[\])/, '"newComments":[null]')),
+    "an article comment line is null": () => editPart(WORKED, RECORD, (xml) => xml.replace(/>?\{(?="format":)/, (start) => start + '"otherCommentLines":[null],')),
+    "a footnote change label is an object": () => editPart(WORKED, RECORD, (xml) => xml.replace('"label":"Unchanged"', '"label":{}')),
+    "a footnote change previous number is fractional": () => editJson((r) => { r.footnotes[0].change.previousNumber = 1.5; }),
+    "a footnote ID is an object": () => editJson((r) => { r.footnotes[0].id = {}; }),
+    "a source's notes list has null": () => editJson((r) => { r.footnotes[0].sources[0].notes = [null]; }),
+    "a source's not-counted table is an object": () => editJson((r) => { r.footnotes[0].sources[0].notCounted = [{}]; }),
+    "an extra row's not-counted list has null": () => editJson((r) => { r.footnotes[0].added = { signOffs: [], screenshots: [], notCounted: [null] }; }),
+    "the full-sentence setting is missing": () => editJson((r) => { delete r.settings.showFullSentence; }),
+    "the saved round is fractional": () => editJson((r) => { r.round = 1.5; }),
+    "the saved format is fractional": () => editJson((r) => { r.format = 1.5; }),
+    "the saved format is fractional above the latest": () => editJson((r) => { r.format = 5.5; }),
+    "the saved format is newer without a tool version": () => editJson((r) => { r.format = 99; delete r.toolVersion; }),
+    "the saved format is newer with an empty tool version": () => editJson((r) => { r.format = 99; r.toolVersion = ""; }),
+    "the saved tool version is missing": () => editJson((r) => { delete r.toolVersion; }),
+    "a recorded article comment has no origin": () => editJson((r) => { r.comments = [{ id: "1" }]; }),
+    "the footnote list is empty": () => editJson((r) => { r.footnotes = []; }),
+    "every saved footnote is deleted": () => editJson((r) => { r.footnotes = r.footnotes.map((f: Record<string, any>) => ({ ...f, change: { label: "Deleted", previousNumber: f.number } })); }),
+    "two active footnotes share the same number": () => editJson((r) => { r.footnotes[1].number = r.footnotes[0].number; }),
+    "a saved comment has a non-string about reference": () => editJson((r) => { r.comments = [{ id: "1", from: "tool", about: {} }]; }),
+    "a saved comment has a null about reference": () => editJson((r) => { r.comments = [{ id: "1", from: "tool", about: null }]; }),
+    "a footnote has no sources": () => editJson((r) => { r.footnotes[0].sources = []; }),
+    "a footnote only has old part sources": () => editJson((r) => { r.footnotes[0].sources = [Object.assign({}, r.footnotes[0].sources[0], { oldPart: "Old BTL part 1 of 1, round 1" })]; }),
+    "a footnote ID is not in f-number form": () => editJson((r) => { r.footnotes[0].id = "bad"; }),
+    "a source ID is not in s-number form": () => editJson((r) => { r.footnotes[0].sources[0].id = "bad"; }),
+    "two footnotes share the same ID": () => editJson((r) => { r.footnotes[1].id = r.footnotes[0].id; }),
+    "two sources share the same ID": () => editJson((r) => { r.footnotes[1].sources[0].id = r.footnotes[0].sources[0].id; }),
+    "a source's text doesn't match the footnote's BTL": () => editJson((r) => { r.footnotes[0].sources[0].text = ""; r.footnotes[0].sources[0].formats = []; }),
+    "a format span has malformed marks XML": () => editJson((r) => { r.footnotes[0].formats.atl = [{ start: 0, end: 1, format: { marks: "<w:bad" } }]; }),
+    "a sign-off background is malformed XML": () => editJson((r) => { r.footnotes[0].sources[0].signOffs[0].backgrounds = { "0": "<w:bad" }; }),
+    "a format span has a non-string color": () => editJson((r) => { r.footnotes[0].formats.atl = [{ start: 0, end: 1, format: { color: 123 } }]; }),
+    "a format span goes backward": () => editJson((r) => { r.footnotes[0].formats.atl = [{ start: 2, end: 1, format: { italic: true } }]; }),
+    "format spans overlap": () => editJson((r) => { r.footnotes[0].formats.atl = [{ start: 0, end: 4, format: { italic: true } }, { start: 2, end: 6, format: { bold: true } }]; }),
+    "format spans are out of order": () => editJson((r) => { r.footnotes[0].formats.atl = [{ start: 3, end: 5, format: { italic: true } }, { start: 0, end: 2, format: { bold: true } }]; }),
+    "format spans have zero length": () => editJson((r) => { r.footnotes[0].formats.atl = [{ start: 1, end: 1, format: { italic: true } }]; }),
+    "format spans go past the end of the text": () => editJson((r) => { r.footnotes[0].formats.atl = [{ start: 0, end: 999, format: { italic: true } }]; }),
+    "a saved comment's symbol spans are out of order": () => editJson((r) => { r.comments = [{ id: "1", from: "article", text: "abcdef", symbols: [{ start: 3, end: 5 }, { start: 0, end: 2 }] }]; }),
     "it can't be read as XML": () => editPart(WORKED, RECORD, (xml) => xml.replace("</record>", "")),
   };
   for (const [name, make] of Object.entries(files)) {
     test(name, () => {
       const damaged = make();
+      expect(told(checkSettings({ draft: draftOf(...DRAFTS[1]!), previousSubDoc: damaged }).previousWarnings)).toEqual({ lost: "missing or damaged", ...UNPLACED });
       const third = next(damaged, ...DRAFTS[1]!);
       expect(third).toMatchObject({ round: 3, entryCount: 3, labels: { Unsure: 3 } });
       expect(told(third.warnings)).toEqual({ lost: "missing or damaged", ...UNPLACED });
