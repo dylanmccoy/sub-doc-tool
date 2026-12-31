@@ -747,11 +747,13 @@ class BodyReader {
     if (cells.length !== SIGN_OFF_HEADER.length) return undefined;
     const [round, job] = cells.slice(0, 2).map((cell) => this.cellText(cell));
     if (!/^(CC|QC)$/i.test(job!)) return undefined;
-    const name = this.cellText(withoutPlaceholderControls(cells[2]!));
-    const dateCell = withoutPlaceholderControls(cells[3]!);
-    const date = this.cellText(dateCell);
+    const readCell = (cell: Element) => (isInsidePlaceholder(cell, line) ? undefined : withoutPlaceholderControls(cell));
+    const nameCell = readCell(cells[2]!);
+    const dateCell = readCell(cells[3]!);
+    const name = nameCell ? this.cellText(nameCell) : "";
+    const date = dateCell ? this.cellText(dateCell) : "";
     // A date that Word keeps changing doesn't say when the work was done. The words keep the next round from trusting it.
-    const dateParts = ownParts(dateCell);
+    const dateParts = dateCell ? ownParts(dateCell) : [];
     const updates = date && UPDATING_FIELD.test(dateParts.map((el) => (isW(el, "instrText") ? el.textContent : isW(el, "fldSimple") ? attr(el, "instr") : "")).join(""));
     const storedDate = dateParts.flatMap((el) => (isW(el, "date") ? (attr(el, "fullDate") ?? "") : [])).find(Boolean);
     const backgrounds = cells.flatMap((cell, i): [number, string][] => {
@@ -762,7 +764,7 @@ class BodyReader {
       round: round!,
       job: job!.toUpperCase() as Job,
       name,
-      date: updates ? `${date} ${UPDATED}` : date && isStruckOut(dateCell) ? `${date} ${STRUCK_OUT}` : date,
+      date: updates ? `${date} ${UPDATED}` : date && dateCell && isStruckOut(dateCell) ? `${date} ${STRUCK_OUT}` : date,
       // Word can keep the date of a sign-off that someone cleared.
       ...(date && storedDate && { storedDate: storedDate.slice(0, 10) }),
       ...(backgrounds.length > 0 && { backgrounds: Object.fromEntries(backgrounds) }),
@@ -877,12 +879,23 @@ function ownParts(cell: Element): Element[] {
   return visible(cell).filter((el) => !nested.has(el));
 }
 
+const isPlaceholder = (control: Element) => {
+  const flag = findW(findW(control, "sdtPr"), "showingPlcHdr");
+  return flag !== undefined && isOn(attr(flag, "val"), true);
+};
+
+/** Whether a sign-off cell sits inside a control displaying placeholder text. */
+function isInsidePlaceholder(cell: Element, line: Element): boolean {
+  let above = cell.parentNode as Element | null;
+  while (above?.localName && above !== line) {
+    if (isW(above, "sdt") && isPlaceholder(above)) return true;
+    above = above.parentNode as Element | null;
+  }
+  return false;
+}
+
 /** Read around a displayed prompt without changing the original Word content. */
 function withoutPlaceholderControls(cell: Element): Element {
-  const isPlaceholder = (control: Element) => {
-    const flag = findW(findW(control, "sdtPr"), "showingPlcHdr");
-    return flag !== undefined && isOn(attr(flag, "val"), true);
-  };
   if (!elements(cell, "sdt").some(isPlaceholder)) return cell;
   const copy = cell.cloneNode(true) as Element;
   for (const control of elements(copy, "sdt").filter(isPlaceholder)) {
