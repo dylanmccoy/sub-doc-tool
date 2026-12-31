@@ -491,12 +491,17 @@ for (const [direction, reference, step] of [["preceding", 6, -1], ["next", 0, 1]
     ["one hundred", 6, "Changed"],
     ["9".repeat(320), 6, "Changed"],
     ["1,000", 6, "Changed"],
-    ["2", 1, "Unchanged", true],
+    ["2", 1, "Unchanged", "external"],
+    ["two", 1, "Changed", "local"],
   ] as const;
   for (const [count, distance, label, quoted] of cases) {
-    test(`${quoted ? "quoted " : ""}the ${direction} ${count} footnotes, with a replacement ${distance} away, are ${label}`, () => {
+    test(`${quoted ? `${quoted} quote, ` : ""}the ${direction} ${count} footnotes, with a replacement ${distance} away, are ${label}`, () => {
       const citations = ["Lamp Act § 5.", "Wax Code § 7.", "Wick Act § 9.", "Glass Act § 3.", "Ink Act § 2.", "Clay Act § 4.", "Ash Act § 6."];
-      citations[reference] = quoted ? `The statute omits “the ${direction} ${count} footnotes” from the reproduction.` : `See the ${direction} ${count} footnotes.`;
+      const words = `${direction} ${count} footnotes`;
+      citations[reference] =
+        quoted === "external" ? `The statute omits “the ${words}” from the reproduction.`
+        : quoted === "local" ? `See this Article’s “${words}” for the authorities.`
+        : `See the ${words}.`;
       const draft = () => citations.map((btl, index) => `Rule ${index + 1} applies. | ${btl}`);
       const first = signAll(round1(draft()));
       citations[reference + step * distance] = "Water Code § 14.";

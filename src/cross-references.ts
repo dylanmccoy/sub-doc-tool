@@ -247,7 +247,8 @@ function explicitCount(text: string | undefined): number | undefined {
  * Callers bound the offsets by the positions they can observe, even when the text names a huge number.
  */
 export function mentionedNeighbors(text: string, limit: number, forwardLimit = limit): number[] {
-  const quotations = Array.from(text.matchAll(QUOTATION));
+  // A possessive like this Article's explicitly refers to the current draft.
+  const quotations = Array.from(text.matchAll(QUOTATION)).filter(({ index }) => !/\bthis\s+article[’']s\s*$/iu.test(text.slice(0, index)));
   return Array.from(text.matchAll(NEIGHBOR)).flatMap((match) => {
     if (quotations.some(({ index, 0: quote }) => index < match.index && match.index < index + quote.length)) return [];
     const [, place, count, isPlural, isPluralBeside, beside] = match;
