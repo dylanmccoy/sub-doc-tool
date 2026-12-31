@@ -308,7 +308,8 @@ function idsAfter({ footnotes }: SubDocRecord): { footnote: () => string; source
 
 function wrongFileWarnings(changes: Change[], deletedCount: number, previousRound: number, restored: number): string[] {
   if (restored === changes.length) return [];
-  if (!restored && changes.some(({ label }) => label === "Unsure") && changes.every(({ label }) => label === "New" || label === "Unsure")) {
+  if (changes.some(({ label }) => label === "Unsure") && changes.every(({ label }) => label === "New" || label === "Unsure")) {
+    if (restored) return [`No footnote in this draft could be matched with certainty to an active footnote in round ${previousRound}. Check that both files are for the same article.`];
     return ["No footnote in this draft could be matched with certainty. Check that both files are for the same article."];
   }
   if (changes.every(({ label }) => label === "New") && deletedCount > 0) {

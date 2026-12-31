@@ -38,17 +38,17 @@ export interface Comparison {
 export function compare(before: Footnote[], now: Footnote[], previousRound: number, hasColorHistory = true, deleted: Footnote[] = [], choices?: UnsureChoices): Comparison {
   const returns = returningFootnotes(before, now, deleted);
   for (const n of returns.keys()) if (needsFullCitation(now[n]!)) returns.delete(n);
-  // An edit of an active footnote can reproduce a deleted one exactly. Leave both sets of work
-  // separate when the preceding draft also has a candidate, even a tentative one.
+  // An edit can reproduce a deletion exactly. Leave the archived work separate and
+  // offer the active candidate only as a guess.
   const { matches, possible, candidates, citesAnother } = matchFootnotes(before, now);
   const disputed = new Set<number>();
   for (const n of candidates) if (returns.delete(n)) disputed.add(n);
   for (const [b, n] of matches) {
     if (!returns.delete(n)) continue;
     matches.delete(b);
+    possible.set(b, n);
     disputed.add(n);
   }
-  for (const [b, n] of possible) if (disputed.has(n)) possible.delete(b);
   // Resolve only the pairs shown to the lead. Don't let one answer change the next question.
   for (const [b, n] of possible) {
     const choice = choices?.get(n);
@@ -91,7 +91,10 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
         const change: Change = possiblePreviousOf.has(n) ? {
           label: "Unsure",
           previousNumber: old.number,
-          reason: `This may be old FN ${old.number} rewritten or a new footnote. Keep any old sourcing that still applies and delete the rest. Round ${previousRound} still has it.`,
+          reason: (disputed.has(n)
+            ? `May be an edit or a returning footnote. Check old FN ${old.number} here and earlier work under “${DELETED_TITLE}”.`
+            : `This may be old FN ${old.number} rewritten or a new footnote.`) +
+            ` Keep any old sourcing that still applies and delete the rest. Round ${previousRound} still has it.`,
           previousAtl: { text: old.atl, formats: old.formats.atl },
           previousBtl: { text: old.btl, formats: old.formats.btl },
         } : changes.describe(previous, n, hasColorHistory, sources);
@@ -100,8 +103,10 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
       }
       const needsNewSignOffs = ownSources.map(() => true);
       if (disputed.has(n)) {
-        const reason = `May be an edit or a returning footnote. Look for earlier work under “${DELETED_TITLE}”`;
-        return { change: { label: "New", reason }, needsNewSignOffs };
+        const isNew = choices?.get(n) === "new";
+        const reason = (isNew ? "Starting fresh." : "May be an edit or a returning footnote.") +
+          ` Check “${DELETED_TITLE}” and copy only the sourcing that applies.`;
+        return { change: { label: isNew ? "New" : "Unsure", reason }, needsNewSignOffs };
       }
       const reason = {
         none: `Added or edited in ${current}. No footnote in ${then} has the same text`,

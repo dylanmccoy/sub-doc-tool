@@ -60,6 +60,8 @@ When a footnote returns with the same ATL, full sentence and BTL, the index says
 The entry keeps its sourcing, comments and sign-off history. As with changes, undated work stays open. If there are
 competing edits, identical candidates, missing words the tool cannot compare, or references such as “Id.” that might mean something
 else now, look under “Deleted footnotes” for earlier work.
+If a return could also be an edit, the entry is Unsure. Check the earlier deletion separately.
+Only a candidate from the last round that isn't already paired elsewhere can be reviewed on the page.
 
 When the ATL or BTL changes, the first source row shows its previous text just below the current text. Green shading marks
 the new wording or formatting and pink shading marks the old. A changed paragraph break marks the start of the next line.

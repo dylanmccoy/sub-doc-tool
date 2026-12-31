@@ -460,3 +460,20 @@ test("a return alone cannot vouch for other unrelated additions when every activ
   expect(back.warnings.join()).toContain("Check that both files are for the same article");
   expect(back.warnings.join()).toContain("active");
 });
+
+test("one return cannot vouch for guesses about the active footnotes", () => {
+  const ships = "Ships cross the harbor. | Moss, Sail 8.";
+  const lamps = "Most lanterns in town glow at night. | Slate, Fuel 5.";
+  const doors = "Doors keep out the rain. | Tern, Materials 9.";
+  const guess = "Many lanterns in town glow at night. | Rook, Roads 88.";
+  const fresh = "Only steam engines need grease. | Ash, Machines 19.";
+  for (const active of [[lamps], [lamps, doors]]) {
+    const second = next(round1(draftOf(ships, ...active)), ...active).subDoc;
+    const back = next(second, ships, guess, fresh);
+    expect(back.labels.Unsure).toBe(1);
+    expect(readBack(back.subDoc)[0]!.heading).toContain("Returned");
+    expect(back.warnings.join()).toContain("matched with certainty to an active footnote in round 2");
+    expect(next(second, ships, guess).warnings.join()).toContain("matched with certainty to an active footnote in round 2");
+    expect(next(second, ships, lamps).warnings).toEqual([]);
+  }
+});
