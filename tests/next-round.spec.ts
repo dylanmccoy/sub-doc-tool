@@ -232,16 +232,16 @@ test("links go to the footnote that has the number now, and a deleted footnote's
   ]);
 });
 
-test("a third round keeps the deleted footnotes, compares with the second, and never uses an ID again", () => {
+test("a third round restores the returning IDs and gives new work fresh IDs", () => {
   const second = next(round1(), LAMPS, ICE, WAX);
-  const third = next(second.subDoc, ICE, OILS, WAX);
+  const third = next(second.subDoc, ICE, OILS, WAX, "Rain falls. | Pine, Clouds 10 (1808).");
   expect(third.round).toBe(3);
   expect(third.warnings).toEqual([]);
-  expect(readBack(third.subDoc).map(({ heading }) => heading.split("   ").slice(0, 2).join(" "))).toEqual(["FN 1 (was 2) Renumbered", "FN 2 New", "FN 3 Unchanged", "Old FN 1 Deleted", "Old FN 2 Deleted"]);
-  expect(readBack(third.subDoc).at(-1)!.heading).toContain("Deleted or edited in round 2");
-  expect(signOffs(third.subDoc).slice(0, 2)).toEqual([["FN 1 (was 2)", ["2 CC -", "2 QC -"]], ["FN 2", ["3 CC -", "3 QC -"]]]);
+  expect(readBack(third.subDoc).map(({ heading }) => heading.split("   ").slice(0, 2).join(" "))).toEqual(["FN 1 (was 2) Renumbered", "FN 2 New", "FN 3 Unchanged", "FN 4 New", "Old FN 1 Deleted"]);
+  expect(readBack(third.subDoc)[1]!.heading).toContain("Returned");
+  expect(signOffs(third.subDoc).slice(0, 2)).toEqual([["FN 1 (was 2)", ["2 CC -", "2 QC -"]], ["FN 2", ["1 CC Ana Lark", "1 QC Cy Fenn"]]]);
   const { footnotes } = readSubDoc(third.subDoc).record;
-  expect(footnotes.map(({ id, sources }) => [id, ...sources.map((source) => source.id)])).toEqual([["f4", "s5"], ["f5", "s6"], ["f3", "s4"], ["f1", "s1", "s2"], ["f2", "s3"]]);
+  expect(footnotes.map(({ id, sources }) => [id, ...sources.map((source) => source.id)])).toEqual([["f4", "s5"], ["f2", "s3"], ["f3", "s4"], ["f5", "s6"], ["f1", "s1", "s2"]]);
 });
 
 test("nothing the tool wrote in a later round is taken for something people added", () => {
@@ -436,11 +436,17 @@ test("identical rivals and uncertain references leave earlier work under Deleted
   for (const [original, later] of [
     [[LAMPS, LAMPS], [LAMPS]],
     [[LAMPS], [LAMPS, LAMPS]],
-    ...["Id.", "See supra note 1.", "[image]"].map((btl) => [[`It glows. | ${btl}`], [`It glows. | ${btl}`]]),
+    ...["Id.", "See supra note 1.", "[image]", "Smith at 47.", "Doe, Lamps, at 9.", "Smith, 12 F.3d at 47.", "Hale, Ice 9 (1807); Smith at 47."].map((btl) => [[`It glows. | ${btl}`], [`It glows. | ${btl}`]]),
   ] as [string[], string[]][]) {
     const absent = next(round1(draftOf(ICE, ...original, OILS)), OILS);
     const back = next(absent.subDoc, OILS, ...later);
     expect(back.deletedEarlier).toBe(original.length + 1);
     expect(readBack(back.subDoc)[1]!.heading).not.toContain("Returned");
   }
+});
+
+test("a return alone cannot vouch for other unrelated additions when every active footnote disappears", () => {
+  const back = next(next(round1(), OILS).subDoc, LAMPS, ICE, "Rain falls. | Pine, Clouds 10 (1808).", "Sand shifts. | Dune Act § 5.");
+  expect(back.warnings.join()).toContain("Check that both files are for the same article");
+  expect(back.warnings.join()).toContain("active");
 });

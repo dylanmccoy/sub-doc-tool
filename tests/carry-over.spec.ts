@@ -705,6 +705,8 @@ test("ten rounds keep each row once, including while deleted, and show only the 
     expect(row.fields.Topic).toEqual(["Fuel"]);
     expect(row.signOffs.map(({ round, job }) => round + job)).toEqual(["1CC", "1QC", "2CC", "2QC"]);
     expect(ids(result.subDoc)).toEqual(original);
+    const saved = readSubDoc(result.subDoc).record.footnotes[gone ? 1 : 0]!;
+    expect(saved.sources.map(({ screenshots }) => screenshots.length)).toEqual([0, 1]);
     expect(readPictures(result.subDoc)).toEqual(pictures);
     if (!gone) expect(lamps.sources[0]!.proof).toEqual([NO_PROOF]);
     previous = result.subDoc;
@@ -713,11 +715,13 @@ test("ten rounds keep each row once, including while deleted, and show only the 
 
 test("unchanged rounds keep the Word file within one percent of round two", () => {
   const worked = editRow(screenshots(round1(), 1), 1, both(sign("Di Reed", "Oct 6, 2026"), prove(p(picture("rIdShot1", 914400, 457200))), type("Notes", t("Page six"))));
-  let previous = next(worked, LAMPS, OILS).subDoc;
-  const size = previous.byteLength;
-  for (let round = 3; round <= 10; round++) {
-    previous = next(previous, LAMPS, OILS).subDoc;
-    expect(previous.byteLength).toBeLessThanOrEqual(size * 1.01);
+  for (const draft of [[LAMPS, OILS], [OILS]]) {
+    let previous = next(worked, ...draft).subDoc;
+    const size = previous.byteLength;
+    for (let round = 3; round <= 10; round++) {
+      previous = next(previous, ...draft).subDoc;
+      expect(previous.byteLength).toBeLessThanOrEqual(size * 1.01);
+    }
   }
 });
 
@@ -741,4 +745,21 @@ test("a return between identical active footnotes keeps both copies in order", (
   const entries = readBack(back.subDoc, { hasSourcing: true });
   expect(entries[2]!.heading).toContain("Returned");
   expect([entries[1]!.fields.Notes, entries[3]!.fields.Notes]).toEqual([["First copy"], ["Second copy"]]);
+});
+
+test("a possible edit still competes with a return when another footnote got the suggestion", () => {
+  const cite = (page: number) => `Lamps glow. | 17 Guild 12, ${page}.`;
+  const worked = editRow(round1(cite(19), cite(20)), 0, type("Notes", t("First copy")));
+  const back = next(next(worked, cite(20)).subDoc, cite(21), cite(19));
+  const entries = readBack(back.subDoc, { hasSourcing: true });
+  expect(entries[1]!.heading).toContain("May be an edit or a returning footnote");
+  expect(entries.filter(({ section }) => section).flatMap(({ fields }) => fields.Notes)).toContain("First copy");
+});
+
+test("Id. after its own full citation returns with its sourcing", () => {
+  const local = "Lamps glow. | P. Wax, The Lamp 12 (1805). See id. at 19.";
+  const worked = editRow(round1(local, OILS), 1, type("Notes", t("Check page nineteen")));
+  const back = next(next(worked, OILS).subDoc, OILS, local);
+  expect(back.entryCount).toBe(2);
+  expect(sourcesOf(back.subDoc, "FN 2")[1]!.fields.Notes).toEqual(["Check page nineteen"]);
 });

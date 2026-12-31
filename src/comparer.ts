@@ -6,7 +6,7 @@ import { numberless, stillCites } from "./likeness";
 import { matchFootnotes, returningFootnotes } from "./matcher";
 import { meanSame, Meanings } from "./meaning";
 import { hasPlaceholder } from "./placeholders";
-import { matchSources, type SourceMatches } from "./source-matcher";
+import { matchSources, needsFullCitation, type SourceMatches } from "./source-matcher";
 import { citesItself, PREVIOUS_SOURCE, refersToEarlier } from "./sources";
 
 export interface Comparison {
@@ -36,11 +36,13 @@ export interface Comparison {
  */
 export function compare(before: Footnote[], now: Footnote[], previousRound: number, hasColorHistory = true, deleted: Footnote[] = []): Comparison {
   const returns = returningFootnotes(before, now, deleted);
+  for (const n of returns.keys()) if (needsFullCitation(now[n]!)) returns.delete(n);
   // An edit of an active footnote can reproduce a deleted one exactly. Leave both sets of work
   // separate when the preceding draft also has a candidate, even a tentative one.
-  const { matches, possible, citesAnother } = matchFootnotes(before, now);
+  const { matches, possible, candidates, citesAnother } = matchFootnotes(before, now);
   const disputed = new Set<number>();
-  for (const [b, n] of [...matches, ...possible]) {
+  for (const n of candidates) if (returns.delete(n)) disputed.add(n);
+  for (const [b, n] of matches) {
     if (!returns.delete(n)) continue;
     matches.delete(b);
     possible.set(b, n);

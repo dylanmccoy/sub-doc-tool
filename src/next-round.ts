@@ -245,7 +245,7 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
   const toPlace = current.filter(({ sources }) => sources.some(hasToBePlaced)).map((one) => headingParts(one)[0]);
   const newComments = record.comments ? findNewComments(found) : found.placed.length === 0 ? [] : undefined;
   const warnings = [
-    ...(restored.size ? [] : wrongFileWarnings(compared.map(({ change }) => change), deleted.length, record.round)),
+    ...wrongFileWarnings(compared.map(({ change }) => change), deleted.length, record.round, restored.size),
     ...(toPlace.length > 0 ? [`The BTL of these footnotes changed or may mean another source now, so someone has to move their earlier sourcing to the right source: ${toPlace.join(", ")}.`] : []),
     ...(newComments ? [] : [`The tool can't tell which article comments are new, because the round ${record.round} sub doc doesn't say which ones it had. Look at all of them.`]),
   ];
@@ -306,8 +306,10 @@ function idsAfter({ footnotes }: SubDocRecord): { footnote: () => string; source
   return { footnote: () => footnoteId(++lastFootnote), source: () => sourceId(++lastSource) };
 }
 
-function wrongFileWarnings(changes: Change[], deletedCount: number, previousRound: number): string[] {
+function wrongFileWarnings(changes: Change[], deletedCount: number, previousRound: number, restored: number): string[] {
+  if (restored === changes.length) return [];
   if (changes.every(({ label }) => label === "New") && deletedCount > 0) {
+    if (restored) return [`No footnote in this draft matches an active footnote in round ${previousRound}. Check that both files are for the same article.`];
     return [`No footnote in this draft matches one in the round ${previousRound} sub doc. Check that both files are for the same article.`];
   }
   if (changes.every(({ label }) => label === "Unchanged") && deletedCount === 0) {
