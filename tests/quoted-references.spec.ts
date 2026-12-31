@@ -54,3 +54,55 @@ test("references outside a quotation still require new sign-offs when their targ
   });
 });
 
+const quotationCases = [
+  {
+    name: "an abbreviated year before a quotation",
+    btl: "Under the '90s rule, see supra note 1. The report calls it 'final.'",
+    linked: "Under the '90s rule, see supra [note 1 → FN 1]. The report calls it 'final.'",
+    label: "Changed",
+  },
+  {
+    name: "curly possessive apostrophes within single quotes",
+    btl: "Oil Act § 7 (‘The lamps’ clocks are described supra note 1.’).",
+    label: "Unchanged",
+  },
+  {
+    name: "straight possessive apostrophes within single quotes",
+    btl: "Oil Act § 7 ('The lamps' clocks are described supra note 1.').",
+    label: "Unchanged",
+  },
+  {
+    name: "a straight quote immediately after a colon",
+    btl: "Oil Act § 7 (quoting:'See supra note 1.').",
+    label: "Unchanged",
+  },
+  {
+    name: "an English double quotation inside a low-high double quotation",
+    btl: "Oil Act § 7 (quoting „The guide says “lamps” are described supra note 1.“).",
+    label: "Unchanged",
+  },
+  {
+    name: "an abbreviated reference inside single quotes",
+    btl: "Oil Act § 7 (‘Consult fn. 1 for details.’).",
+    label: "Unchanged",
+  },
+  {
+    name: "separate single quotations before and after a genuine reference",
+    btl: "Oil Act § 7 ('Lamps'); see supra note 1 (using the word 'wicks').",
+    linked: "Oil Act § 7 ('Lamps'); see supra [note 1 → FN 1] (using the word 'wicks').",
+    label: "Changed",
+  },
+];
+
+for (const { name, btl, linked, label } of quotationCases) {
+  test(`footnote links and rechecks with ${name}`, () => {
+    const before = draftWith(btl);
+    const { subDoc } = createSubDoc({ draft: before });
+    expect.soft(readBack(subDoc, { showLinks: true })[1]!.fields.BTL).toEqual([linked ?? btl]);
+    const after = draftWith(btl, 6);
+    const compared = compare(readDraft(before).footnotes, readDraft(after).footnotes, 1).footnotes[1]!;
+    expect(compared.change.label).toBe(label);
+    expect(compared.needsNewSignOffs.some(Boolean)).toBe(label === "Changed");
+  });
+}
+

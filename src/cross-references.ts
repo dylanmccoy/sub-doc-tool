@@ -28,8 +28,30 @@ const AFTER_MORE = String.raw`(?=$|[.,;:?!)\]”"’'\u2010-\u2015-]|\s+(?:[(\[&
 const AFTER_LIST_END = String.raw`(?=$|[.,;:?!)\]”"’'\u2010-\u2015-]|\s+(?:[(\[&\u2014]|passim\b|(?:and|or|to|through|at|for|with|in|on)\s))`;
 const ONE_MORE = new RegExp(String.raw`,\s*(\d+)${END}${AFTER_MORE}`, "uy");
 const ONE_MORE_LAST = new RegExp(String.raw`(?:,\s*|(?=\s+(?:and|or|&)\s))(\s*(?:and|or|&)\s+)(\d+)${END}${AFTER_LIST_END}`, "uy");
+const QUOTE_START = String.raw`(?<![^\s([{:—–«„“‘])`;
+
+function singleQuotation(open: string, close: string): string {
+  const word = String.raw`[\p{L}\p{N}]`;
+  const withinWord = `(?<=${word})${close}(?=${word})`;
+  const content = `(?:[^${open}${close}]|${withinWord})*`;
+  const end = `${close}(?!${word})`;
+  // Prefer a clear closing mark after a possible plural possessive, as in ‘The lamps’ clocks’.
+  const possessive = String.raw`(?<=[sS])${close}(?=\s+\p{Ll})`;
+  return String.raw`${QUOTE_START}${open}(?=\S)(?!\d{2}s\b)${content}(?:(?:${possessive}${content})*(?!${possessive})${end}|${end})`;
+}
+
 /** A quotation refers to the footnotes of what it quotes. */
-const QUOTATION = /“[^”]*”|„[^“]*“|«[^»]*»|‘(?:[^’]|’(?=[\p{L}\p{N}]))*’(?![\p{L}\p{N}])|(?<![^\s([—–])(?:"(?=\S)[^"]*"|'(?=\S)(?:[^']|'(?=[\p{L}\p{N}]))*'(?![\p{L}\p{N}]))/gu;
+const QUOTATION = new RegExp(
+  [
+    String.raw`„(?:[^“]|${QUOTE_START}“(?=[\p{L}\p{N}])[^”]*”)*“`,
+    `“[^”]*”`,
+    `«[^»]*»`,
+    String.raw`${QUOTE_START}"(?=\S)[^"]*"`,
+    singleQuotation("‘", "’"),
+    singleQuotation("'", "'"),
+  ].join("|"),
+  "gu",
+);
 
 function matchesOutsideQuotations(text: string, ...patterns: RegExp[]): RegExpExecArray[] {
   const quotations = Array.from(text.matchAll(QUOTATION), ({ index, 0: quotation }) => ({ start: index, end: index + quotation.length }));
