@@ -695,9 +695,8 @@ class BodyReader {
     const named = new Set(this.namedIn(sourceId));
     if (written.length === 0 || !signOffs.some(isDone) || signOffs.some((one) => named.has(keyOf(one)))) return false;
     const movable = this.finishedForOldParts(sourceId);
-    const ownWritten = this.writtenIn(sourceId);
     const ownDoneCounts = new Map<string, number>();
-    for (const one of ownWritten) if (isDone(one)) ownDoneCounts.set(keyOf(one), (ownDoneCounts.get(keyOf(one)) ?? 0) + 1);
+    for (const one of written) if (isDone(one)) ownDoneCounts.set(keyOf(one), (ownDoneCounts.get(keyOf(one)) ?? 0) + 1);
     const others = this.record.footnotes.flatMap(({ sources, added }) => [...sources.filter(({ id }) => id !== sourceId).map(({ id }) => this.writtenIn(id)), added?.signOffs ?? [], added?.belowOldParts ?? []]);
     const isSameJob = (a: SignOff) => (b: SignOff) => a.round === b.round && a.job === b.job;
     /** Someone filled in a line, took it over or corrected it. A finished one doesn't turn into one that is somewhere else. */

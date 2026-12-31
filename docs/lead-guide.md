@@ -22,8 +22,8 @@ A one-page guide for creating Round 1 and updating later rounds of a law review 
 2. Choose **The next round, from the current sub doc and a new draft**.
 3. Select the **Current sub doc (.docx)** and the new **Article draft (.docx)**. People, custom fields, and settings are carried over automatically.
 4. **Check any warnings:** If the current sub doc looks damaged (missing rows, deleted sign-offs, missing screenshots, or a missing hidden record), the page lists the issues and lets you **Cancel** or **Create it anyway**. Damage never drops sourcing silently.
-5. *(Optional)* Open **Review Unsure entries** to compare each unclear pair side by side:
-   - **Same footnote** keeps the earlier sourcing and compares the two versions normally.
+5. *(Optional)* Open **Review … Unsure entry/entries (optional)** to compare each unclear pair side by side:
+   - **Same footnote** keeps the earlier sourcing and compares the two drafts normally.
    - **New footnote** starts a fresh entry and keeps the old entry under **Deleted footnotes**.
    - **Leave Unsure** keeps the old sourcing in the entry for someone to verify in Word.
    - **Skip all and create** clears choices and leaves every unclear pair **Unsure**.
@@ -31,7 +31,7 @@ A one-page guide for creating Round 1 and updating later rounds of a law review 
 6. *(Optional)* Use **Assign CC and QC** to batch-assign open sign-offs. Rows with an earlier unfinished dated sign-off must be selected individually.
 7. Click **Create sub doc**. Keep the previous sub doc as a backup, and remind the team to check:
    - **Needs attention this round** in the index (a snapshot taken when the round was created; it does not update as people sign off). Unassigned work is listed first.
-   - **New article comments** in the index (comments are refreshed from the new draft each round; sub doc comments and replies are kept with their entry).
+   - **New article comments** in the index (article comments are refreshed from the new draft each round; sub doc comments and replies are kept with their entry).
    - Any rows marked **"Someone has to place this."** and the **Deleted footnotes** section at the end.
 
 ## What each label means

@@ -194,7 +194,6 @@ export function makeFullLengthThreeRounds(pair: KnownAnswerPair): FullLengthThre
   };
 
   // Round 3 comments: keep Round 2 thread (comment 1 + reply 3) and add reply 5; drop comment 4; add new comment 6.
-  const r2Doc = parse(strFromU8(unzipSync(pair.round2)["word/document.xml"]!));
   const r2KeptComment = pair.key.round2.comments.find((c) => !c.replyTo && c.resolved)!;
   const r2ReplyComment = pair.key.round2.comments.find((c) => c.replyTo === r2KeptComment.durableId)!;
   const keptNote = notes[r2KeptComment.footnotes[0]! - 1]!;
@@ -258,7 +257,6 @@ export function makeFullLengthThreeRounds(pair: KnownAnswerPair): FullLengthThre
     const range = make(documentXml, `<w:x>${commentEnd(comment.id)}</w:x>`);
     childrenOf(range).reverse().forEach((el) => insertAfter(el, answered?.parentNode ?? note.mark));
   }
-  void r2Doc;
 
   // Added footnotes (plain and tracked).
   for (const tracked of [false, true]) {

@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { expect, test } from "@playwright/test";
 import { checkSettings, createSubDoc } from "../src/create-sub-doc";
-import { readSubDoc } from "../src/sub-doc-reader";
+import { mentionedFootnotes } from "../src/cross-references";
+import { readSubDoc, type SubDocRow } from "../src/sub-doc-reader";
+import { isDone } from "../src/sign-offs";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
 import type { AnswerKey } from "./known-answer/answer-key";
 import { findLocalArticle, makeFullLengthPair } from "./known-answer/full-length";
@@ -28,15 +30,6 @@ function workInSubDoc(
   const pngIds: Record<string, { type: string; target: string; contents: Uint8Array; contentType: string }> = {};
   const addedNotes: string[] = [];
   const addedSignOffs: { name: string; job: "CC" | "QC"; date: string; round: string }[] = [];
-  const record = readSubDoc(subDoc).record;
-  const rowsToSign = new Set<string>();
-  for (const fnEntry of record.footnotes) {
-    if (fnEntry.change?.label === "Deleted") continue;
-    for (const source of fnEntry.sources) {
-      if (source.oldPart) continue;
-      rowsToSign.add(source.id);
-    }
-  }
   let rowIdx = 0;
   const edited = editEntries(subDoc, (xml) =>
     xml.replace(ROW, (row) => {
@@ -98,85 +91,178 @@ function workInSubDoc(
   return { subDoc: addFiles(edited, pngIds), addedNotes, addedSignOffs, rowCount: rowIdx, pngCount: Object.keys(pngIds).length };
 }
 
-/** Checks that every round's finished sign-off stayed untouched, on the same source ID, and never duplicated to another source. */
-function expectSignOffsIntact(
-  before: Uint8Array,
-  after: Uint8Array,
-  label: string,
-) {
-  const beforeRec = readSubDoc(before).record;
-  const afterRec = readSubDoc(after).record;
-  const afterBySourceId = new Map(
-    afterRec.footnotes.flatMap((fn) => fn.sources.map((s) => [s.id, s] as const)),
-  );
-  const doneOccurrences = new Map<string, string[]>();
-  const signKey = (s: { round: string; job: string; name: string; date: string }) => `${s.round}|${s.job}|${s.name}|${s.date}`;
-  for (const fn of afterRec.footnotes) {
+const signKey = (s: { round: string; job: string; name: string; date: string }) => `${s.round}|${s.job}|${s.name}|${s.date}`;
+
+/** Maps each source ID to its own rendered row (excluding copies). */
+function ownRowsBySourceId(rows: SubDocRow[]): Map<string, SubDocRow> {
+  const map = new Map<string, SubDocRow>();
+  for (const row of rows) {
+    const own = row.markers.filter((m) => !m.isCopy);
+    if (own.length === 1) map.set(own[0]!.sourceId, row);
+  }
+  return map;
+}
+
+/**
+ * Checks that every finished sign-off in the rendered rows before the round stayed intact on the exact
+ * same source's rendered row after the round, and is never duplicated anywhere in rows or the hidden record.
+ */
+function expectSignOffsIntact(before: Uint8Array, after: Uint8Array, label: string): number {
+  const beforeRows = ownRowsBySourceId(readSubDoc(before).rows);
+  const afterRead = readSubDoc(after);
+  const afterRows = ownRowsBySourceId(afterRead.rows);
+  const rowOccurrences = new Map<string, string[]>();
+  for (const row of afterRead.rows) {
+    const owner = row.markers.filter((m) => !m.isCopy).map((m) => m.sourceId).join(",") || "unmarked";
+    for (const s of row.signOffs) {
+      if (!isDone(s)) continue;
+      const key = signKey(s);
+      rowOccurrences.set(key, [...(rowOccurrences.get(key) ?? []), owner]);
+    }
+  }
+  const recordOccurrences = new Map<string, string[]>();
+  for (const fn of afterRead.record.footnotes) {
     for (const source of fn.sources) {
       for (const s of source.signOffs ?? []) {
-        if (!s.name || !s.date || !/^[A-Z][a-z]{2} \d+, \d{4}$/.test(s.date)) continue;
+        if (!isDone(s)) continue;
         const key = signKey(s);
-        doneOccurrences.set(key, [...(doneOccurrences.get(key) ?? []), source.id]);
+        recordOccurrences.set(key, [...(recordOccurrences.get(key) ?? []), source.id]);
       }
     }
-    for (const s of fn.added?.signOffs ?? []) {
-      if (!s.name || !s.date || !/^[A-Z][a-z]{2} \d+, \d{4}$/.test(s.date)) continue;
+    for (const [bucket, list] of [
+      ["added", fn.added?.signOffs ?? []],
+      ["belowOldParts", fn.added?.belowOldParts ?? []],
+      ["notCounted", (fn.added?.notCounted ?? []).flat()],
+    ] as const) {
+      for (const s of list) {
+        if (!isDone(s)) continue;
+        const key = signKey(s);
+        recordOccurrences.set(key, [...(recordOccurrences.get(key) ?? []), `${fn.id}:${bucket}`]);
+      }
+    }
+  }
+  let checked = 0;
+  for (const [sourceId, beforeRow] of beforeRows) {
+    const doneBefore = beforeRow.signOffs.filter(isDone);
+    if (doneBefore.length === 0) continue;
+    const afterRow = afterRows.get(sourceId);
+    expect(afterRow, `${label}: rendered row for ${sourceId} missing`).toBeDefined();
+    for (const s of doneBefore) {
+      checked++;
       const key = signKey(s);
-      doneOccurrences.set(key, [...(doneOccurrences.get(key) ?? []), `${fn.id}:added`]);
+      const found = afterRow!.signOffs.filter((one) => signKey(one) === key);
+      expect(found, `${label}: sign-off ${key} on ${sourceId}`).toHaveLength(1);
+      expect(rowOccurrences.get(key), `${label}: rendered sign-off ${key} only on ${sourceId}`).toEqual([sourceId]);
+      expect(recordOccurrences.get(key), `${label}: record sign-off ${key} only on ${sourceId}`).toEqual([sourceId]);
     }
   }
-  for (const fn of beforeRec.footnotes) {
-    for (const source of fn.sources) {
-      if (source.oldPart) continue;
-      const doneBefore = (source.signOffs ?? []).filter((s) => s.name && s.date && /^[A-Z][a-z]{2} \d+, \d{4}$/.test(s.date));
-      if (doneBefore.length === 0) continue;
-      const matched = afterBySourceId.get(source.id);
-      expect(matched, `${label}: source ${source.id} missing after next round`).toBeDefined();
-      for (const s of doneBefore) {
-        const found = (matched!.signOffs ?? []).filter(
-          (one) => one.round === s.round && one.job === s.job && one.name === s.name && one.date === s.date,
-        );
-        expect(found, `${label}: sign-off ${s.round} ${s.job} ${s.name} on ${source.id}`).toHaveLength(1);
-        expect(doneOccurrences.get(signKey(s)), `${label}: sign-off ${signKey(s)} only on ${source.id}`).toEqual([source.id]);
-      }
+  expect(checked, `${label}: checked finished sign-offs`).toBeGreaterThan(0);
+  return checked;
+}
+
+/** Checks that every note typed in a rendered row stays attached to the exact same source ID after the next round. */
+function expectNotesStayWithSources(before: Uint8Array, after: Uint8Array, label: string): number {
+  const beforeRows = ownRowsBySourceId(readSubDoc(before).rows);
+  const afterRows = ownRowsBySourceId(readSubDoc(after).rows);
+  let checked = 0;
+  for (const [sourceId, beforeRow] of beforeRows) {
+    const lines = beforeRow.notes.split("\n").map((line) => line.trim()).filter(Boolean);
+    if (lines.length === 0) continue;
+    const afterRow = afterRows.get(sourceId);
+    expect(afterRow, `${label}: rendered row for ${sourceId} missing for notes`).toBeDefined();
+    const afterLines = afterRow!.notes.split("\n").map((line) => line.trim()).filter(Boolean);
+    for (const line of lines) {
+      checked++;
+      expect(afterLines, `${label}: note ${line} stayed on ${sourceId}`).toContain(line);
     }
+  }
+  expect(checked, `${label}: checked notes`).toBeGreaterThan(0);
+  return checked;
+}
+
+/** Checks that every screenshot in a rendered row stays attached to the exact same source ID after the next round. */
+function expectScreenshotsStayWithSources(before: Uint8Array, after: Uint8Array, label: string): number {
+  const beforeRows = ownRowsBySourceId(readSubDoc(before).rows);
+  const afterRows = ownRowsBySourceId(readSubDoc(after).rows);
+  let checked = 0;
+  for (const [sourceId, beforeRow] of beforeRows) {
+    if (beforeRow.screenshots.length === 0) continue;
+    const afterRow = afterRows.get(sourceId);
+    expect(afterRow, `${label}: rendered row for ${sourceId} missing for screenshots`).toBeDefined();
+    const afterPrints = afterRow!.screenshots.map((shot) => shot.fingerprint);
+    for (const shot of beforeRow.screenshots) {
+      checked++;
+      expect(afterPrints, `${label}: screenshot stayed on ${sourceId}`).toContain(shot.fingerprint);
+    }
+  }
+  expect(checked, `${label}: checked screenshots`).toBeGreaterThan(0);
+  return checked;
+}
+
+/** Checks that article comments match author, text, date, resolved status, entry placement, and reply threading. */
+function expectCommentsExact(
+  subDoc: Uint8Array,
+  expected: { author: string; date: string; text: string; resolved: boolean; replyTo?: string; durableId: string; footnotes: number[] }[],
+  label: string,
+) {
+  const shown = readShownComments(subDoc);
+  expect(shown, `${label}: comment count`).toHaveLength(expected.length);
+  const byDurable = new Map(expected.map((c) => [c.durableId, c]));
+  for (const one of expected) {
+    const parentText = one.replyTo ? byDurable.get(one.replyTo)?.text : undefined;
+    const hits = shown.filter(
+      (c) =>
+        c.author === one.author &&
+        c.text.join("\n") === one.text &&
+        c.resolved === one.resolved &&
+        (c.dateUtc === one.date || c.date === one.date) &&
+        c.entry === `FN ${one.footnotes[0]}` &&
+        c.replyTo === parentText,
+    );
+    expect(hits, `${label}: comment by ${one.author} at FN ${one.footnotes[0]}`).toHaveLength(1);
   }
 }
 
-/** Checks that every note stays attached to its original source ID across rounds. */
-function expectNotesStayWithSources(before: Uint8Array, after: Uint8Array, label: string) {
-  const beforeRec = readSubDoc(before).record;
-  const afterRec = readSubDoc(after).record;
-  const afterSources = new Map(afterRec.footnotes.flatMap((fn) => fn.sources.map((s) => [s.id, s] as const)));
-  for (const fn of beforeRec.footnotes) {
-    for (const source of fn.sources) {
-      const notes = source.notes ?? [];
-      if (notes.length === 0) continue;
-      const target = afterSources.get(source.id);
-      expect(target, `${label}: source ${source.id} missing for notes`).toBeDefined();
-      for (const note of notes) {
-        expect(target!.notes ?? [], `${label}: note ${note} stayed on ${source.id}`).toContain(note);
+/**
+ * Checks that every matched source row kept the answer key's exact previous source ID (never matching
+ * another source's ID), and that every unchanged source kept its exact previous ID.
+ */
+function expectSourceIdsMatch(
+  beforeRec: ReturnType<typeof readSubDoc>["record"],
+  afterLiveEntry: ReturnType<typeof readSubDoc>["record"]["footnotes"][number],
+  answer: { number: number; sources: { text: string; previous?: { footnote: number; source: number }; needsNewSignOffs: boolean }[] },
+  label: string,
+) {
+  const beforeAllIds = new Set(beforeRec.footnotes.flatMap((f) => f.sources.map((s) => s.id)));
+  const beforeByNumber = new Map(beforeRec.footnotes.filter((f) => f.change?.label !== "Deleted").map((f) => [f.number, f]));
+  const currentSources = afterLiveEntry.sources.filter(({ oldPart }) => !oldPart);
+  const keyEnds: number[] = [];
+  let acc = 0;
+  for (const ks of answer.sources) {
+    acc += ks.text.length + (keyEnds.length > 0 ? 1 : 0);
+    keyEnds.push(acc);
+  }
+  let start = 0;
+  currentSources.forEach((source, si) => {
+    const end = start + source.text.length;
+    const covered = answer.sources.filter((_, ki) => {
+      const ksStart = ki === 0 ? 0 : keyEnds[ki - 1]! + 1;
+      return ksStart < end && start < keyEnds[ki]!;
+    });
+    start = end;
+    const prevPlaces = covered.flatMap((c) => (c.previous ? [c.previous] : []));
+    const allUnchanged = covered.every((c) => !c.needsNewSignOffs);
+    if (prevPlaces.length === 1 && covered.length === 1) {
+      const prevFn = beforeByNumber.get(prevPlaces[0]!.footnote);
+      const prevCurrent = prevFn?.sources.filter(({ oldPart }) => !oldPart) ?? [];
+      const expectedId = prevCurrent[prevPlaces[0]!.source - 1]?.id;
+      if (!expectedId) return;
+      // An unchanged source must keep its exact old ID; a changed source may cautiously get a fresh ID, never another old ID.
+      if (allUnchanged || beforeAllIds.has(source.id)) {
+        expect(source.id, `${label} FN ${answer.number} source ${si + 1} ID`).toBe(expectedId);
       }
     }
-  }
-}
-
-/** Checks that every screenshot fingerprint stays attached to its original source ID across rounds. */
-function expectScreenshotsStayWithSources(before: Uint8Array, after: Uint8Array, label: string) {
-  const beforeRec = readSubDoc(before).record;
-  const afterRec = readSubDoc(after).record;
-  const afterSources = new Map(afterRec.footnotes.flatMap((fn) => fn.sources.map((s) => [s.id, s] as const)));
-  for (const fn of beforeRec.footnotes) {
-    for (const source of fn.sources) {
-      const shots = source.screenshots ?? [];
-      if (shots.length === 0) continue;
-      const target = afterSources.get(source.id);
-      expect(target, `${label}: source ${source.id} missing for screenshots`).toBeDefined();
-      for (const shot of shots) {
-        expect(target!.screenshots ?? [], `${label}: screenshot stayed on ${source.id}`).toContain(shot);
-      }
-    }
-  }
+  });
 }
 
 test("the invented article runs cleanly across three rounds with sourcing, sign-offs, and comments intact", () => {
@@ -228,18 +314,25 @@ test("the invented article runs cleanly across three rounds with sourcing, sign-
   expect(r3Pics.length).toBe(r2WorkPics.length);
   for (const pic of r2WorkPics) expect(r3Pics.some((p) => p.hash === pic.hash)).toBe(true);
   const r2ReturnedSrc = readSubDoc(r2.subDoc).record.footnotes.find((f) => f.number === 5 && f.change?.label === "Deleted")!.sources[0]!;
+  const r2ReturnedRow = ownRowsBySourceId(readSubDoc(r2.subDoc).rows).get(r2ReturnedSrc.id)!;
   expectSignOffsIntact(r2Work.subDoc, r3.subDoc, "Invented R2->R3");
   expectNotesStayWithSources(r1Work.subDoc, r2.subDoc, "Invented R1->R2");
   expectNotesStayWithSources(r2Work.subDoc, r3.subDoc, "Invented R2->R3");
   expectScreenshotsStayWithSources(r1Work.subDoc, r2.subDoc, "Invented R1->R2");
   expectScreenshotsStayWithSources(r2Work.subDoc, r3.subDoc, "Invented R2->R3");
-  const r3Returned = readSubDoc(r3.subDoc).record.footnotes.find((f) => f.number === 1 && f.change?.label !== "Deleted");
+  const r3Read = readSubDoc(r3.subDoc);
+  const r3Returned = r3Read.record.footnotes.find((f) => f.number === 1 && f.change?.label !== "Deleted");
   expect(r3Returned?.change?.label).toBe("New");
   expect(r3Returned?.change?.reason ?? "").toMatch(/returned/i);
-  expect(r3Returned?.sources[0]?.id).toBe(r2ReturnedSrc.id);
-  expect(r3Returned?.sources[0]?.notes).toEqual(r2ReturnedSrc.notes);
-  expect(r3Returned?.sources[0]?.screenshots).toEqual(r2ReturnedSrc.screenshots);
-  expect(r3Returned?.sources[0]?.signOffs?.some((s) => s.round === "1" && s.date === "Oct 6, 2026")).toBe(true);
+  const r3ReturnedRow = ownRowsBySourceId(r3Read.rows).get(r2ReturnedSrc.id)!;
+  expect(r3ReturnedRow, "returned footnote rendered row").toBeDefined();
+  expect(r3ReturnedRow.notes).toBe(r2ReturnedRow.notes);
+  expect(r3ReturnedRow.notes).not.toBe("");
+  expect(r3ReturnedRow.screenshots.map((s) => s.fingerprint)).toEqual(r2ReturnedRow.screenshots.map((s) => s.fingerprint));
+  expect(r3ReturnedRow.screenshots.length).toBeGreaterThan(0);
+  expect(r3ReturnedRow.signOffs.some((s) => s.round === "1" && s.job === "CC" && s.date === "Oct 6, 2026")).toBe(true);
+  expect(r3ReturnedRow.signOffs.some((s) => s.round === "3" && s.job === "CC" && !isDone(s))).toBe(true);
+  expect(r3ReturnedRow.signOffs.some((s) => s.round === "3" && s.job === "QC" && !isDone(s))).toBe(true);
 });
 
 test.describe("the full-length 210-footnote article across three rounds", () => {
@@ -288,22 +381,32 @@ test.describe("the full-length 210-footnote article across three rounds", () => 
     expect(r2Live).toHaveLength(rounds.key.round2.footnotes.length);
 
     // Round 2 FN 94 had a source removed; footnotes referencing Note 94 are cautiously labeled Changed.
-    const r2ChangedRefFns = new Set([104, 174]);
+    const r2RefTargets = new Map<number, number[]>([[104, [94]], [174, [94]]]);
+    const r1Rec = readSubDoc(r1Work.subDoc).record;
     rounds.key.round2.footnotes.forEach((answer, i) => {
       const entry = r2Live[i]!;
       const ch = entry.change!;
       const prevs = ch.previousNumbers ?? (ch.previousNumber !== undefined ? [ch.previousNumber] : []);
       if (ch.label === "Unsure") {
         expect(answer.orUnsure, `R2 FN ${answer.number} unexpectedly Unsure: ${answer.change}`).toBeDefined();
+        expect(prevs, `R2 FN ${answer.number} Unsure previous`).toEqual(answer.orUnsure!.previous);
       } else {
         expect(prevs, `R2 FN ${answer.number} previous match`).toEqual(answer.previous);
-        if (!r2ChangedRefFns.has(answer.number)) {
+        if (!r2RefTargets.has(answer.number)) {
           expect(ch.label, `R2 FN ${answer.number} label (${answer.change})`).toBe(answer.label);
         } else {
           expect(ch.label, `R2 FN ${answer.number} cautious label`).toBe("Changed");
+          expect(ch.reason ?? "", `R2 FN ${answer.number} cautious ref reason`).toMatch(/may be (?:a )?different footnotes? now/);
+        }
+        if (answer.splitFrom !== undefined) {
+          expect(ch.reason ?? "", `R2 FN ${answer.number} splitFrom`).toContain(`old FN ${answer.splitFrom}`);
+        }
+        if (answer.sources.length === entry.sources.filter(({ oldPart }) => !oldPart).length) {
+          expectSourceIdsMatch(r1Rec, entry, answer, "R2");
         }
       }
-      // Every required new sign-off is requested; exact match except the cautious cross-ref rows.
+      // Every required new sign-off is requested; exact match including cautious cross-ref sources.
+      const affectedRefs = r2RefTargets.get(answer.number);
       const currentSources = entry.sources.filter(({ oldPart }) => !oldPart);
       const keyEnds: number[] = [];
       let acc = 0;
@@ -319,14 +422,19 @@ test.describe("the full-length 210-footnote article across three rounds", () => 
           return ksStart < end && start < keyEnds[ki]!;
         });
         start = end;
-        const expected = covered.some((one) => one.needsNewSignOffs);
+        const citesChanged = affectedRefs !== undefined && mentionedFootnotes(source.text).some((n) => affectedRefs.includes(n));
+        const expected = covered.some((one) => one.needsNewSignOffs) || citesChanged;
         const actual = source.signOffs === undefined || source.signOffs.some((one) => one.round === "2");
         if (expected) expect(actual, `R2 FN ${answer.number} source ${si + 1} missing sign-off`).toBe(true);
-        else if (!r2ChangedRefFns.has(answer.number) && !answer.orUnsure) {
+        else if (!answer.orUnsure) {
           expect(actual, `R2 FN ${answer.number} source ${si + 1} unexpected sign-off`).toBe(false);
         }
       });
     });
+    expect(
+      r2Read.record.footnotes.filter(({ change }) => change?.label === "Deleted").map((f) => f.number).sort((a, b) => a - b),
+      "R2 deleted footnotes",
+    ).toEqual(rounds.key.deleted.map((d) => d.number).sort((a, b) => a - b));
 
     // Round 2 screenshots, notes, sign-offs, and comments.
     const r2Pics = readPictures(r2.subDoc);
@@ -339,14 +447,7 @@ test.describe("the full-length 210-footnote article across three rounds", () => 
     expectSignOffsIntact(r1Work.subDoc, r2.subDoc, "Full R1->R2");
     expectNotesStayWithSources(r1Work.subDoc, r2.subDoc, "Full R1->R2");
     expectScreenshotsStayWithSources(r1Work.subDoc, r2.subDoc, "Full R1->R2");
-    const r2Comments = readShownComments(r2.subDoc);
-    expect(r2Comments).toHaveLength(rounds.key.round2.comments.length);
-    for (const expected of rounds.key.round2.comments) {
-      const hits = r2Comments.filter(
-        (c) => c.author === expected.author && c.text.join("\n") === expected.text && c.resolved === expected.resolved,
-      );
-      expect(hits, `R2 comment by ${expected.author}`).toHaveLength(1);
-    }
+    expectCommentsExact(r2.subDoc, rounds.key.round2.comments, "R2");
 
     // Work in Round 2 sub doc before Round 3.
     const r2Work = workInSubDoc(r2.subDoc, 2, {
@@ -373,8 +474,9 @@ test.describe("the full-length 210-footnote article across three rounds", () => 
     expect(r3Live).toHaveLength(rounds.round3Key.footnotes.length);
 
     // Compare Round 3 matches, labels, and sign-off requests (pin exact cautious ref-change set as in Round 2).
-    const r3ChangedRefFns = new Set([125]);
+    const r3RefTargets = new Map<number, number[]>([[125, [56, 23, 82, 74, 98]]]);
     const r3ChangedByRef = new Set<number>();
+    const r2WorkRec = readSubDoc(r2Work.subDoc).record;
     rounds.round3Key.footnotes.forEach((answer, i) => {
       const entry = r3Live[i]!;
       const ch = entry.change!;
@@ -391,13 +493,20 @@ test.describe("the full-length 210-footnote article across three rounds", () => 
       }
       expect(prevs, `R3 FN ${answer.number} previous match (${answer.change})`).toEqual(answer.previous);
       expect(ch.label, `R3 FN ${answer.number} label (${answer.change}; reason=${ch.reason})`).toBe(answer.label);
+      if (answer.splitFrom !== undefined) {
+        expect(ch.reason ?? "", `R3 FN ${answer.number} splitFrom`).toContain(`old FN ${answer.splitFrom}`);
+      }
+      if (answer.sources.length === entry.sources.filter(({ oldPart }) => !oldPart).length) {
+        expectSourceIdsMatch(r2WorkRec, entry, answer, "R3");
+      }
     });
-    expect(r3ChangedByRef).toEqual(r3ChangedRefFns);
+    expect(r3ChangedByRef).toEqual(new Set(r3RefTargets.keys()));
 
-    // Every required new sign-off in Round 3 is requested; exact match except cautious cross-ref rows.
+    // Every required new sign-off in Round 3 is requested; exact match including cautious cross-ref sources.
     rounds.round3Key.footnotes.forEach((answer, i) => {
       if (answer.returnedFromRound1 !== undefined) return;
       const entry = r3Live[i]!;
+      const affectedRefs = r3RefTargets.get(answer.number);
       const currentSources = entry.sources.filter(({ oldPart }) => !oldPart);
       const keyEnds: number[] = [];
       let acc = 0;
@@ -413,12 +522,11 @@ test.describe("the full-length 210-footnote article across three rounds", () => 
           return ksStart < end && start < keyEnds[ki]!;
         });
         start = end;
-        const expected = covered.some((one) => one.needsNewSignOffs);
+        const citesChanged = affectedRefs !== undefined && mentionedFootnotes(source.text).some((n) => affectedRefs.includes(n));
+        const expected = covered.some((one) => one.needsNewSignOffs) || citesChanged;
         const actual = source.signOffs === undefined || source.signOffs.some((one) => one.round === "3");
         if (expected) expect(actual, `R3 FN ${answer.number} source ${si + 1} missing sign-off`).toBe(true);
-        else if (!r3ChangedByRef.has(answer.number)) {
-          expect(actual, `R3 FN ${answer.number} source ${si + 1} unexpected sign-off`).toBe(false);
-        }
+        else expect(actual, `R3 FN ${answer.number} source ${si + 1} unexpected sign-off`).toBe(false);
       });
     });
 
@@ -445,14 +553,7 @@ test.describe("the full-length 210-footnote article across three rounds", () => 
     expectSignOffsIntact(r2Work.subDoc, r3.subDoc, "Full R2->R3");
     expectNotesStayWithSources(r2Work.subDoc, r3.subDoc, "Full R2->R3");
     expectScreenshotsStayWithSources(r2Work.subDoc, r3.subDoc, "Full R2->R3");
-    const r3Comments = readShownComments(r3.subDoc);
-    expect(r3Comments).toHaveLength(rounds.round3Key.comments.length);
-    for (const expected of rounds.round3Key.comments) {
-      const hits = r3Comments.filter(
-        (c) => c.author === expected.author && c.text.join("\n") === expected.text && c.resolved === expected.resolved,
-      );
-      expect(hits, `R3 comment by ${expected.author}`).toHaveLength(1);
-    }
+    expectCommentsExact(r3.subDoc, rounds.round3Key.comments, "R3");
 
     console.log(
       `Timings (210-fn article): R1=${r1Ms.toFixed(0)}ms, check2=${check2Ms.toFixed(0)}ms, R2=${r2Ms.toFixed(0)}ms, check3=${check3Ms.toFixed(0)}ms, R3=${r3Ms.toFixed(0)}ms | pics R1=${r1Pics.length}, R2=${r2Pics.length}, R3=${r3Pics.length} | r3ChangedByRef=[${[...r3ChangedByRef]}] | returnedFromR1=${rounds.round3Key.returnedFromRound1}`,
