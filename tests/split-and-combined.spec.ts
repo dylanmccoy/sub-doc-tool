@@ -128,6 +128,92 @@ test("an unclear 2-source split marks the best guess Unsure and labels the other
   expect(readBack(separated.subDoc)[2]!.heading).toContain("Deleted");
 });
 
+test("a clear 3-source split stays Changed when a cross-reference points to a footnote matched as edited", () => {
+  const r1 = buildDraft({
+    body:
+      p(t("Oil became costly."), fn(1)) +
+      p(t("Lanterns were taxed heavily in coastal towns."), fn(2)) +
+      p(t("Harbor inspections happened every spring."), fn(3)),
+    footnotes: {
+      1: "Oil Report 4 (1800).",
+      2: "Lamp Act 10 (1801), citing Oil Report (n 1).",
+      3: "Patrol Log 10 (1842); Constable's Accounts, supra note 2, at 19; Night Watch Returns 6 (1843).",
+    },
+  });
+  const r2 = buildDraft({
+    body:
+      p(t("A new tax began."), fn(1)) +
+      p(t("Oil became costly."), fn(2)) +
+      p(t("Lanterns were taxed heavily in coastal towns."), fn(3)) +
+      p(t("Harbor inspections happened every spring."), fn(4), fn(5)),
+    footnotes: {
+      1: "Tax Notice 3 (1800).",
+      2: "Oil Report 4 (1800).",
+      3: "Lamp Act 10 (1801), citing Oil Report (n 2).",
+      4: "Patrol Log 10 (1842); Constable's Accounts, supra note 3, at 19.",
+      5: "Night Watch Returns 6 (1843).",
+    },
+  });
+  const { labels } = createSubDoc({ draft: r2, previousSubDoc: round1(r1) });
+  expect(labels.Unsure).toBeUndefined();
+  expect(labels.Changed).toBe(1);
+  expect(labels.Minor).toBe(1);
+  expect(labels.Renumbered).toBe(1);
+  expect(labels.New).toBe(2);
+});
+
+test("a 3-source split stays Unsure when a cross-reference points to a footnote whose source was replaced", () => {
+  const r1 = buildDraft({
+    body:
+      p(t("Lanterns were taxed heavily in coastal towns."), fn(1)) +
+      p(t("Harbor inspections happened every spring."), fn(2)),
+    footnotes: {
+      1: "Lamp Act 10 (1801).",
+      2: "Patrol Log 10 (1842); Constable's Accounts, supra note 1, at 19; Night Watch Returns 6 (1843).",
+    },
+  });
+  const r2 = buildDraft({
+    body:
+      p(t("A new tax began."), fn(1)) +
+      p(t("Lanterns were taxed heavily in coastal towns."), fn(2)) +
+      p(t("Harbor inspections happened every spring."), fn(3), fn(4)),
+    footnotes: {
+      1: "Tax Notice 3 (1800).",
+      2: "Harbor Charter 5 (1802).",
+      3: "Patrol Log 10 (1842); Constable's Accounts, supra note 2, at 19.",
+      4: "Night Watch Returns 6 (1843).",
+    },
+  });
+  const { labels } = createSubDoc({ draft: r2, previousSubDoc: round1(r1) });
+  expect(labels.Unsure).toBe(1);
+});
+
+test("a 3-source split stays Unsure when a cross-reference number was left stale after renumbering", () => {
+  const r1 = buildDraft({
+    body:
+      p(t("Lanterns were taxed heavily in coastal towns."), fn(1)) +
+      p(t("Harbor inspections happened every spring."), fn(2)),
+    footnotes: {
+      1: "Lamp Act 10 (1801).",
+      2: "Patrol Log 10 (1842); Constable's Accounts, supra note 1, at 19; Night Watch Returns 6 (1843).",
+    },
+  });
+  const r2 = buildDraft({
+    body:
+      p(t("A new tax began."), fn(1)) +
+      p(t("Lanterns were taxed heavily in coastal towns."), fn(2)) +
+      p(t("Harbor inspections happened every spring."), fn(3), fn(4)),
+    footnotes: {
+      1: "Tax Notice 3 (1800).",
+      2: "Lamp Act 10 (1801).",
+      3: "Patrol Log 10 (1842); Constable's Accounts, supra note 1, at 19.",
+      4: "Night Watch Returns 6 (1843).",
+    },
+  });
+  const { labels } = createSubDoc({ draft: r2, previousSubDoc: round1(r1) });
+  expect(labels.Unsure).toBe(1);
+});
+
 test("combining two footnotes on the same sentence carries both sources, marks where each came from, and survives a third round", () => {
   const r1 = buildDraft({
     body: p(t("Candle makers asked for the same rules."), fn(1), fn(2)),

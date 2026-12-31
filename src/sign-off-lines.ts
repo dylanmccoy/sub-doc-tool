@@ -47,15 +47,45 @@ const isOwn = ({ row, isExtra }: SignOffLine, own: SubDocRow | undefined) => row
  */
 export function findGoneSignOffs(lines: SignOffLine[], { footnotes, writtenIn, ownRow, entryOf }: Written): GoneSignOffs {
   const unclaimed = new Set(lines);
+  const rowsByKey = new Map<string, Set<SubDocRow | undefined>>();
+  const nonExtraRowsByKey = new Map<string, Set<SubDocRow>>();
+  const ownByRowAndKey = new Map<SubDocRow, Map<string, SignOffLine[]>>();
+  for (const line of lines) {
+    const key = keyOf(line.signOff);
+    let rows = rowsByKey.get(key);
+    if (!rows) rowsByKey.set(key, (rows = new Set()));
+    rows.add(line.row);
+    if (line.row && !line.isExtra) {
+      let nonExtra = nonExtraRowsByKey.get(key);
+      if (!nonExtra) nonExtraRowsByKey.set(key, (nonExtra = new Set()));
+      nonExtra.add(line.row);
+      let bucket = ownByRowAndKey.get(line.row);
+      if (!bucket) ownByRowAndKey.set(line.row, (bucket = new Map()));
+      let list = bucket.get(key);
+      if (!list) bucket.set(key, (list = []));
+      list.push(line);
+    }
+  }
   const claim = (isFor: (line: SignOffLine) => boolean): SignOffLine | undefined => {
     const line = [...unclaimed].find(isFor);
     if (line) unclaimed.delete(line);
     return line;
   };
+  const claimOwnExact = (row: SubDocRow, one: SignOff): SignOffLine | undefined => {
+    const list = ownByRowAndKey.get(row)?.get(keyOf(one));
+    if (!list) return undefined;
+    for (const line of list) {
+      if (unclaimed.has(line)) {
+        unclaimed.delete(line);
+        return line;
+      }
+    }
+    return undefined;
+  };
   const isIn = (footnoteId: string, { row }: SignOffLine) => row !== undefined && entryOf(row) === footnoteId;
   const sources = footnotes.flatMap((footnote) => footnote.sources.map((source) => ({ source, footnoteId: footnote.id, row: ownRow(source.id) })));
   const left = new Map<string, SignOff[]>();
-  for (const { source, row } of sources) if (row) left.set(source.id, writtenIn(source).filter((one) => !claim((line) => isOwn(line, row) && isSameLine(line.signOff, one))));
+  for (const { source, row } of sources) if (row) left.set(source.id, writtenIn(source).filter((one) => !claimOwnExact(row, one)));
 
   const isNamed = ({ name }: SignOff) => name !== "";
   const isBlank = ({ name }: SignOff) => name === "";
@@ -112,17 +142,24 @@ export function findGoneSignOffs(lines: SignOffLine[], { footnotes, writtenIn, o
   /** Someone filled in an unfinished line of a row, took it over, or corrected a finished one. The surest go first. */
   const claimChanged = (isAbout: (one: SignOff) => boolean) => {
     for (const { source, row } of sources) {
+      const ownLines = lines.filter((line) => isOwn(line, row));
       for (const isFor of [(a: SignOff, b: SignOff) => a.name === b.name, (a: SignOff) => a.name === "", (a: SignOff) => !isDone(a), (a: SignOff, b: SignOff) => a.date === b.date]) {
         const rest = left.get(source.id) ?? [];
         left.set(source.id, rest.filter((one) => {
           if (!isAbout(one)) return true;
-          const isElsewhere = ({ signOff }: SignOffLine) => lines.some((other) => other.row !== row && isSameLine(other.signOff, signOff));
+          const isElsewhere = ({ signOff }: SignOffLine) => {
+            const rows = rowsByKey.get(keyOf(signOff));
+            return rows !== undefined && (rows.size > 1 || !rows.has(row));
+          };
           // A finished line that is also in another row was pasted over this one. That is no correction.
-          const canBeIt = (line: SignOffLine) => isOwn(line, row) && isSameJob(line.signOff, one) && isFor(one, line.signOff) && !(isDone(one) && isElsewhere(line));
+          const canBeIt = (line: SignOffLine) => unclaimed.has(line) && isSameJob(line.signOff, one) && isFor(one, line.signOff) && !(isDone(one) && isElsewhere(line));
           // Someone can have placed or pasted another row's line next to it.
           const isNew = (line: SignOffLine) => canBeIt(line) && !wasFinished.has(keyOf(line.signOff));
-          const line = claim((other) => isNew(other) && !isElsewhere(other)) ?? claim(isNew) ?? claim(canBeIt);
-          if (line && !isDone(one)) finishedNow.add(line);
+          const line = ownLines.find((other) => isNew(other) && !isElsewhere(other)) ?? ownLines.find(isNew) ?? ownLines.find(canBeIt);
+          if (line) {
+            unclaimed.delete(line);
+            if (!isDone(one)) finishedNow.add(line);
+          }
           return !line;
         }));
       }
@@ -175,13 +212,51 @@ export function findGoneSignOffs(lines: SignOffLine[], { footnotes, writtenIn, o
     }
   }
 
-  const isInOtherRow = ({ signOff }: SignOffLine, row: SubDocRow | undefined) => lines.some((other) => other.row !== undefined && other.row !== row && !other.isExtra && isSameLine(other.signOff, signOff));
-  const wasDone = footnotes.flatMap(({ sources: all, added: more }) => [...all.map((source) => ({ id: source.id, signOffs: writtenIn(source) })), { id: "", signOffs: addedSignOffs({ added: more }) }]);
+  const isInOtherRow = ({ signOff }: SignOffLine, row: SubDocRow | undefined) => {
+    const rows = nonExtraRowsByKey.get(keyOf(signOff));
+    return rows !== undefined && (rows.size > 1 || (row === undefined ? rows.size > 0 : !rows.has(row)));
+  };
+  const doneSourcesByKey = new Map<string, Set<string>>();
+  for (const { sources: all, added: more } of footnotes) {
+    for (const source of all) {
+      for (const one of writtenIn(source)) {
+        const k = keyOf(one);
+        let ids = doneSourcesByKey.get(k);
+        if (!ids) doneSourcesByKey.set(k, (ids = new Set()));
+        ids.add(source.id);
+      }
+    }
+    for (const one of addedSignOffs({ added: more })) {
+      const k = keyOf(one);
+      let ids = doneSourcesByKey.get(k);
+      if (!ids) doneSourcesByKey.set(k, (ids = new Set()));
+      ids.add("");
+    }
+  }
+  const oldPartKeysByFootnote = new Map<string, Set<string>>();
+  for (const footnote of footnotes) {
+    const keys = new Set<string>();
+    for (const one of footnote.added?.belowOldParts ?? []) keys.add(keyOf(one));
+    for (const source of footnote.sources) if (oldParts.has(source.id)) for (const one of writtenIn(source)) keys.add(keyOf(one));
+    oldPartKeysByFootnote.set(footnote.id, keys);
+  }
   /** Nobody filled it in this round, if the same one was finished elsewhere before. */
-  const wasAnothers = (sourceId: string, { signOff }: SignOffLine) =>
-    wasDone.some(({ id, signOffs }) => id !== sourceId && signOffs.some((one) => isSameLine(one, signOff))) && !wasDone.some(({ id, signOffs }) => id === sourceId && signOffs.some((one) => isSameLine(one, signOff)));
-  const isForOldPart = (footnoteId: string, { signOff }: SignOffLine) => footnotes.some(({ id, added: more }) => id === footnoteId && more?.belowOldParts?.some((line) => isSameLine(line, signOff))) || sources.some((one) => one.footnoteId === footnoteId && oldParts.has(one.source.id) && writtenIn(one.source).some((line) => isSameLine(line, signOff)));
-  const pasted = sources.map(({ source, footnoteId, row }) => [source.id, lines.filter((line) => row && isOwn(line, row) && isDone(line.signOff) && !isForOldPart(footnoteId, line) && (wasAnothers(source.id, line) || (isInOtherRow(line, row) && unclaimed.has(line))))] as const);
+  const wasAnothers = (sourceId: string, { signOff }: SignOffLine) => {
+    const ids = doneSourcesByKey.get(keyOf(signOff));
+    return ids !== undefined && !ids.has(sourceId) && ids.size > 0;
+  };
+  const isForOldPart = (footnoteId: string, { signOff }: SignOffLine) => oldPartKeysByFootnote.get(footnoteId)?.has(keyOf(signOff)) ?? false;
+  const linesByOwnRow = new Map<SubDocRow, SignOffLine[]>();
+  for (const line of lines) {
+    if (!line.row || line.isExtra) continue;
+    let list = linesByOwnRow.get(line.row);
+    if (!list) linesByOwnRow.set(line.row, (list = []));
+    list.push(line);
+  }
+  const pasted = sources.map(({ source, footnoteId, row }) => [
+    source.id,
+    row ? (linesByOwnRow.get(row) ?? []).filter((line) => isDone(line.signOff) && !isForOldPart(footnoteId, line) && (wasAnothers(source.id, line) || (isInOtherRow(line, row) && unclaimed.has(line)))) : [],
+  ] as const);
 
   /** Whether a line that stands for nothing else can be this one, moved or changed. */
   const canBe = (one: SignOff, footnoteId: string) =>

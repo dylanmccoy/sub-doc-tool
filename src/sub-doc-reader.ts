@@ -12,7 +12,7 @@ import { LeadError } from "./lead-error";
 import { readHeadingBookmark, readMarkerName, type SourceIds } from "./markers";
 import { closest, takeOutNestedRows } from "./nested-rows";
 import { isGone, readParagraphs, type Paragraph } from "./paragraphs";
-import { addedSignOffs, newRecord, readRecord, RECORD_NAMESPACE, type SubDocRecord } from "./record";
+import { addedSignOffs, newRecord, readRecord, RECORD_NAMESPACE, type RecordedFootnote, type SubDocRecord } from "./record";
 import { fingerprint } from "./screenshots";
 import { DONE, isDone, NOT_COUNTED, NOT_DONE, STRUCK_OUT, UPDATED, writtenSignOffs, type SignOff } from "./sign-offs";
 import { Styles } from "./styles";
@@ -255,6 +255,12 @@ class BodyReader {
   private readonly styles: Styles;
   /** The headings as the tool wrote them, by footnote ID. */
   private readonly headings: Map<string, string>;
+  private readonly sourcesById: Map<string, RecordedFootnote["sources"][number]>;
+  private readonly footnoteBySourceId: Map<string, RecordedFootnote>;
+  private readonly writtenBySource: Map<string, SignOff[]>;
+  private readonly namedBySource: Map<string, string[]>;
+  private readonly knownNamedKeys: Set<string>;
+  private readonly wasElsewhereKeys: Map<string, number>;
   private readonly footnotes: Map<string, Element>;
   /** The footnote of each heading's bookmark, by the bookmark's ID in the file. */
   private readonly headingBookmarks: Map<string | null, string>;
@@ -269,6 +275,28 @@ class BodyReader {
     this.comments = sortComments(threads, record, commented);
     this.commentsByDraft = (now) => (isRecordLost ? sortByDraft(threads, now.placed, record.round, commented) : sortComments(threads, record, commented, now));
     this.headings = new Map(record.footnotes.map((one) => [one.id, headingParts(one).filter(Boolean).join(HEADING_GAP)]));
+    this.sourcesById = new Map();
+    this.footnoteBySourceId = new Map();
+    this.writtenBySource = new Map();
+    this.namedBySource = new Map();
+    this.knownNamedKeys = new Set();
+    this.wasElsewhereKeys = new Map();
+    for (const footnote of record.footnotes) {
+      for (const source of footnote.sources) {
+        this.sourcesById.set(source.id, source);
+        this.footnoteBySourceId.set(source.id, footnote);
+        const written = writtenSignOffs(source, record.round);
+        this.writtenBySource.set(source.id, written);
+        const named = written.filter(({ name }) => name).map(keyOf);
+        this.namedBySource.set(source.id, named);
+        for (const key of named) this.knownNamedKeys.add(key);
+        for (const one of written) if (isDone(one)) this.wasElsewhereKeys.set(keyOf(one), (this.wasElsewhereKeys.get(keyOf(one)) ?? 0) + 1);
+      }
+      for (const one of addedSignOffs(footnote)) {
+        if (one.name) this.knownNamedKeys.add(keyOf(one));
+        if (isDone(one)) this.wasElsewhereKeys.set(keyOf(one), (this.wasElsewhereKeys.get(keyOf(one)) ?? 0) + 1);
+      }
+    }
     this.headingBookmarks = new Map(
       elements(file.document, "bookmarkStart").flatMap((el) => {
         const footnoteId = readHeadingBookmark(attr(el, "name"));
@@ -667,13 +695,16 @@ class BodyReader {
     const named = new Set(this.namedIn(sourceId));
     if (written.length === 0 || !signOffs.some(isDone) || signOffs.some((one) => named.has(keyOf(one)))) return false;
     const movable = this.finishedForOldParts(sourceId);
+    const ownDoneCounts = new Map<string, number>();
+    for (const one of written) if (isDone(one)) ownDoneCounts.set(keyOf(one), (ownDoneCounts.get(keyOf(one)) ?? 0) + 1);
     const others = this.record.footnotes.flatMap(({ sources, added }) => [...sources.filter(({ id }) => id !== sourceId).map(({ id }) => this.writtenIn(id)), added?.signOffs ?? [], added?.belowOldParts ?? []]);
-    const wasElsewhere = new Set(others.flat().filter(isDone).map(keyOf));
     const isSameJob = (a: SignOff) => (b: SignOff) => a.round === b.round && a.job === b.job;
     /** Someone filled in a line, took it over or corrected it. A finished one doesn't turn into one that is somewhere else. */
     const isOwn = (one: SignOff) => {
       const asked = written.filter(isSameJob(one));
-      return asked.some((line) => !isDone(line)) || (asked.length > 0 && !(isDone(one) && (wasElsewhere.has(keyOf(one)) || isInAnother(one))));
+      const key = keyOf(one);
+      const wasElsewhere = (this.wasElsewhereKeys.get(key) ?? 0) > (ownDoneCounts.get(key) ?? 0);
+      return asked.some((line) => !isDone(line)) || (asked.length > 0 && !(isDone(one) && (wasElsewhere || isInAnother(one))));
     };
     if (!signOffs.some(isOwn)) return true;
     const finished = written.filter(isDone);
@@ -689,7 +720,7 @@ class BodyReader {
 
   /** What was finished for the old parts of the BTL that a source is in now, also in rows that people added below those. */
   private finishedForOldParts(sourceId: string): Set<string> {
-    const { sources = [], added } = this.record.footnotes.find((one) => one.sources.some(({ id }) => id === sourceId)) ?? {};
+    const { sources = [], added } = this.footnoteBySourceId.get(sourceId) ?? {};
     return new Set([...sources.filter(({ id, oldPart }) => oldPart && id !== sourceId).flatMap(({ id }) => this.writtenIn(id)), ...(added?.belowOldParts ?? [])].filter(isDone).map(keyOf));
   }
 
@@ -698,21 +729,17 @@ class BodyReader {
    * it has no finished work for a round, no line that the tool wrote for someone, and not all of the row's own requests.
    */
   private areSignOffs(signOffs: SignOff[], own: Marker | undefined): boolean {
-    const known = new Set(this.record.footnotes.flatMap((footnote) => [...footnote.sources.flatMap(({ id }) => this.namedIn(id)), ...addedSignOffs(footnote).filter(({ name }) => name).map(keyOf)]));
     const asked = this.writtenIn(own?.sourceId);
     return (
-      signOffs.some((one) => known.has(keyOf(one)) || (isDone(one) && /^\d+$/.test(one.round))) ||
+      signOffs.some((one) => this.knownNamedKeys.has(keyOf(one)) || (isDone(one) && /^\d+$/.test(one.round))) ||
       (asked.length > 0 && asked.every((line) => signOffs.some((one) => one.round === line.round && one.job === line.job)))
     );
   }
 
-  private sourceOf = (sourceId: string | undefined) => this.record.footnotes.flatMap(({ sources }) => sources).find(({ id }) => id === sourceId);
+  private sourceOf = (sourceId: string | undefined) => (sourceId === undefined ? undefined : this.sourcesById.get(sourceId));
   /** The sign-offs that the tool wrote in a source's row. */
-  private writtenIn(sourceId: string | undefined): SignOff[] {
-    const source = this.sourceOf(sourceId);
-    return source ? writtenSignOffs(source, this.record.round) : [];
-  }
-  private namedIn = (sourceId: string | undefined) => this.writtenIn(sourceId).filter(({ name }) => name).map(keyOf);
+  private writtenIn = (sourceId: string | undefined): SignOff[] => (sourceId === undefined ? [] : (this.writtenBySource.get(sourceId) ?? []));
+  private namedIn = (sourceId: string | undefined) => (sourceId === undefined ? [] : (this.namedBySource.get(sourceId) ?? []));
 
   /** One line of four cells, if it is a sign-off. */
   private readSignOff(line: Element): SignOff | undefined {

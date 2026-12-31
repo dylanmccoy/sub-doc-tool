@@ -170,7 +170,8 @@ some sourcing belongs to, someone has to move it to the right one.
 ## Use it
 
 Build the tool, then open `dist/sub-doc-tool.html` in a current version of Chrome, Edge, Firefox or Safari. The
-page shows the tool's version.
+page shows the tool's version. See the one-page [lead guide](docs/lead-guide.md) for Round 1, later rounds, and
+what each label means.
 
 ## Build
 
