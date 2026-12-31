@@ -4,7 +4,7 @@ import { checkSettings, createSubDoc } from "../src/create-sub-doc";
 import { readSubDoc } from "../src/sub-doc-reader";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
 import { editRow, picture, prove, ROW, screenshots, sign, type as typeInRow } from "./support/edit-rows";
-import { NOBODY, readBack, readIndexTable } from "./support/read-back";
+import { readBack, readIndexTable } from "./support/read-back";
 import { findDamage, readPictures } from "./support/sourcing";
 
 /** A draft with one paragraph and footnote for each "sentence | BTL", or "ATL | sentence | BTL". */
@@ -201,18 +201,38 @@ test("combining two footnotes whose ATLs merged asks for new sign-offs on both s
   expect(entry!.sources.map((s) => s.fields["From old footnote"])).toEqual([["Old FN 1"], ["Old FN 2"]]);
   expect(entry!.sources[0]!.signOffs.map((s) => `${s.round} ${s.job}`)).toEqual(["1 CC", "1 QC", "2 CC", "2 QC"]);
   expect(entry!.sources[1]!.signOffs.map((s) => `${s.round} ${s.job}`)).toEqual(["1 CC", "1 QC", "2 CC", "2 QC"]);
-  expect(NOBODY).toBe("[Unassigned: type a name]");
 });
 
-test("combining footnotes where an old source is missing or edited keeps it as an Old BTL part naming its old footnote", () => {
+test("an edited citation on the same sentence is not combined and falls back to Unsure", () => {
   const r1 = draftOf(
     "Lamps glow. | Doe, Lamps 5 (1801).",
     "Lamps glow. | Roe, Oils 6 (1802).",
   );
   const r2 = draftOf("Lamps glow. | Doe, Lamps 5 (1801); Roe, Oils 99 (1802).");
   const { subDoc } = createSubDoc({ draft: r2, previousSubDoc: round1(r1) });
-  // Because Roe's page changed from 6 to 99, it is NOT an exact partition -> cautious Unsure!
   expect(readBack(subDoc)[0]!.heading).toContain("Unsure");
+});
+
+test("when a combined footnote keeps an unmatched old source, its Old BTL part names its old footnote", () => {
+  const r1 = draftOf(
+    "Lamps glow. | Doe, Lamps 5 (1801); Roe, supra note 3.",
+    "Lamps glow. | Poe, Oils 7 (1803).",
+    "Old note. | Old Source 1 (1799).",
+  );
+  const r2 = draftOf(
+    "Lamps glow. | Doe, Lamps 5 (1801); Roe, supra note 3; Poe, Oils 7 (1803).",
+    "Old note. | Replaced Source 8 (1860).",
+  );
+  const worked = withProof(round1(r1), 0, "Old note 1 proof", "rIdShot1");
+  const { subDoc } = createSubDoc({ draft: r2, previousSubDoc: worked });
+  const [entry] = readBack(subDoc, { hasSourcing: true });
+  expect(entry!.heading).toContain("Combined from old FN 1 and old FN 2");
+  const oldPartRow = entry!.sources.find((s) => Object.keys(s.fields).some((k) => k.startsWith("Old BTL part")));
+  expect(oldPartRow).toBeDefined();
+  expect(Object.keys(oldPartRow!.fields).find((k) => k.startsWith("Old BTL part"))).toBe("Old BTL part 1 of 1, round 1 (from old FN 1)");
+  expect(oldPartRow!.fields.Notes).toEqual(["Old note 1 proof"]);
+  expect(oldPartRow!.proof.join(" ")).toContain("Someone has to place this.");
+  expect(readPictures(subDoc)).toHaveLength(1);
 });
 
 test("a combined footnote that matches a deleted footnote from an earlier round is Unsure and points to Deleted footnotes", () => {
@@ -234,6 +254,7 @@ test("a combined footnote that matches a deleted footnote from an earlier round 
   expect(s3.labels).toEqual({ Unsure: 1 });
   const [entry] = readBack(s3.subDoc);
   expect(entry!.heading).toContain("Unsure");
+  expect(entry!.heading).not.toContain("(was 1, 2)");
   expect(entry!.heading).toContain("Deleted footnotes");
   expect(entry!.heading).toContain("old FN 1 and old FN 2");
   expect(readIndexTable(s3.subDoc, "All footnotes")[0]![1]).toEqual(["Maybe 1, 2"]);
@@ -264,7 +285,7 @@ test("a split-off footnote that matches a deleted footnote from an earlier round
 });
 
 test("a split or combination with a cross-reference rewritten to another footnote is flagged safely", () => {
-  // Split where supra note 3 changed to supra note 5 (pointing to a different footnote).
+  // Split where supra note 3 changed to supra note 6 (pointing to a different footnote).
   const splitR1 = draftOf(
     "Lamps glow. | Doe, Lamps 5 (1801); Roe, supra note 3; Poe, Oils 7 (1803).",
     "Wax melts. | Wax Source 2 (1800).",
@@ -297,10 +318,13 @@ test("a split or combination with a cross-reference rewritten to another footnot
     "Old note. | Replaced Source 8 (1860).",
     "Other note. | Different Source 9 (1850).",
   );
-  const comboRes = createSubDoc({ draft: comboR2, previousSubDoc: round1(comboR1) });
-  const comboHeading = readBack(comboRes.subDoc)[0]!.heading;
-  expect(comboHeading).toContain("Combined from old FN 1 and old FN 2");
-  expect(comboHeading).toContain("Note 3 may be a different footnote now");
+  const comboFirst = editRow(round1(comboR1, [{ person: "Ana Lark", footnotes: "1" }]), 0, sign("Ana Lark", "Oct 6, 2026"));
+  const comboRes = createSubDoc({ draft: comboR2, previousSubDoc: comboFirst });
+  const [comboEntry] = readBack(comboRes.subDoc);
+  expect(comboEntry!.heading).toContain("Combined from old FN 1 and old FN 2");
+  expect(comboEntry!.heading).toContain("Note 3 may be a different footnote now");
+  // The unmatched Roe, supra note 3 source gets a fresh round-2 sign-off row.
+  expect(comboEntry!.sources[0]!.signOffs.map((s) => `${s.round} ${s.job}`)).toEqual(["2 CC", "2 QC"]);
 });
 
 test("a BTL highlight from the second combined footnote stays on that footnote's row and never jumps to the first", () => {
@@ -353,7 +377,7 @@ test("a sub doc comment on From old footnote stays with its Old BTL part row in 
   const s3 = createSubDoc({ draft: r3, previousSubDoc: withComment }).subDoc;
   const docXml = strFromU8(unzipSync(s3)["word/document.xml"]!);
   const rows = docXml.slice(docXml.lastIndexOf("<w:tr><w:trPr><w:cantSplit/>", docXml.indexOf("FN 1 ATL"))).match(ROW) ?? [];
-  const oldPartRow = rows.find((row) => row.includes("Old BTL part"));
+  const oldPartRow = rows.find((row) => row.includes("Old BTL part 2 of 2, round 2"));
   expect(oldPartRow).toBeDefined();
   expect(oldPartRow).toContain("commentReference");
   expect(rows.find((row) => row.includes("Doe, Lamps 5") && !row.includes("Old BTL part"))).not.toContain("commentReference");

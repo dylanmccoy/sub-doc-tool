@@ -136,13 +136,15 @@ export function headingParts(footnote: Pick<RecordedFootnote, "number" | "change
   const { number, change } = footnote;
   if (!change) return [nameOf(footnote)];
   const { previousNumber = number, previousNumbers, label, reason } = change;
-  // For an Unsure pair the reason already names the possible old footnote.
+  // For an Unsure pair the reason already names the possible old footnote(s).
   const was =
-    previousNumbers && previousNumbers.length > 1
-      ? ` (was ${previousNumbers.join(", ")})`
-      : label !== "Unsure" && previousNumber !== number
-        ? ` (was ${previousNumber})`
-        : "";
+    label === "Unsure"
+      ? ""
+      : previousNumbers && previousNumbers.length > 1
+        ? ` (was ${previousNumbers.join(", ")})`
+        : previousNumber !== number
+          ? ` (was ${previousNumber})`
+          : "";
   return [nameOf(footnote) + was, label, reason];
 }
 

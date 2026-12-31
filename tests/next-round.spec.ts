@@ -403,7 +403,6 @@ test("the invented pair: each footnote's names follow it, and only footnotes the
   expect(live.map(({ number }) => number)).toEqual(key.round2.footnotes.map(({ number }) => number));
   live.forEach(({ change, sources }, i) => {
     const oldNumbers = change!.previousNumbers ?? (change!.previousNumber !== undefined ? [change!.previousNumber] : []);
-    if (oldNumbers.length > 0) expect(oldNumbers).toEqual(expect.arrayContaining(oldNumbers.filter((old) => key.round2.footnotes[i]!.previous.includes(old))));
     if (change!.previousNumbers) expect(oldNumbers).toEqual(key.round2.footnotes[i]!.previous);
     else if (change!.previousNumber !== undefined) expect(key.round2.footnotes[i]!.previous).toContain(change!.previousNumber);
     for (const source of sources) {

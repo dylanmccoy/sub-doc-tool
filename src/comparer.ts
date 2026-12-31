@@ -66,10 +66,6 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
   const [previousOf, possiblePreviousOf] = [swap(matches), swap(possible)];
   const [meant, means] = [new Meanings(before), new Meanings(now)];
   const changes = new Differences(before, now, matches, previousOf, citesAnother, meant, means);
-  const listFns = (numbers: number[], prefix = "FN ") =>
-    numbers.length === 2
-      ? `${prefix}${numbers[0]} and ${prefix}${numbers[1]}`
-      : `${numbers.slice(0, -1).map((num) => `${prefix}${num}`).join(", ")}, and ${prefix}${numbers.at(-1)}`;
   const clearSplitRemoved = (split: Split, oldSources: FormattedText[], matched: SourceMatches): SourceMatches => {
     if (matched.removed.size === 0) return matched;
     const moved = new Set(split.now.filter((i) => i !== split.kept).flatMap((i) => citeParts(now[i]!.btl)));
@@ -263,6 +259,10 @@ function normalizeRefFormats(text: string, spans: FormatSpan[]): FormatSpan[] | 
 }
 
 const cleanSource = (text: string) => text.trim().replace(/[.;\s]+$/, "");
+const listFns = (numbers: number[], prefix = "FN ") =>
+  numbers.length === 2
+    ? `${prefix}${numbers[0]} and ${prefix}${numbers[1]}`
+    : `${numbers.slice(0, -1).map((num) => `${prefix}${num}`).join(", ")}, and ${prefix}${numbers.at(-1)}`;
 
 interface ChangedRef {
   number: number;
@@ -530,7 +530,7 @@ class Differences {
       sentenceChanged && "The sentence changed",
       atlChanged && "The ATL covers a different part of the sentence",
       notes.length === 1 && `Note ${notes[0]} may be a different footnote now, or cite something else`,
-      notes.length > 1 && `Notes ${notes.join(", ")} may be a different footnote now, or cite something else`,
+      notes.length > 1 && `Notes ${notes.join(", ")} may be different footnotes now, or cite something else`,
       neighbor && "It mentions the footnotes before or after it, which may be different ones now, or cite something else",
       previousSource && "“Id.” may refer to a different source now",
       hasPlaceholder(`${now.btl}\n${now.fullSentence}`) && "It has a symbol, equation, picture or other content that the tool can't compare",
@@ -547,11 +547,7 @@ class Differences {
       ? [...new Set(btlRefs.flatMap(({ number }) => (matched.sources.some((source) => !this.isValidRenumberedSource(b, source) && mentionedFootnotes(source.text).includes(number)) ? [number] : [])))]
       : [...new Set(btlRefs.map(({ number }) => number))];
     const notes = [...new Set([...btlNotes, ...sentenceNotes])];
-    const splitText = splitNumbers
-      ? splitNumbers.length === 2
-        ? `Split into FN ${splitNumbers[0]} and FN ${splitNumbers[1]}`
-        : `Split into ${splitNumbers.slice(0, -1).map((num) => `FN ${num}`).join(", ")}, and FN ${splitNumbers.at(-1)}`
-      : false;
+    const splitText = splitNumbers ? `Split into ${listFns(splitNumbers)}` : false;
     const reasons = [
       splitText,
       !isSameWording && "The BTL changed",
