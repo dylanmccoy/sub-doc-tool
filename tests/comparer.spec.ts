@@ -275,7 +275,17 @@ const edits: [name: string, before: string[], now: string[], expected: string[]]
     ["Oils burn. | Roe 6.", "Lamps in every city glow at night. | Doe, 5 Inv. L. Rev. 4, 34 n.3 & n.4."],
     ["2 > 1 Renumbered", "1 > 2 Changed"],
   ],
-  ...[["34 n.3 & n.4", "Unchanged"], ["34 n.3 and n.4", "Unchanged"], ["34 n.3 & n.4 above", "Changed"], ["34 n.3 and n.4 below", "Changed"], ["supra n.3 & n.4", "Changed"]].map(([where, label]): (typeof edits)[number] => {
+  ...[
+    ["34 n.3 & n.4", "Unchanged"],
+    ["34 n.3 and n.4", "Unchanged"],
+    ["34 n.3 & n.4 above", "Changed"],
+    ["34 n.3 and n.4 below", "Changed"],
+    ["supra n.3 & n.4", "Changed"],
+    ["34 n.3 & n.4, supra", "Changed"],
+    ["34 n.3 & n.4 (above)", "Changed"],
+    ["34 n. 3 and n. 4 of this article", "Changed"],
+    ["34 n.3 and n.4 immediately above", "Changed"],
+  ].map(([where, label]): (typeof edits)[number] => {
     const one = `Lamps glow. | Doe, 5 Inv. L. Rev. 4, ${where}.`;
     const common = [one, "Oils burn. | Roe 6.", "Wax melts. | Moss 7."];
     return [`a second short note after ${where}`, [...common, "Tar sticks. | Ash 3."], [...common, "Tar sticks. | Hale 9."],

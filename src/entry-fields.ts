@@ -127,7 +127,9 @@ export function headingParts(footnote: Pick<RecordedFootnote, "number" | "change
   const { number, change } = footnote;
   if (!change) return [nameOf(footnote)];
   const { previousNumber = number, label, reason } = change;
-  return [`${nameOf(footnote)}${previousNumber === number ? "" : ` (was ${previousNumber})`}`, label, reason];
+  // For an Unsure pair the reason already names the possible old footnote.
+  const was = label !== "Unsure" && previousNumber !== number ? ` (was ${previousNumber})` : "";
+  return [nameOf(footnote) + was, label, reason];
 }
 
 /** What the lead knows a source by, such as "FN 4 (BTL part 1 of 2)" or "FN 4 (Old BTL part 1 of 2, round 1)". */

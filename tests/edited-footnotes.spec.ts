@@ -224,7 +224,8 @@ test("the next round keeps only the sourcing left in an Unsure entry, without a 
   const moved = LAMPS_AT_5.replace("Lamps glow.", "A new ferry arrived.");
   const second = next(first, OILS, moved).subDoc;
   const entry = readBack(second, { hasSourcing: true })[1]!;
-  expect(entry.heading).toContain("FN 2 (was 1)   Unsure");
+  expect(entry.heading).toContain("FN 2   Unsure   This may be old FN 1 rewritten");
+  expect(readIndexTable(second, "All footnotes")[1]![1]).toEqual(["Maybe 1"]);
   expect(entry.fields["Previous BTL"]).toEqual(entry.fields.BTL);
   expect(entry.sources.map(seen)[0]!.slice(1)).toEqual([DONE + ", 2 CC -, 2 QC -", "Old note", "Old proof"]);
   for (const [note, proof] of [["Keep this", "Old proof"], ["", ""]] as const) {
@@ -359,7 +360,7 @@ test("the sourcing of a full citation doesn't follow it to a new footnote", () =
     ICE, `The senate rejected a treaty. | ${glass}`, OILS, "Many courts now reject the rule since it burdens every shop. | Roe, supra note 2, at 12.",
   );
   expect(sourcesOf(subDoc, "FN 2").map(seen).join()).not.toMatch(/Di Reed|Ask Ana|Page 9/);
-  expect(sourcesOf(subDoc, "FN 4 (was 3)").map(seen).join()).toMatch(/Di Reed.*Ask Ana.*Page 9 says so/);
+  expect(sourcesOf(subDoc, "FN 4   Unsure").map(seen).join()).toMatch(/Di Reed.*Ask Ana.*Page 9 says so/);
   expect(readBack(subDoc, { hasSourcing: true })[3]!.heading).toContain("Unsure");
 });
 
@@ -419,7 +420,7 @@ test("the sourcing of a full citation doesn't follow it to a new sentence of the
   const { subDoc } = next(first, doe, `The court held that the sale of the farm was void. | ${smith}`, wax, ice, "The court held that a search of the car was lawful. | Smith, supra note 2, at 47.");
   const has = (heading: string) => JSON.stringify(sourcesOf(subDoc, heading).map(seen));
   expect(has("FN 2")).not.toMatch(/Di Reed|Page 47/);
-  expect(has("FN 5 (was 4)")).toMatch(/Di Reed.*Page 47 says so/);
+  expect(has("FN 5   Unsure")).toMatch(/Di Reed.*Page 47 says so/);
   expect(readBack(subDoc, { hasSourcing: true })[4]!.heading).toContain("Unsure");
   expect(findDamage(subDoc)).toEqual([]);
 });

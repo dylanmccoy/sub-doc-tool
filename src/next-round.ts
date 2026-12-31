@@ -296,6 +296,9 @@ function idsAfter({ footnotes }: SubDocRecord): { footnote: () => string; source
 }
 
 function wrongFileWarnings(changes: Change[], deletedCount: number, previousRound: number): string[] {
+  if (changes.some(({ label }) => label === "Unsure") && changes.every(({ label }) => label === "New" || label === "Unsure")) {
+    return ["No footnote in this draft could be matched with certainty. Check that both files are for the same article."];
+  }
   if (changes.every(({ label }) => label === "New") && deletedCount > 0) {
     return [`No footnote in this draft matches one in the round ${previousRound} sub doc. Check that both files are for the same article.`];
   }

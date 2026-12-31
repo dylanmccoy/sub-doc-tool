@@ -111,7 +111,7 @@ test("the lead can settle individual Unsure entries or skip them all in one clic
   await expect(one).toContainText("Many lamps in town glow at night.");
   await expect(one).toContainText("Doe, Lamps 5.");
   await expect(one).toContainText("Hale, Ice 88.");
-  await one.getByLabel("Same footnote").check();
+  await one.getByLabel("Same footnote").press("Space");
   await page.getByRole("group", { name: "FN 2 and old FN 2" }).getByLabel("New footnote").check();
   const getEntries = async (button: string) => {
     const download = page.waitForEvent("download");
@@ -126,6 +126,7 @@ test("the lead can settle individual Unsure entries or skip them all in one clic
   expect(entries[3]!.sources[0]!.signOffs[0]!.who).toBe("Ana Lark");
   const skipped = await getEntries("Skip all and create");
   expect(skipped.map(({ heading }) => heading.split("   ")[1])).toEqual(["Unsure", "Unsure", "Unsure"]);
+  await expect(messages(page)).toContainText("Check that both files are for the same article.");
   await page.getByLabel("Article draft").setInputFiles(file(draft(true)));
   await expect(review).toBeHidden();
   expect(consoleErrors).toEqual([]);

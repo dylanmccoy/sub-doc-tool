@@ -114,9 +114,9 @@ export function mentionedFootnotes(text: string): number[] {
   addAll(certain.map(({ start, footnote }, i) => ({ footnote, isEndOfRange: i > 0 && TO.test(text.slice(certain[i - 1]!.end, start)) })));
   for (const match of [...text.matchAll(ANY_NOTE), ...text.matchAll(SHORT_NOTE)]) {
     const [words, isPlural, list] = match;
-    // Both notes in "34 n.3 & n.4" belong to the cited page, unless the second says otherwise.
+    // Only a bare pair at the end of a citation. Following words can point back to the article.
     if (/^n\./i.test(words) && /\d+\s+n\.\s*\d+\s*(?:&|and)\s*$/i.test(text.slice(0, match.index)) &&
-        !/^\s+(?:above|below|supra|infra)\b/i.test(text.slice(match.index + words.length))) continue;
+        /^\s*\.?\s*$/u.test(text.slice(match.index + words.length))) continue;
     // After "note", a comma leads to a page, as in "note 3, 5".
     const numbers = Array.from(list!.matchAll(/(\D*)(\d+)/g), ([, gap, digits]) => ({ footnote: Number(digits), isEndOfRange: TO.test(gap!) }));
     addAll(isPlural ? numbers : numbers.slice(0, numbers[1]?.isEndOfRange ? 2 : 1));
