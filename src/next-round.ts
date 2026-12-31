@@ -16,7 +16,7 @@ import { wordsIn } from "./words";
 
 export interface NextRound {
   entries: Entry[];
-  deletedEarlier: number;
+  deletedEarlier: Set<Entry>;
   round: number;
   warnings: string[];
   previousWarnings: string[];
@@ -63,12 +63,20 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
       });
     });
   const earlier = record.footnotes.filter(isDeleted);
-  const divided = [...before, ...earlier].map(({ sources }) => divide(sources));
-  const skeleton = [...before, ...earlier].map((one, i) => ({ ...one, sources: divided[i]!.map(({ source }) => source) }));
-  const { footnotes: compared, deleted } = compare(skeleton.slice(0, before.length), footnotes, record.round, recordsColors(record), skeleton.slice(before.length));
+  const all = [...before, ...earlier];
+  const divided = all.map(({ sources }) => divide(sources));
+  const skeleton = all.map((one, i) => ({ ...one, sources: divided[i]!.map(({ source }) => source) }));
+  const comparison = compare(skeleton.slice(0, before.length), footnotes, record.round, recordsColors(record), skeleton.slice(before.length));
   const restored = new Set<number>();
+  const { deleted } = comparison;
+  const compared = comparison.footnotes.map((one) => {
+    if (one.returned === undefined) return one;
+    restored.add(one.returned);
+    return { ...one, previous: before.length + one.returned };
+  });
   const changedSources = new Set(compared.flatMap(({ needsNewSignOffs, previous, sources: matched }) => {
-    if (previous === undefined || !matched) return [];
+    if (previous === undefined) return [];
+    if (!matched) return divided[previous]!.map(({ source }) => source.id);
     const oldSources = divided[previous]!;
     const isAllChanged = needsNewSignOffs.length > 0 && needsNewSignOffs.every(Boolean);
     const matchedFrom = new Set(matched.sources.flatMap(({ previous: from }) => (from === undefined ? [] : [from])));
@@ -206,14 +214,7 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
   });
 
   const current = footnotes.map((footnote, i): Entry => {
-    const { change, previous, returned, citesAnother, sources: matches, needsNewSignOffs } = compared[i]!;
-    if (returned !== undefined) {
-      restored.add(returned);
-      const old = earlier[returned]!;
-      const needByRow = new Map(divided[before.length + returned]!.map(({ rowContent }, k) => [rowContent, needsNewSignOffs[k]!]));
-      const sources = carryAll(old.sources, divideLike(currentSources(old.sources), footnote), needByRow);
-      return { ...footnote, ...carryAround(old, true), id: old.id, change, cc: [], qc: [], sources };
-    }
+    const { change, previous, citesAnother, sources: matches, needsNewSignOffs } = compared[i]!;
     const people = { cc: [], qc: [] };
     if (previous === undefined) {
       const sources = footnote.sources.map((source) => ({ ...source, id: newIds.source(), ...(subDoc.isRecordLost && { content: { ...NO_CONTENT, prompt: LOST_PROOF } }) }));
@@ -223,7 +224,7 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
       }
       return { ...footnote, id: newIds.footnote(), change, ...people, sources };
     }
-    const old = before[previous]!;
+    const old = all[previous]!;
     const isAnyChanged = needsNewSignOffs.some(Boolean);
     const isSame = footnote.btl === old.btl && !citesAnother;
     const needByRow = new Map(divided[previous]!.map(({ rowContent }, k) => [rowContent, needsNewSignOffs[k]!]));
@@ -244,11 +245,11 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
   const toPlace = current.filter(({ sources }) => sources.some(hasToBePlaced)).map((one) => headingParts(one)[0]);
   const newComments = record.comments ? findNewComments(found) : found.placed.length === 0 ? [] : undefined;
   const warnings = [
-    ...wrongFileWarnings(compared.map(({ change }) => change), deleted.length, record.round),
+    ...(restored.size ? [] : wrongFileWarnings(compared.map(({ change }) => change), deleted.length, record.round)),
     ...(toPlace.length > 0 ? [`The BTL of these footnotes changed or may mean another source now, so someone has to move their earlier sourcing to the right source: ${toPlace.join(", ")}.`] : []),
     ...(newComments ? [] : [`The tool can't tell which article comments are new, because the round ${record.round} sub doc doesn't say which ones it had. Look at all of them.`]),
   ];
-  return { entries, deletedEarlier: deletedEarlier.length, round, warnings, previousWarnings: carryOver.warnings(), previous: carryOver.previous, newComments };
+  return { entries, deletedEarlier: new Set(deletedEarlier), round, warnings, previousWarnings: carryOver.warnings(), previous: carryOver.previous, newComments };
 }
 
 /**

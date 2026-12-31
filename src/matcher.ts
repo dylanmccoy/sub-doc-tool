@@ -1,6 +1,7 @@
 import { mentionedFootnotes, mentionedNeighbors } from "./cross-references";
 import type { Footnote } from "./draft-reader";
 import { btlLikeness, citesSame, sentenceLikeness, stillCites, tellingLikeness, withoutPages, wordCount, wordsOnlyIn } from "./likeness";
+import { hasPlaceholder } from "./placeholders";
 import { meanSame, Meanings } from "./meaning";
 import { citesItself, FIRST_SIGNAL, PREVIOUS_SOURCE, refersToEarlier } from "./sources";
 
@@ -14,7 +15,8 @@ const hasWords = (text: string) => /\p{L}/u.test(text);
 export const POINTS_BACK =
   /(?<!\p{L})(?:(?:op|loc)\.?\s+cit|same\s+(?:source|act|statute|case|article|book|author|section|page|opinion|work)|(?:ante|post|above|below),?\s+(?:at|pp?\.|\d))(?!\p{L})|^(?:see\s+)?(?:at|pp?\.)\s+\d/iu;
 /** "Id." and "See Doe, supra note 5" can be the text of any footnote. A full citation nearly always has a number. */
-const standsAlone = (btl: string) => /\d/.test(btl) && !POINTS_BACK.test(btl) && mentionedNeighbors(btl).length === 0 && !PREVIOUS_SOURCE.test(btl) && !/\b(?:supra|infra)\b/i.test(btl) && mentionedFootnotes(btl).length === 0;
+const independent = (btl: string) => !POINTS_BACK.test(btl) && mentionedNeighbors(btl).length === 0 && !PREVIOUS_SOURCE.test(btl) && !/\b(?:supra|infra)\b/i.test(btl) && mentionedFootnotes(btl).length === 0;
+const standsAlone = (btl: string) => /\d/.test(btl) && independent(btl);
 
 /** Any longer word in lowercase can mean that a text isn't a citation, as in "The rule took effect in May 1999". */
 const SAYS_SOMETHING = /(?<![\p{L}\p{N}.'’-])\p{Ll}[\p{L}'’]{3,}/u;
@@ -55,8 +57,7 @@ export function returningFootnotes(before: Footnote[], now: Footnote[], deleted:
     const old = unique.get(key);
     if (old === undefined || active.has(key) || keys.indexOf(key) !== keys.lastIndexOf(key)) return;
     const { btl, fullSentence } = now[n]!;
-    if ((hasWords(fullSentence) || standsAlone(btl)) && !POINTS_BACK.test(btl) && !PREVIOUS_SOURCE.test(btl) &&
-        !/\b(?:supra|infra)\b/i.test(btl) && !mentionedNeighbors(btl).length && !mentionedFootnotes(btl).length) returned.set(n, old);
+    if (!hasPlaceholder(key) && independent(btl) && (hasWords(fullSentence) || standsAlone(btl))) returned.set(n, old);
   });
   return returned;
 }

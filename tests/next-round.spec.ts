@@ -424,3 +424,23 @@ test("a sub doc that people edited in desktop Word can start a new round", () =>
     `2 QC ${NOBODY} [pick a date]`,
   ]);
 });
+
+test("a sole return is recognized even when all active entries disappear", () => {
+  const back = next(next(round1(), OILS).subDoc, LAMPS);
+  expect(back.warnings).toEqual([]);
+  expect(back.deletedEarlier).toBe(1);
+  expect(back.labels).toEqual({ New: 1, Deleted: 1 });
+});
+
+test("identical rivals and uncertain references leave earlier work under Deleted footnotes", () => {
+  for (const [original, later] of [
+    [[LAMPS, LAMPS], [LAMPS]],
+    [[LAMPS], [LAMPS, LAMPS]],
+    ...["Id.", "See supra note 1.", "[image]"].map((btl) => [[`It glows. | ${btl}`], [`It glows. | ${btl}`]]),
+  ] as [string[], string[]][]) {
+    const absent = next(round1(draftOf(ICE, ...original, OILS)), OILS);
+    const back = next(absent.subDoc, OILS, ...later);
+    expect(back.deletedEarlier).toBe(original.length + 1);
+    expect(readBack(back.subDoc)[1]!.heading).not.toContain("Returned");
+  }
+});

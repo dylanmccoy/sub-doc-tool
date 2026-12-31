@@ -682,3 +682,41 @@ test("a returning footnote brings back its sourcing and history and asks for fre
   expect(readIndexTable(back.subDoc, "All footnotes")[1]![4]!.join()).toMatch(/Returned.*new CC and QC/);
   expect(readIndexTable(back.subDoc, "Needs attention this round").flat(2).join()).toContain("FN 2");
 });
+
+test("ten rounds keep each row once, including while deleted, and show only the latest comparison", () => {
+  let previous = editRow(screenshots(round1(), 1), 1, both(sign("Di Reed", "Oct 6, 2026"), prove(p(picture("rIdShot1", 914400, 457200))), type("Notes", t("Page six")), type("Topic", t("Fuel"))));
+  const pictures = readPictures(previous);
+  const ids = (doc: Uint8Array) => readSubDoc(doc).record.footnotes.map(({ id, sources }) => [id, ...sources.map((one) => one.id)]).sort();
+  const original = ids(previous);
+  const edited = LAMPS.replace("Lamps", "Most lamps");
+  for (let round = 2; round <= 10; round++) {
+    const gone = round >= 4 && round <= 7;
+    const result = next(previous, ...(gone ? [OILS] : [edited, OILS]));
+    expect(result.round).toBe(round);
+    const entries = readBack(result.subDoc, { hasSourcing: true });
+    expect(entries).toHaveLength(2);
+    const lamps = entries[gone ? 1 : 0]!;
+    expect(lamps.section).toBe(gone ? "Deleted footnotes" : undefined);
+    expect(lamps.heading).toContain(gone ? "Deleted" : round === 2 ? "Changed" : round === 8 ? "Returned" : "Unchanged");
+    expect(lamps.fields["Previous ATL"]).toEqual(round === 2 ? ["Lamps glow."] : undefined);
+    expect(lamps.sources).toHaveLength(2);
+    const row = lamps.sources[1]!;
+    expect(row.fields.Notes).toEqual(["Page six"]);
+    expect(row.fields.Topic).toEqual(["Fuel"]);
+    expect(row.signOffs.map(({ round, job }) => round + job)).toEqual(["1CC", "1QC", "2CC", "2QC"]);
+    expect(ids(result.subDoc)).toEqual(original);
+    expect(readPictures(result.subDoc)).toEqual(pictures);
+    if (!gone) expect(lamps.sources[0]!.proof).toEqual([NO_PROOF]);
+    previous = result.subDoc;
+  }
+});
+
+test("unchanged rounds keep the Word file within one percent of round two", () => {
+  const worked = editRow(screenshots(round1(), 1), 1, both(sign("Di Reed", "Oct 6, 2026"), prove(p(picture("rIdShot1", 914400, 457200))), type("Notes", t("Page six"))));
+  let previous = next(worked, LAMPS, OILS).subDoc;
+  const size = previous.byteLength;
+  for (let round = 3; round <= 10; round++) {
+    previous = next(previous, LAMPS, OILS).subDoc;
+    expect(previous.byteLength).toBeLessThanOrEqual(size * 1.01);
+  }
+});

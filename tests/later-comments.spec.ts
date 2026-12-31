@@ -607,3 +607,10 @@ test("a comment on everything in a full-length sub doc is there exactly once in 
     expect(damageIn(subDoc)).toEqual([]);
   }
 });
+
+test("a returning footnote recovers its sub doc comment and answer exactly once", () => {
+  const worked = sayIn(createSubDoc({ draft: DRAFT }).subDoc, { text: "Look here", on: "Wicks 6", after: "BTL part 2 of 2" }, { text: "Because", replyTo: "Why?" });
+  const absent = next(worked, draftWith(OILS + WAX, NOTES)).subDoc;
+  const back = next(absent, draftWith(OILS + LAMPS + WAX, NOTES, WHY)).subDoc;
+  expect(readShownComments(back).filter(({ author }) => author === "Ana Lark").map(({ entry, text }) => [entry, ...text]).sort()).toEqual([["FN 2", "Because"], ["FN 2", "Look here"]]);
+});
