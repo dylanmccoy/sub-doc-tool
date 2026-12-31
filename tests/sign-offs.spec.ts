@@ -485,6 +485,9 @@ for (const [direction, reference, step] of [["preceding", 6, -1], ["next", 0, 1]
     ["two", 1, "Changed"],
     ["two", 3, "Unchanged"],
     ["six", 6, "Changed"],
+    ["twenty‑one", 6, "Changed"],
+    ["one hundred", 6, "Changed"],
+    ["9".repeat(320), 6, "Changed"],
   ] as const;
   for (const [count, distance, label] of cases) {
     test(`the ${direction} ${count} footnotes, with a replacement ${distance} away, are ${label}`, () => {

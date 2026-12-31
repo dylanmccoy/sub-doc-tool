@@ -104,11 +104,16 @@ const SHORT_NOTE = new RegExp(
 );
 const UNITS = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
 const TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
-const COMPOUND_COUNT = String.raw`(?:${TENS.join("|")})[-\s]+(?:${UNITS.slice(1, 10).join("|")})`;
+const COUNT_SEPARATOR = String.raw`[-\u2010\u2011\s]+`;
+const ONES = UNITS.slice(1, 10).join("|");
+const UNDER_HUNDRED = String.raw`(?:(?:${TENS.join("|")})(?:${COUNT_SEPARATOR}(?:${ONES}))?|${UNITS.join("|")})`;
+const HUNDREDS = String.raw`(?:${ONES}|a)\s+hundred(?:\s+(?:and\s+)?${UNDER_HUNDRED})?`;
+const UNDER_THOUSAND = String.raw`(?:${HUNDREDS}|${UNDER_HUNDRED})`;
+const WORD_COUNT = String.raw`(?:(?:${UNDER_THOUSAND}|a)\s+thousand(?:\s+(?:and\s+)?${UNDER_THOUSAND})?|${UNDER_THOUSAND})`;
 
 /** "the preceding note", "the next two footnotes" or "the note above". */
 const NEIGHBOR = new RegExp(
-  String.raw`(?<!\p{L})(?:(preceding|previous|prior|foregoing|last|next|following|subsequent|succeeding|(?:above|below)(?!\s+(?:foot)?notes?\s*\d))\s+(?:(${COMPOUND_COUNT}|\d+|\p{L}+)\s+)?(?:foot)?note(s)?|(?:foot)?note(s)?\s+(?:(?:immediately|just|directly|right)\s+)?(above|below|(?:before|after)\s+this))(?!\p{L})`,
+  String.raw`(?<!\p{L})(?:(preceding|previous|prior|foregoing|last|next|following|subsequent|succeeding|(?:above|below)(?!\s+(?:foot)?notes?\s*\d))\s+(?:(${WORD_COUNT}|\d+|\p{L}+)\s+)?(?:foot)?note(s)?|(?:foot)?note(s)?\s+(?:(?:immediately|just|directly|right)\s+)?(above|below|(?:before|after)\s+this))(?!\p{L})`,
   "giu",
 );
 const TO = /^\s*(?:to|through|[-\u2010-\u2015\u2212])\s*$/;
@@ -215,11 +220,26 @@ export function crossReferenceRanges(text: string): CrossReferenceRange[] {
 function explicitCount(text: string | undefined): number | undefined {
   if (text === undefined) return undefined;
   if (/^\d+$/.test(text)) return Number(text);
-  const [first, unit] = text.toLowerCase().split(/[-\s]+/);
-  const tens = TENS.indexOf(first!);
-  if (tens !== -1) return (tens + 2) * 10 + (unit ? UNITS.indexOf(unit) : 0);
-  const units = UNITS.indexOf(first!);
-  return units === -1 ? undefined : units;
+  if (text.toLowerCase() === "a") return undefined;
+  const words = text.toLowerCase().split(/[-\u2010\u2011\s]+/);
+  let total = 0;
+  let group = 0;
+  for (const word of words) {
+    if (word === "and") continue;
+    if (word === "hundred") group *= 100;
+    else if (word === "thousand") {
+      total += group * 1000;
+      group = 0;
+    } else {
+      const units = UNITS.indexOf(word);
+      const tens = TENS.indexOf(word);
+      if (word === "a") group++;
+      else if (units !== -1) group += units;
+      else if (tens !== -1) group += (tens + 2) * 10;
+      else return undefined;
+    }
+  }
+  return total + group;
 }
 
 /**
