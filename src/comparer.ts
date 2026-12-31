@@ -110,10 +110,15 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
         const sources = matchSources(olds, { footnotes: now, meanings: means, place: n, sources: ownSources });
         const ownerOf = combo.before.flatMap((b) => before[b]!.sources.map(() => b));
         const localSources = combo.before.flatMap((b) => before[b]!.sources);
+        if (disputed.has(n)) {
+          const reason = `May be combined from ${listFns(oldNumbers, "old FN ")} or a returning footnote. Check ${listFns(oldNumbers, "old FN ")} here and earlier work under “${DELETED_TITLE}”. Keep any old sourcing that still applies and delete the rest. Round ${previousRound} still has it.`;
+          const change: Change = { label: "Unsure", previousNumber: oldNumbers[0], previousNumbers: oldNumbers, reason };
+          return { previous: combo.before[0], combinedFrom: combo.before, change, sources, needsNewSignOffs: sources.sources.map(() => true) };
+        }
         const needsNewSignOffs = sources.sources.map((source) =>
           source.previous === undefined ? true : changes.needsNewSignOffsForCombined(ownerOf[source.previous]!, n, source, localSources[source.previous]!, hasColorHistory),
         );
-        const extraReasons = changes.combinedReasons(combo.before, n, hasColorHistory);
+        const extraReasons = changes.combinedReasons(combo.before, n, sources, ownerOf, localSources, hasColorHistory);
         const reason = [`Combined from ${listFns(oldNumbers, "old FN ")}`, ...extraReasons].join(". ");
         const change: Change = { label: "Changed", previousNumber: oldNumbers[0], previousNumbers: oldNumbers, reason };
         return { previous: combo.before[0], combinedFrom: combo.before, change, sources, needsNewSignOffs };
@@ -141,6 +146,12 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
       }
       const needsNewSignOffs = ownSources.map(() => true);
       const splitOff = splitOffOf.get(n);
+      if (splitOff && disputed.has(n)) {
+        const oldNumber = before[splitOff.before]!.number;
+        const keptNumber = now[splitOff.kept]!.number;
+        const reason = `May have been split off old FN ${oldNumber} (see FN ${keptNumber}) or a returning footnote. Check FN ${keptNumber} and “${DELETED_TITLE}”, and copy only the sourcing that applies.`;
+        return { change: { label: "Unsure", reason }, needsNewSignOffs };
+      }
       if (splitOff) {
         const oldNumber = before[splitOff.before]!.number;
         const keptNumber = now[splitOff.kept]!.number;
@@ -149,6 +160,12 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
           : matches.has(splitOff.before)
             ? `Split off old FN ${oldNumber} (now FN ${keptNumber}). Check FN ${keptNumber} for earlier sourcing`
             : `May have been split off old FN ${oldNumber} (see FN ${keptNumber}). Check FN ${keptNumber} for earlier sourcing`;
+        return { change: { label: "New", reason }, needsNewSignOffs };
+      }
+      const keptSplit = [...splits.values()].find((split) => split.kept === n && choices?.get(n) === "new");
+      if (keptSplit) {
+        const oldNumber = before[keptSplit.before]!.number;
+        const reason = `Starting fresh. May have been split off old FN ${oldNumber} (now under “${DELETED_TITLE}”). Check there for earlier sourcing`;
         return { change: { label: "New", reason }, needsNewSignOffs };
       }
       if (disputed.has(n)) {
@@ -472,14 +489,50 @@ class Differences {
     return btlRefs.length > 0 || btlNeighbor || (PREVIOUS_SOURCE.test(source.text) && !this.isSameNeighbor(oldB, n, -1));
   }
 
-  combinedReasons(oldBs: number[], n: number, hasColorHistory: boolean): string[] {
+  combinedReasons(
+    oldBs: number[],
+    n: number,
+    matched: SourceMatches,
+    ownerOf: number[],
+    localSources: FormattedText[],
+    hasColorHistory: boolean,
+  ): string[] {
     const now = this.now[n]!;
     const sentenceChanged = oldBs.some((b) => now.fullSentence !== this.before[b]!.fullSentence);
     const atlChanged = !sentenceChanged && oldBs.some((b) => now.atl !== this.before[b]!.atl);
+    const btlNotes = new Set<number>();
+    const sentenceNotes = new Set<number>();
+    let neighbor = false;
+    let previousSource = false;
+    for (const source of matched.sources) {
+      if (source.previous === undefined) {
+        for (const { number } of this.changedRefSpans(undefined, source.text)) btlNotes.add(number);
+        if (oldBs.some((oldB) => mentionedNeighbors(source.text).some((steps) => !this.isSameNeighbor(oldB, n, steps)))) neighbor = true;
+        if (oldBs.some((oldB) => PREVIOUS_SOURCE.test(source.text) && !this.isSameNeighbor(oldB, n, -1))) previousSource = true;
+        continue;
+      }
+      const oldB = ownerOf[source.previous]!;
+      const before = this.before[oldB]!;
+      const oldText = cleanSource(localSources[source.previous]!.text);
+      const newText = cleanSource(source.text);
+      for (const { number } of this.changedRefSpans(oldText, newText)) btlNotes.add(number);
+      const sentenceBefore = new Set(mentionedFootnotes(before.fullSentence));
+      for (const number of mentionedFootnotes(now.fullSentence)) {
+        if (sentenceBefore.has(number) && !this.isSameNote(number)) sentenceNotes.add(number);
+      }
+      if (mentionedNeighbors(source.text).some((steps) => !this.isSameNeighbor(oldB, n, steps))) neighbor = true;
+      if (mentionedNeighbors(now.fullSentence).some((steps) => !this.isSameNeighbor(oldB, n, steps))) neighbor = true;
+      if (PREVIOUS_SOURCE.test(source.text) && !this.isSameNeighbor(oldB, n, -1)) previousSource = true;
+    }
+    const notes = [...new Set([...btlNotes, ...sentenceNotes])];
     return [
       this.unknownColor(now, hasColorHistory) && "The earlier sub doc didn't record text colors. Check them in the earlier draft",
       sentenceChanged && "The sentence changed",
       atlChanged && "The ATL covers a different part of the sentence",
+      notes.length === 1 && `Note ${notes[0]} may be a different footnote now, or cite something else`,
+      notes.length > 1 && `Notes ${notes.join(", ")} may be a different footnote now, or cite something else`,
+      neighbor && "It mentions the footnotes before or after it, which may be different ones now, or cite something else",
+      previousSource && "“Id.” may refer to a different source now",
       hasPlaceholder(`${now.btl}\n${now.fullSentence}`) && "It has a symbol, equation, picture or other content that the tool can't compare",
     ].filter((reason): reason is string => reason !== false);
   }

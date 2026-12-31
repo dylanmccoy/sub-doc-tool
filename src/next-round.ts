@@ -124,15 +124,26 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
     });
     const signOffs = JOBS.flatMap((job) => (shared.includes(job) ? lastAsked(old[0]!.signOffs, job) : toSignOff(round, job, [])));
     // Only the first row shows the whole BTL. A mark on words that are gone goes with the part they were in.
-    const marks = old.flatMap(({ content }) => content.marks.filter(({ field }) => field === "BTL"));
+    // For combined footnotes, scope each old footnote's BTL marks strictly to its own sources and offsets
+    // so a mark from one footnote never jumps onto another footnote's citation.
+    const marks = isCombined ? [] : old.flatMap(({ content }) => content.marks.filter(({ field }) => field === "BTL"));
     const fits = (mark: Mark) => addMarks({ text: btl, formats: formats.btl }, [mark]).formats !== formats.btl;
     const gone = marks.filter((mark) => !fits(mark));
     const parts = old.map(({ source }) => source.text);
-    const marksOf = (i: number) => [...old[i]!.content.marks.filter(({ field }) => field !== "BTL"), ...marksInPart(gone, parts, i)];
+    const marksOf = (i: number) => {
+      const own = old[i]!.content.marks;
+      if (!isCombined) return [...own.filter(({ field }) => field !== "BTL"), ...marksInPart(gone, parts, i)];
+      const groupId = old[i]!.groupId;
+      const groupIndices = old.flatMap((one, idx) => (one.groupId === groupId ? [idx] : []));
+      const localIdx = groupIndices.indexOf(i);
+      const groupParts = groupIndices.map((idx) => old[idx]!.source.text);
+      const groupMarks = groupIndices.flatMap((idx) => old[idx]!.content.marks.filter(({ field }) => field === "BTL"));
+      return [...own.filter(({ field }) => field !== "BTL"), ...marksInPart(groupMarks, groupParts, localIdx)];
+    };
 
     const isKept = new Set(now.flatMap(({ previous }) => previous ?? []));
     // The new text is the place for a comment on the ATL, full sentence or BTL from a row that has no source now.
-    const isOnText = ({ on }: CommentPlace) => on !== undefined && on.field !== "BTL part" && on.field !== "Meant";
+    const isOnText = ({ on }: CommentPlace) => on !== undefined && on.field !== "BTL part" && on.field !== "Meant" && on.field !== "From";
     const movedComments = now.length > 0 ? old.flatMap(({ content }, i) => (isKept.has(i) ? [] : content.comments.filter(isOnText))) : [];
     const toPlace = old
       .flatMap(({ source: { id, text, formats }, signOffs, content, added, fromNumber, localIndex, localCount }, i): (EntrySource & { content: RowContent })[] => {
@@ -243,7 +254,7 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
       const oldFootnotes = combinedFrom.map((b) => all[b]!);
       const oldRecorded = oldFootnotes.flatMap((one) => one.sources);
       const oldSources: OldSource[] = combinedFrom.flatMap((b) =>
-        divided[b]!.map((one, localIndex) => ({ ...one, fromNumber: all[b]!.number, localIndex, localCount: divided[b]!.length })),
+        divided[b]!.map((one, localIndex) => ({ ...one, groupId: b, fromNumber: all[b]!.number, localIndex, localCount: divided[b]!.length })),
       );
       const sources = replace(oldRecorded, oldSources, footnote, matches!, needsNewSignOffs, true);
       return { ...footnote, ...carryAroundAll(oldFootnotes, isAnyChanged), id: old.id, change, ...people, sources };
@@ -314,7 +325,7 @@ function marksInPart(marks: Mark[], parts: string[], i: number): Mark[] {
 }
 
 /** A source of the previous round, with what people put in its row. */
-type OldSource = Required<Pick<EntrySource, "signOffs" | "content" | "added">> & { source: RecordedSource; rowContent: RowContent; fromNumber?: number; localIndex?: number; localCount?: number };
+type OldSource = Required<Pick<EntrySource, "signOffs" | "content" | "added">> & { source: RecordedSource; rowContent: RowContent; groupId?: number; fromNumber?: number; localIndex?: number; localCount?: number };
 
 const hasToBePlaced = (source: EntrySource) => source.oldPart !== undefined && !source.isRemoved && hasSourcing(source);
 /** Whether nobody has checked the proof since its citation changed. Someone who has can also delete the line that asks for it. */

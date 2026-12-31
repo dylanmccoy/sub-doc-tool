@@ -125,7 +125,9 @@ function allFootnotes(entries: Entry[], bookmarks: Bookmarks, round: number): st
       const old = change?.previousNumber;
       const oldNumber =
         change?.previousNumbers && change.previousNumbers.length > 1
-          ? change.previousNumbers.join(", ")
+          ? change.label === "Unsure"
+            ? `Maybe ${change.previousNumbers.join(", ")}`
+            : change.previousNumbers.join(", ")
           : old === undefined
             ? NONE
             : change?.label === "Unsure"

@@ -28,6 +28,7 @@ const citationsIn = (btl: string) =>
     // A semicolon inside brackets isn't between two citations, as in "(on file; last visited May 2, 2024)".
     .filter((part) => /^[\p{Lu}\d][^()]*(?:\([^()]*\)[^()]*)*$/u.test(part) && wordCount(part) >= 4 && !SAYS_SOMETHING.test(part.replace(/\([^()]*\)/g, "")) && standsAlone(part));
 
+const plainPart = (part: string) => part.trim().replace(/[.;\s]+$/, "").replace(/\s+/g, " ").toLowerCase();
 export const citeParts = (btl: string): string[] =>
   splitAtSemicolons(btl)
     .map((part) => numberless(part).trim().replace(/[.;\s]+$/, "").replace(/\s+/g, " ").toLowerCase())
@@ -261,7 +262,7 @@ class Matcher {
       const ranked = ns
         .map((n) => ({ n, parts: citeParts(this.now[n]!.btl).length, words: wordCount(this.now[n]!.btl), sum: this.likeness(b, n).sum }))
         .sort((a, other) => other.parts - a.parts || other.words - a.words || other.sum - a.sum || a.n - other.n);
-      const isClear = ranked[0]!.parts > ranked[1]!.parts;
+      const isClear = ranked[0]!.parts > ranked[1]!.parts && this.splitRefsMatch(this.before[b]!.btl, ns.map((n) => this.now[n]!.btl).join("; "));
       const kept = ranked[0]!.n;
       this.splits.set(b, { before: b, now: ns, kept, isClear });
       for (const n of ns) if (n !== kept) this.reservedNow.add(n);
@@ -273,6 +274,34 @@ class Matcher {
         this.splitPossible.set(b, kept);
       }
     }
+  }
+
+  /** Whether every cross-reference number that changed in a split still maps to the same matched footnote. */
+  private splitRefsMatch(oldBtl: string, joinedNewBtl: string): boolean {
+    const oldParts = splitAtSemicolons(oldBtl);
+    const newParts = splitAtSemicolons(joinedNewBtl);
+    const oldKey = (p: string) => plainPart(numberless(p));
+    const remaining = [...newParts];
+    for (const oldP of oldParts) {
+      const exactAt = remaining.findIndex((q) => plainPart(q) === plainPart(oldP));
+      if (exactAt >= 0) {
+        remaining.splice(exactAt, 1);
+        continue;
+      }
+      const key = oldKey(oldP);
+      const matchAt = remaining.findIndex((q) => oldKey(q) === key);
+      if (matchAt < 0) return false;
+      const newP = remaining.splice(matchAt, 1)[0]!;
+      const oldNums = mentionedFootnotes(oldP);
+      const newNums = mentionedFootnotes(newP);
+      if (oldNums.length !== newNums.length) return false;
+      for (let i = 0; i < oldNums.length; i++) {
+        const bIdx = this.before.findIndex((f) => f.number === oldNums[i]!);
+        const nIdx = bIdx >= 0 ? this.found.get(bIdx) : undefined;
+        if (nIdx === undefined || this.now[nIdx]!.number !== newNums[i]!) return false;
+      }
+    }
+    return true;
   }
 
   /** Whether either round has several footnotes with this text, matched or not. */

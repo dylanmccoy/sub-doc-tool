@@ -1,8 +1,9 @@
 import { expect, test } from "@playwright/test";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { checkSettings, createSubDoc } from "../src/create-sub-doc";
 import { readSubDoc } from "../src/sub-doc-reader";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
-import { editRow, picture, prove, screenshots, sign, type as typeInRow } from "./support/edit-rows";
+import { editRow, picture, prove, ROW, screenshots, sign, type as typeInRow } from "./support/edit-rows";
 import { NOBODY, readBack, readIndexTable } from "./support/read-back";
 import { findDamage, readPictures } from "./support/sourcing";
 
@@ -122,7 +123,9 @@ test("an unclear 2-source split marks the best guess Unsure and labels the other
 
   const separated = createSubDoc({ draft: r2, previousSubDoc: first, choices: new Map([[0, "new"]]) });
   expect(separated.labels).toEqual({ New: 2, Deleted: 1 });
+  expect(readBack(separated.subDoc)[0]!.heading).toContain("Deleted footnotes");
   expect(readBack(separated.subDoc)[1]!.heading).toContain("Deleted footnotes");
+  expect(readBack(separated.subDoc)[2]!.heading).toContain("Deleted");
 });
 
 test("combining two footnotes on the same sentence carries both sources, marks where each came from, and survives a third round", () => {
@@ -210,4 +213,148 @@ test("combining footnotes where an old source is missing or edited keeps it as a
   const { subDoc } = createSubDoc({ draft: r2, previousSubDoc: round1(r1) });
   // Because Roe's page changed from 6 to 99, it is NOT an exact partition -> cautious Unsure!
   expect(readBack(subDoc)[0]!.heading).toContain("Unsure");
+});
+
+test("a combined footnote that matches a deleted footnote from an earlier round is Unsure and points to Deleted footnotes", () => {
+  const r1 = draftOf(
+    "Lamps glow. | Doe, Lamps 5 (1801).",
+    "Lamps glow. | Roe, Oils 6 (1802).",
+    "Lamps glow. | Doe, Lamps 5 (1801); Roe, Oils 6 (1802).",
+  );
+  const r2 = draftOf(
+    "Lamps glow. | Doe, Lamps 5 (1801).",
+    "Lamps glow. | Roe, Oils 6 (1802).",
+  );
+  const r3 = draftOf(
+    "Lamps glow. | Doe, Lamps 5 (1801); Roe, Oils 6 (1802).",
+  );
+  const s1 = round1(r1);
+  const s2 = createSubDoc({ draft: r2, previousSubDoc: s1 }).subDoc;
+  const s3 = createSubDoc({ draft: r3, previousSubDoc: s2 });
+  expect(s3.labels).toEqual({ Unsure: 1 });
+  const [entry] = readBack(s3.subDoc);
+  expect(entry!.heading).toContain("Unsure");
+  expect(entry!.heading).toContain("Deleted footnotes");
+  expect(entry!.heading).toContain("old FN 1 and old FN 2");
+  expect(readIndexTable(s3.subDoc, "All footnotes")[0]![1]).toEqual(["Maybe 1, 2"]);
+});
+
+test("a split-off footnote that matches a deleted footnote from an earlier round is Unsure and points to Deleted footnotes", () => {
+  const r1 = draftOf(
+    "Lamps glow. | Doe, Lamps 5 (1801); Roe, Oils 6 (1802); Poe, Wicks 7 (1803).",
+    "Lamps glow. | Poe, Wicks 7 (1803).",
+  );
+  const r2 = draftOf(
+    "Lamps glow. | Doe, Lamps 5 (1801); Roe, Oils 6 (1802); Poe, Wicks 7 (1803).",
+  );
+  const r3 = buildDraft({
+    body: p(t("Lamps glow."), fn(1), fn(2)),
+    footnotes: {
+      1: "Doe, Lamps 5 (1801); Roe, Oils 6 (1802).",
+      2: "Poe, Wicks 7 (1803).",
+    },
+  });
+  const s1 = round1(r1);
+  const s2 = createSubDoc({ draft: r2, previousSubDoc: s1 }).subDoc;
+  const s3 = createSubDoc({ draft: r3, previousSubDoc: s2 });
+  const entries = readBack(s3.subDoc);
+  expect(entries[1]!.heading).toContain("Unsure");
+  expect(entries[1]!.heading).toContain("Deleted footnotes");
+  expect(entries[1]!.heading).toContain("old FN 1");
+});
+
+test("a split or combination with a cross-reference rewritten to another footnote is flagged safely", () => {
+  // Split where supra note 3 changed to supra note 5 (pointing to a different footnote).
+  const splitR1 = draftOf(
+    "Lamps glow. | Doe, Lamps 5 (1801); Roe, supra note 3; Poe, Oils 7 (1803).",
+    "Wax melts. | Wax Source 2 (1800).",
+    "Old note. | Old Source 1 (1799).",
+    "Other note. | Different Source 9 (1850).",
+  );
+  const splitR2 = buildDraft({
+    body: p(t("Lamps glow."), fn(1), fn(2)) + p(t("Wax melts."), fn(3)) + p(t("Ice cracks."), fn(4)) + p(t("Old note."), fn(5)) + p(t("Other note."), fn(6)),
+    footnotes: {
+      1: "Doe, Lamps 5 (1801); Roe, supra note 6.",
+      2: "Poe, Oils 7 (1803).",
+      3: "Wax Source 2 (1800).",
+      4: "Ice Source 3 (1801).",
+      5: "Old Source 1 (1799).",
+      6: "Different Source 9 (1850).",
+    },
+  });
+  const splitRes = createSubDoc({ draft: splitR2, previousSubDoc: round1(splitR1) });
+  expect(readBack(splitRes.subDoc)[0]!.heading).toContain("Unsure");
+
+  // Combination where a cross-reference changed to point to a different footnote reports why sign-offs are requested.
+  const comboR1 = draftOf(
+    "Lamps glow. | Doe, Lamps 5 (1801); Roe, supra note 3.",
+    "Lamps glow. | Poe, Oils 7 (1803).",
+    "Old note. | Old Source 1 (1799).",
+    "Other note. | Different Source 9 (1850).",
+  );
+  const comboR2 = draftOf(
+    "Lamps glow. | Doe, Lamps 5 (1801); Roe, supra note 3; Poe, Oils 7 (1803).",
+    "Old note. | Replaced Source 8 (1860).",
+    "Other note. | Different Source 9 (1850).",
+  );
+  const comboRes = createSubDoc({ draft: comboR2, previousSubDoc: round1(comboR1) });
+  const comboHeading = readBack(comboRes.subDoc)[0]!.heading;
+  expect(comboHeading).toContain("Combined from old FN 1 and old FN 2");
+  expect(comboHeading).toContain("Note 3 may be a different footnote now");
+});
+
+test("a BTL highlight from the second combined footnote stays on that footnote's row and never jumps to the first", () => {
+  const r1 = draftOf(
+    "Lamps glow. | Smith, Lamps 5 (1801).",
+    "Lamps glow. | Smith, Oils 6 (1802).",
+  );
+  const r2 = draftOf("Lamps glow. | Smith, Lamps 5 (1801); Smith, Oils 6 (1802).");
+  const first = editRow(round1(r1), 1, (row) =>
+    row.replace(
+      "Smith, Oils 6 (1802).",
+      'Smith</w:t></w:r><w:r><w:rPr><w:highlight w:val="yellow"/></w:rPr><w:t xml:space="preserve">, Oils 6 (1802).',
+    ),
+  );
+  const { subDoc } = createSubDoc({ draft: r2, previousSubDoc: first });
+  const [entry] = readBack(subDoc, { hasSourcing: true, showFormatting: true });
+  expect(entry!.sources).toHaveLength(2);
+  const firstRow = JSON.stringify(entry!.sources[0]!.fields);
+  const secondRow = JSON.stringify(entry!.sources[1]!.fields);
+  expect(firstRow).not.toContain("highlight");
+  expect(secondRow).toContain("highlight");
+});
+
+test("a sub doc comment on From old footnote stays with its Old BTL part row in round 3", () => {
+  const r1 = draftOf(
+    "Lamps glow. | Doe, Lamps 5 (1801).",
+    "Lamps glow. | Roe, Oils 6 (1802).",
+  );
+  const r2 = draftOf("Lamps glow. | Doe, Lamps 5 (1801); Roe, Oils 6 (1802).");
+  const r3 = draftOf("Lamps glow. | Doe, Lamps 5 (1801); Poe, Wicks 7 (1803).");
+  const s2 = createSubDoc({ draft: r2, previousSubDoc: round1(r1) }).subDoc;
+  // Add a sub doc comment anchored on the From old footnote value of row 1 (Old FN 2).
+  const commented = editRow(s2, 1, (row) =>
+    row.replace(
+      "Old FN 2",
+      '</w:t></w:r><w:commentRangeStart w:id="99"/><w:r><w:t xml:space="preserve">Old FN 2</w:t></w:r><w:commentRangeEnd w:id="99"/><w:r><w:commentReference w:id="99"/></w:r><w:r><w:t xml:space="preserve">',
+    ),
+  );
+  const parts = unzipSync(commented);
+  const commentsXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:comment w:id="99" w:author="Ana" w:date="2026-10-08T00:00:00Z"><w:p><w:r><w:t>Check source</w:t></w:r></w:p></w:comment></w:comments>';
+  const rels = strFromU8(parts["word/_rels/document.xml.rels"]!).replace(
+    "</Relationships>",
+    '<Relationship Id="rIdC99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/></Relationships>',
+  );
+  const types = strFromU8(parts["[Content_Types].xml"]!).replace(
+    "</Types>",
+    '<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/></Types>',
+  );
+  const withComment = zipSync({ ...parts, "word/comments.xml": strToU8(commentsXml), "word/_rels/document.xml.rels": strToU8(rels), "[Content_Types].xml": strToU8(types) });
+  const s3 = createSubDoc({ draft: r3, previousSubDoc: withComment }).subDoc;
+  const docXml = strFromU8(unzipSync(s3)["word/document.xml"]!);
+  const rows = docXml.slice(docXml.lastIndexOf("<w:tr><w:trPr><w:cantSplit/>", docXml.indexOf("FN 1 ATL"))).match(ROW) ?? [];
+  const oldPartRow = rows.find((row) => row.includes("Old BTL part"));
+  expect(oldPartRow).toBeDefined();
+  expect(oldPartRow).toContain("commentReference");
+  expect(rows.find((row) => row.includes("Doe, Lamps 5") && !row.includes("Old BTL part"))).not.toContain("commentReference");
 });
