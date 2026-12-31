@@ -228,7 +228,8 @@ class Matcher {
     const isOnlyOne = (round: Footnote[], citation: string) => round.filter(({ btl }) => btl.includes(citation)).length === 1;
     const others = citationsIn(this.now[n]!.btl);
     // A bare section number such as 42 U.S.C. § 1983 can accompany many different cases.
-    return citationsIn(this.before[b]!.btl).some((one) => (!moved || /\p{L}{2}/u.test(one)) && others.includes(one) && isOnlyOne(this.before, one) && isOnlyOne(this.now, one));
+    return citationsIn(this.before[b]!.btl).some((one) =>
+      (!moved || !one.includes("§")) && others.includes(one) && isOnlyOne(this.before, one) && isOnlyOne(this.now, one));
   }
 
   /** Whether the new BTL still cites everything that the old one did, maybe on other pages, whatever was added. */
