@@ -1,3 +1,4 @@
+import { beforeCharacter } from "./unicode-boundary";
 import type { Element } from "@xmldom/xmldom";
 import type { ArticleComment, CommentParagraph, Thread } from "./article-comments";
 import type { OtherThread, PlacedThread } from "./comment-places";
@@ -548,4 +549,4 @@ export const commentMarks = (root: Element) => elements(root, "commentReference"
 
 const LONGEST = 200;
 /** Words to quote, which can be a whole page. */
-export const shorten = (words: string) => (words.length > LONGEST ? `${words.slice(0, LONGEST).trimEnd()}…` : words);
+export const shorten = (words: string) => (words.length > LONGEST ? `${words.slice(0, beforeCharacter(words, LONGEST)).trimEnd()}…` : words);
