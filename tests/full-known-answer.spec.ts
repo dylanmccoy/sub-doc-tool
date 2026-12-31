@@ -128,11 +128,16 @@ function expectSignOffsIntact(before: Uint8Array, after: Uint8Array, label: stri
         const key = signKey(s);
         recordOccurrences.set(key, [...(recordOccurrences.get(key) ?? []), source.id]);
       }
+      for (const s of (source.notCounted ?? []).flat()) {
+        if (!isDone(s)) continue;
+        const key = signKey(s);
+        recordOccurrences.set(key, [...(recordOccurrences.get(key) ?? []), `${source.id}:notCounted`]);
+      }
     }
     for (const [bucket, list] of [
       ["added", fn.added?.signOffs ?? []],
       ["belowOldParts", fn.added?.belowOldParts ?? []],
-      ["notCounted", (fn.added?.notCounted ?? []).flat()],
+      ["notCounted", (fn.added?.notCounted ?? []).flatMap((r) => [...r.signOffs, ...r.tables.flat()])],
     ] as const) {
       for (const s of list) {
         if (!isDone(s)) continue;
