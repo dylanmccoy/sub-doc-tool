@@ -33,3 +33,12 @@ test("previews retain complete characters at either side of the cutoff", () => {
   expect(shorten("x".repeat(198) + "🔥 check")).toBe("x".repeat(198) + "🔥…");
   expect(shorten("x".repeat(200) + "🔥 check")).toBe("x".repeat(200) + "…");
 });
+
+test("long deleted text keeps the suffix whole when the middle is omitted", () => {
+  const words = "x".repeat(307) + "🔥" + "y".repeat(132);
+  const body = p(commentStart(1) + tracked("del", gone(words)) + commentEnd(1), t("Lamps glow."), fn(1));
+  const { subDoc } = createSubDoc({ draft: draft(body, "Why?") });
+  const comments = readShownComments(subDoc).flatMap(({ text }) => text).join(" ").replaceAll("~~", "");
+  expect(comments).toContain("x".repeat(200) + " … " + "y".repeat(132));
+  expect(xml(subDoc, "word/comments.xml")).not.toContain("�");
+});
