@@ -140,7 +140,7 @@ test.describe("what people add to a row", () => {
     screenshots: [] as unknown[],
     linkedPictures: [] as string[],
   };
-  const written = () => writeSubDoc([{ ...entry(1, "Id."), fullSentence: "Lamp 1 glows and dims.", btl: "First.\nSecond." }], { customFields: ["Topic"] });
+  const written = () => writeSubDoc([{ ...entry(1, "First.\nSecond."), fullSentence: "Lamp 1 glows and dims." }], { customFields: ["Topic"] });
 
   /** The end of the line where a field is filled in. */
   const blank = (name: string) => `>${name}</w:t></w:r><w:r><w:t xml:space="preserve">  </w:t></w:r></w:p>`;
