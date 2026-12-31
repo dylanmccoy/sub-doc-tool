@@ -3,8 +3,33 @@ import { strFromU8, strToU8, unzipSync } from "fflate";
 import { LeadError } from "./lead-error";
 
 export const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-/** Word's "Strict Open XML" format has the same contents under other names. */
-const withUsualNames = (xml: string) => xml.replace(/http:\/\/purl\.oclc\.org\/ooxml\/(\w+)\/(\w+)/g, "http://schemas.openxmlformats.org/$1/2006/$2");
+const PACKAGE_RELATIONSHIPS = "http://schemas.openxmlformats.org/package/2006/relationships";
+const STRICT_OOXML = "http://purl.oclc.org/ooxml/";
+const STRICT_RELATIONSHIPS = STRICT_OOXML + "officeDocument/relationships/";
+
+const decodeCharRefs = (value: string) =>
+  value.replace(/&#(?:(\d+)|x([0-9a-fA-F]+));/g, (raw, dec, hex) => {
+    const code = dec ? Number.parseInt(dec, 10) : Number.parseInt(hex, 16);
+    return code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : raw;
+  });
+
+/** Adapt Strict namespace declarations while preserving XML text and other attributes. */
+function withUsualNames(xml: string): string {
+  if (!xml.includes(STRICT_OOXML) && !xml.includes("&#")) return xml;
+  // Consume comments, CDATA and processing instructions so that markup inside them stays literal.
+  return xml.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<[^\s<>!?/](?:[^<>"']|"[^"]*"|'[^']*')*>/g, (tag) => {
+    if (!tag.includes("xmlns") || tag.startsWith("<!") || tag.startsWith("<?")) return tag;
+    if (!tag.includes(STRICT_OOXML) && !tag.includes("&#")) return tag;
+    return tag.replace(/(\s+)([^\s=<>/]+)(\s*=\s*)(["'])([\s\S]*?)\4/g,
+      (attribute, space, name, equals, quote, value) => {
+        if (name !== "xmlns" && !name.startsWith("xmlns:")) return attribute;
+        const decoded = decodeCharRefs(value);
+        const usual = decoded.replace(/^http:\/\/purl\.oclc\.org\/ooxml\/(\w+)\/(\w+)$/, "http://schemas.openxmlformats.org/$1/2006/$2");
+        return usual === decoded ? attribute : space + name + equals + quote + usual + quote;
+      },
+    );
+  });
+}
 
 const notWord = (wanted: string) => new LeadError(`This isn't a Word document. Select the ${wanted}, saved as a Word Document (.docx).`);
 
@@ -93,7 +118,8 @@ export class WordFile {
     const stored = this.files[path];
     if (!stored) return undefined;
     const xml = /\.xml$/i.test(path) ? strFromU8(stored) : "";
-    const bytes = xml.includes("http://purl.oclc.org/ooxml/") ? strToU8(withUsualNames(xml)) : stored;
+    const usual = withUsualNames(xml);
+    const bytes = usual === xml ? stored : strToU8(usual);
     this.contentTypes ??= this.files["[Content_Types].xml"] ? childElements(this.parse("[Content_Types].xml").documentElement!) : [];
     const types = this.contentTypes;
     const own = types.find((el) => el.getAttribute("PartName")?.toLowerCase() === `/${path}`.toLowerCase());
@@ -112,14 +138,15 @@ export class WordFile {
     const folder = source.slice(0, source.lastIndexOf("/") + 1);
     const relsPath = `${folder}_rels/${source.slice(folder.length)}.rels`;
     if (!this.files[relsPath]) return [];
-    return Array.from(this.parse(relsPath).getElementsByTagName("Relationship"))
+    return Array.from(this.parse(relsPath).getElementsByTagNameNS(PACKAGE_RELATIONSHIPS, "Relationship"))
       .filter((el) => el.getAttribute("Target"))
       .map((el) => {
         const target = el.getAttribute("Target")!;
         const isExternal = el.getAttribute("TargetMode") === "External";
+        const type = el.getAttribute("Type") ?? "";
         return {
           id: el.getAttribute("Id") ?? "",
-          type: el.getAttribute("Type") ?? "",
+          type: type.startsWith(STRICT_RELATIONSHIPS) ? RELATIONSHIPS + "/" + type.slice(STRICT_RELATIONSHIPS.length) : type,
           target: isExternal ? target : target.startsWith("/") ? target.slice(1) : resolvePath(folder + target),
           isExternal,
         };
