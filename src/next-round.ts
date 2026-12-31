@@ -3,7 +3,7 @@ import type { Draft, Footnote } from "./draft-reader";
 import { hasSourcing, NO_CONTENT, type AddedRow, type CommentPlace, type Entry, type EntrySource, type PartOfBtl, type RowContent } from "./entry";
 import { EARLIER_PROOF, EDITED_PROOF, headingParts, LOST_PROOF, NEW_PROOF, NO_PROOF, oldPartName } from "./entry-fields";
 import { CarryOver, type Previous } from "./carry-over";
-import { addMarks, keepMark, type Mark } from "./marks";
+import { addMarks, clipRunContext, keepMark, type Mark } from "./marks";
 import { slice, type FormattedText } from "./formatted-text";
 import { isDeleted, type Change } from "./labels";
 import { footnoteId, sourceId } from "./markers";
@@ -315,12 +315,22 @@ function divideAgain(parts: PartOfBtl[], before: string, now: string): Map<PartO
 /** Moves marks on a whole BTL to one of its parts. */
 function marksInPart(marks: Mark[], parts: string[], i: number): Mark[] {
   const from = parts.slice(0, i).join("").length;
-  const to = from + parts[i]!.length;
-  return marks.flatMap(({ start, words, before, after, format }) => {
-    const [first, last] = [Math.max(start, from), Math.min(start + words.length, to)];
-    const own = words.slice(first - start, Math.max(last - start, 0)).trimEnd();
-    if (first >= last || !own) return [];
-    return [{ field: "BTL part" as const, start: first - from, words: own, before: first === start ? before : "", after: last === start + words.length ? after : "", format }];
+  const source = parts[i]!;
+  const textStarts = from + source.length - source.trimStart().length;
+  const textEnds = from + source.trimEnd().length;
+  return marks.flatMap((mark) => {
+    const { start, words, before, after, format } = mark;
+    const [first, last] = [
+      Math.max(start, mark.runContext ? textStarts : from),
+      Math.min(start + words.length, mark.runContext ? textEnds : from + source.length),
+    ];
+    if (first >= last) return [];
+    const text = words.slice(first - start, last - start);
+    const context = clipRunContext(mark, textStarts, textEnds, first, last);
+    const own = context?.after.trim() ? text : text.trimEnd();
+    if (!own) return [];
+    const runContext = clipRunContext(mark, textStarts, textEnds, first, first + own.length);
+    return [{ field: "BTL part" as const, start: first - from, words: own, before: first === start ? before : "", after: last === start + words.length ? after : "", ...(runContext && { runContext }), format }];
   });
 }
 

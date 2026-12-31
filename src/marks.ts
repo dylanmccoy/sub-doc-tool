@@ -74,7 +74,7 @@ export function readMarks(paragraph: Element, { field, content }: Pick<ToolLine,
     for (const { text: part, format: draft } of pieces(slice(content, start, runEnd))) {
       const to = from + part.length;
       const format = addedFormat(run, draft);
-      if (part.trim() && Object.keys(format).length > 0) {
+      if (Object.keys(format).length > 0) {
         const runContext = {
           before: outer.before + content.text.slice(start, from),
           after: content.text.slice(to, runEnd) + outer.after,
@@ -118,6 +118,18 @@ export function addMarks(content: FormattedText, marks: Mark[]): FormattedText {
   return { ...content, formats };
 }
 
+/** Keeps only the matching context within the selected text or source. */
+export function clipRunContext(mark: Mark, from: number, to: number, start: number, end: number): Mark["runContext"] {
+  const { runContext, words } = mark;
+  if (!runContext) return undefined;
+  const anchorAt = mark.start - runContext.before.length;
+  const anchor = runContext.before + words + runContext.after;
+  return {
+    before: anchor.slice(Math.max(0, from - anchorAt), start - anchorAt),
+    after: anchor.slice(end - anchorAt, to - anchorAt),
+  };
+}
+
 /** Keeps a mark on a text that was edited in one place. The mark stays on the words before and after the edit. */
 export function keepMark(mark: Mark, before: string, now: string): Mark[] {
   const context = mark.runContext ?? mark;
@@ -130,9 +142,15 @@ export function keepMark(mark: Mark, before: string, now: string): Mark[] {
   while (sameAtEnd < shorter - same && before.at(-1 - sameAtEnd) === now.at(-1 - sameAtEnd)) sameAtEnd++;
   while (sameAtEnd > 0 && (isInWord(before, before.length - sameAtEnd) || isInWord(now, now.length - sameAtEnd))) sameAtEnd--;
   const end = mark.start + mark.words.length;
-  const part = (from: number, to: number, moved: number): Mark[] =>
-    from < to && before.slice(from, to).trim() ? [{ ...mark, runContext: undefined, start: from + moved, words: before.slice(from, to), before: from === mark.start ? mark.before : "", after: to === end ? mark.after : "" }] : [];
-  return [...part(mark.start, Math.min(end, same), 0), ...part(Math.max(mark.start, before.length - sameAtEnd), end, now.length - before.length)];
+  const part = (first: number, last: number, from: number, to: number, moved: number): Mark[] => {
+    if (first >= last) return [];
+    const words = before.slice(first, last);
+    const runContext = clipRunContext(mark, from, to, first, last);
+    if (!words.trim() && !runContext?.before.trim() && !runContext?.after.trim()) return [];
+    return [{ ...mark, runContext, start: first + moved, words, before: first === mark.start ? mark.before : "", after: last === end ? mark.after : "" }];
+  };
+  const suffix = before.length - sameAtEnd;
+  return [...part(mark.start, Math.min(end, same), 0, same, 0), ...part(Math.max(mark.start, suffix), end, suffix, before.length, now.length - before.length)];
 }
 
 function overlay(spans: FormatSpan[], added: FormatSpan): FormatSpan[] {
