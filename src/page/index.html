@@ -24,6 +24,55 @@
 <label for="sub-doc">Current sub doc (.docx)</label>
 <input id="sub-doc" type="file" accept=".docx,.docm">
 <p>It is never changed. The new sub doc takes its people, custom fields and settings from it.</p>
+<details id="unsure" hidden>
+<summary></summary>
+<p>Same footnote keeps the earlier work with this entry. New footnote puts the old entry under Deleted footnotes. Leave Unsure keeps the old work here for someone to check in Word.</p>
+<p>Review matches before assigning CC and QC. Changing a match or skipping all can clear assignments on affected rows.</p>
+<button type="button" id="skip">Skip all and create</button>
+<div id="pairs"></div>
+</details>
+<section id="batch-assignments" hidden aria-labelledby="batch-heading">
+<h2 id="batch-heading">Assign CC and QC</h2>
+<p id="batch-summary"></p>
+<div id="batch-body">
+<div class="batch-controls">
+<div class="batch-person">
+<label for="batch-person">Person</label>
+<input id="batch-person" type="text" list="known-people" placeholder="Existing or new name">
+<datalist id="known-people"></datalist>
+</div>
+<fieldset class="batch-jobs">
+<legend>Job</legend>
+<label class="option"><input id="batch-cc" type="checkbox" checked> CC</label>
+<label class="option"><input id="batch-qc" type="checkbox" checked> QC</label>
+</fieldset>
+<div class="batch-buttons">
+<button id="batch-apply" type="button">Assign to selected</button>
+<button id="batch-clear" type="button">Leave unassigned</button>
+</div>
+</div>
+<div class="batch-select">
+<button id="batch-select-all" type="button">Select all</button>
+<button id="batch-select-none" type="button">Select none</button>
+</div>
+<p id="batch-message" aria-live="polite"></p>
+<div class="batch-table-wrap">
+<table id="batch-table">
+<thead>
+<tr>
+<th scope="col">Select</th>
+<th scope="col">FN</th>
+<th scope="col">Label</th>
+<th scope="col">Source</th>
+<th scope="col">CC</th>
+<th scope="col">QC</th>
+</tr>
+</thead>
+<tbody id="batch-rows"></tbody>
+</table>
+</div>
+</div>
+</section>
 </div>
 <label for="draft">Article draft (.docx)</label>
 <input id="draft" type="file" accept=".docx,.docm">
@@ -44,12 +93,6 @@
 <p id="custom-fields-hint">Each one is added to every entry, blank and in this order.</p>
 <label class="option"><input id="full-sentence" type="checkbox" checked> Show the full sentence when the ATL is only part of it</label>
 </div>
-<details id="unsure" hidden>
-<summary></summary>
-<p>Same footnote keeps the earlier work with this entry. New footnote puts the old entry under Deleted footnotes. Leave Unsure keeps the old work here for someone to check in Word.</p>
-<button type="button" id="skip">Skip all and create</button>
-<div id="pairs"></div>
-</details>
 <button type="submit">Create sub doc</button>
 </form>
 <div id="messages" role="status"></div>
