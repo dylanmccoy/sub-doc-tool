@@ -466,3 +466,49 @@ test("in a later round, the lead sees sources needing sign-offs and assigns CC a
   expect(requests.filter((url) => !/^(file|blob):/.test(url))).toEqual([]);
   expect(consoleErrors).toEqual([]);
 });
+
+test("UI does not falsely claim a dated row will finish when left unassigned, and names only the jobs actually updated", async ({ page }) => {
+  const doe = "Jane Doe, Lamps, 5 Inv. L. Rev. 4, 9 (1801)";
+  const draft = Buffer.from(buildDraft({ body: p(t("Lamps glow."), fn(1)), footnotes: { 1: `${doe}.` } }));
+  const r1Raw = createSubDoc({
+    draft,
+    cc: [{ person: "Ana Lark", footnotes: "1" }],
+    qc: [{ person: "Ben Moss", footnotes: "1" }],
+  }).subDoc;
+  // FN 1 CC finished; FN 1 QC has a valid date but blank name (wouldFinish).
+  const r1 = Buffer.from(
+    editEntries(r1Raw, (xml) => {
+      let nth = -1;
+      return xml
+        .split(/(?=<w:tr><w:tc><w:tcPr><w:tcW w:w="1008")/)
+        .map((line) => {
+          if (!/<w:t xml:space="preserve">(?:CC|QC)<\/w:t>/.test(line.slice(0, 900))) return line;
+          nth++;
+          const fill = (control: string, words: string) =>
+            control.replace("<w:showingPlcHdr/>", "").replace(/<w:sdtContent>.*?<\/w:sdtContent>/, () => `<w:sdtContent>${t(words)}</w:sdtContent>`);
+          const [before, nameControl, dateControl, ...others] = line.split(/(?=<w:sdt>)/);
+          const filledDate = fill(dateControl!, "Oct 6, 2026").replace("<w:date>", '<w:date w:fullDate="2026-10-06T00:00:00Z">');
+          if (nth === 0) return [before, nameControl, filledDate, ...others].join("");
+          const blankName = nameControl!.replace(/<w:sdtContent>.*?<\/w:sdtContent>/, () => `<w:sdtContent>${t("Unassigned: type a name")}</w:sdtContent>`).replace("<w:text/>", "<w:showingPlcHdr/><w:text/>");
+          return [before, blankName, filledDate, ...others].join("");
+        })
+        .join("");
+    }),
+  );
+
+  await page.getByLabel("The next round").check();
+  await page.getByLabel("Current sub doc (.docx)").setInputFiles({ name: "round-1.docx", mimeType: "", buffer: r1 });
+  await page.getByLabel("Article draft").setInputFiles({ name: "draft-2.docx", mimeType: "", buffer: draft });
+
+  const batch = page.getByRole("region", { name: "Assign CC and QC" });
+  const row = batch.locator("tbody tr").first();
+  await expect(row).toContainText("assigning a name marks it done");
+
+  // Leave both CC and QC checked (default) — only QC is open.
+  await row.getByRole("checkbox").check();
+  await batch.getByRole("button", { name: "Leave unassigned" }).click();
+  await expect(batch.locator("#batch-message")).toContainText("Left QC unassigned for 1 row.");
+  await expect(batch.locator("#batch-message")).not.toContainText("CC");
+  await expect(row).not.toContainText("will count as done");
+  await expect(row).toContainText("Has date “Oct 6, 2026”");
+});

@@ -385,4 +385,138 @@ test.describe("applying batch assignments in createSubDoc", () => {
       { round: "2", job: "QC", name: "", date: "" },
     ]);
   });
+
+  test("collapsing overlapping unworked sign-offs and updating a dated sign-off in the same batch never shifts indices", () => {
+    const entry = {
+      id: "f1",
+      number: 1,
+      atl: "Lamps glow.",
+      fullSentence: "Lamps glow.",
+      btl: `${DOE}.`,
+      formats: { atl: [], fullSentence: [], btl: [] },
+      change: { label: "Unchanged" as const },
+      cc: [],
+      qc: [],
+      sources: [
+        {
+          id: "s1",
+          text: `${DOE}.`,
+          formats: [],
+          signOffs: [
+            { round: "1", job: "CC" as const, name: "Ana", date: "" },
+            { round: "1", job: "CC" as const, name: "Ben", date: "" },
+            { round: "1", job: "CC" as const, name: "Cy", date: "soon" },
+            { round: "1", job: "QC" as const, name: "Ben", date: "" },
+          ],
+        },
+      ],
+    };
+    const { items } = listSignOffsToAssign([entry], 2);
+    const main = items.find((one) => one.key === "s1")!;
+    const dated = items.find((one) => one.hasDate)!;
+    const updated = applyBatchAssignments([entry], 2, [
+      { key: main.key, cc: "Di" },
+      { key: dated.key, cc: "Eve" },
+    ]);
+    expect(updated[0]!.sources[0]!.signOffs).toEqual([
+      { round: "1", job: "CC", name: "Di", date: "" },
+      { round: "1", job: "CC", name: "Eve", date: "soon" },
+      { round: "1", job: "QC", name: "Ben", date: "" },
+    ]);
+  });
+
+  test("end-to-end createSubDoc handles collapsing overlapping CC plus assigning a trailing dated blank-name QC", () => {
+    const r1 = sign(
+      round1(
+        [`Lamps glow. | ${DOE}.`],
+        [
+          { person: "Ana Lark", footnotes: "1" },
+          { person: "Ben Moss", footnotes: "1" },
+        ],
+        [{ person: "Cy Fenn", footnotes: "1" }],
+      ),
+      new Map([[2, { name: "", date: "Oct 6, 2026" }]]),
+    );
+    const draft2 = draftOf(`Lamps glow. | ${DOE}.`);
+    const items = checkSettings({ draft: draft2, previousSubDoc: r1 }).signOffsToAssign!;
+    const main = items.find((one) => !one.hasDate)!;
+    const dated = items.find((one) => one.hasDate)!;
+    const { subDoc } = createSubDoc({
+      draft: draft2,
+      previousSubDoc: r1,
+      batchAssignments: [
+        { key: main.key, cc: "Di Reed" },
+        { key: dated.key, qc: "Eve Park" },
+      ],
+    });
+    expect(signOffSummary(subDoc, "FN 1")).toEqual([["1 CC Di Reed", "1 QC Eve Park: Oct 6, 2026"]]);
+  });
+
+  test("exposes an unworked earlier-round sign-off even when a later round added a new unworked sign-off for the same job", () => {
+    const r1 = sign(
+      round1(
+        [`Lamps glow. | ${DOE}.`],
+        [
+          { person: "Ana Lark", footnotes: "1" },
+          { person: "Ben Moss", footnotes: "1" },
+        ],
+        [{ person: "Cy Fenn", footnotes: "1" }],
+      ),
+      new Map([
+        [1, { date: "Oct 6, 2026" }],
+        [2, { date: "Oct 6, 2026" }],
+      ]),
+    );
+    const draft2 = draftOf(`Lamps glow. | ${DOE.replace("9", "12")}.`);
+    const items = checkSettings({ draft: draft2, previousSubDoc: r1 }).signOffsToAssign!;
+    const earlier = items.find((one) => one.round === "1" && one.cc.open && one.cc.name === "Ana Lark");
+    expect(earlier).toBeDefined();
+    const main = items.find((one) => one.round === "2")!;
+    const { subDoc } = createSubDoc({
+      draft: draft2,
+      previousSubDoc: r1,
+      batchAssignments: [
+        { key: main.key, cc: "Di Reed", qc: "Eve Park" },
+        { key: earlier!.key, cc: "Fay Lin" },
+      ],
+    });
+    expect(signOffSummary(subDoc, "FN 1")).toEqual([
+      ["1 CC Fay Lin", "1 CC Ben Moss: Oct 6, 2026", "1 QC Cy Fenn: Oct 6, 2026", "2 CC Di Reed", "2 QC Eve Park"],
+    ]);
+  });
+
+  test("keeps distinct non-numeric or blank round strings separate and preserves backgrounds when updating one row", () => {
+    const entry = {
+      id: "f1",
+      number: 1,
+      atl: "Lamps glow.",
+      fullSentence: "Lamps glow.",
+      btl: `${DOE}.`,
+      formats: { atl: [], fullSentence: [], btl: [] },
+      change: { label: "Unchanged" as const },
+      cc: [],
+      qc: [],
+      sources: [
+        {
+          id: "s1",
+          text: `${DOE}.`,
+          formats: [],
+          signOffs: [
+            { round: "?", job: "CC" as const, name: "Ana", date: "", backgrounds: { "0": "FFFF00" } },
+            { round: "", job: "CC" as const, name: "Ben", date: "" },
+          ],
+        },
+      ],
+    };
+    const { items } = listSignOffsToAssign([entry], 2);
+    expect(items.map((one) => [one.round, one.cc.name])).toEqual([
+      ["?", "Ana"],
+      ["", "Ben"],
+    ]);
+    const updated = applyBatchAssignments([entry], 2, [{ key: items[0]!.key, cc: "Di" }]);
+    expect(updated[0]!.sources[0]!.signOffs).toEqual([
+      { round: "?", job: "CC", name: "Di", date: "", backgrounds: { "0": "FFFF00" } },
+      { round: "", job: "CC", name: "Ben", date: "" },
+    ]);
+  });
 });

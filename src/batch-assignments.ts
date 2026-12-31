@@ -59,8 +59,8 @@ const roundNumber = ({ round }: SignOff) => Number(round) || 0;
 
 function latestRound(signOffs: SignOff[]): SignOff[] {
   if (signOffs.length === 0) return [];
-  const last = Math.max(...signOffs.map(roundNumber));
-  return signOffs.filter((one) => roundNumber(one) === last);
+  const target = [...signOffs].sort((a, b) => roundNumber(b) - roundNumber(a))[0]!.round;
+  return signOffs.filter((one) => one.round === target);
 }
 
 function normalizeName(raw: string): string {
@@ -128,9 +128,40 @@ function itemsFor(baseKey: string, footnote: string, label: Label, citation: str
   const qc = describeJob(signOffs, "QC");
   if (cc.open || qc.open) {
     const round = [cc, qc]
-      .filter((slot) => slot.open && slot.round)
+      .filter((slot) => slot.open && slot.round !== undefined)
       .sort((a, b) => (Number(b.round) || 0) - (Number(a.round) || 0))[0]?.round ?? "";
     items.push({ key: baseKey, footnote, label, citation, round, hasDate: false, cc, qc });
+  }
+  const earlierGroups = new Map<string, { job: Job; round: string; rows: SignOff[] }>();
+  for (const one of signOffs) {
+    if (!isUnworked(one)) continue;
+    const mainRound = one.job === "CC" ? (cc.open ? cc.round : undefined) : (qc.open ? qc.round : undefined);
+    if (one.round === mainRound) continue;
+    const tag = `${one.job}:${one.round}`;
+    const group = earlierGroups.get(tag) ?? { job: one.job, round: one.round, rows: [] };
+    group.rows.push(one);
+    earlierGroups.set(tag, group);
+  }
+  const closedSlot: JobSlot = { open: false, done: false, name: "" };
+  for (const [tag, { job, round, rows }] of earlierGroups) {
+    const names = rows.map(({ name }) => name);
+    const openSlot: JobSlot = {
+      open: true,
+      done: false,
+      name: names.length === 1 ? names[0]! : names.map((one) => one || "Unassigned").join("; "),
+      names,
+      round,
+    };
+    items.push({
+      key: `${baseKey}:earlier:${tag}`,
+      footnote,
+      label,
+      citation,
+      round,
+      hasDate: false,
+      cc: job === "CC" ? openSlot : closedSlot,
+      qc: job === "QC" ? openSlot : closedSlot,
+    });
   }
   const seen = new Map<string, number>();
   for (const one of signOffs) {
@@ -146,7 +177,6 @@ function itemsFor(baseKey: string, footnote: string, label: Label, citation: str
       round: one.round,
       ...(one.name === "" && isDone({ ...one, name: "Anyone" }) && { wouldFinish: true }),
     };
-    const closedSlot: JobSlot = { open: false, done: false, name: "" };
     items.push({
       key: `${baseKey}:dated:${tag}:${idx}`,
       footnote,
@@ -185,48 +215,64 @@ export function listSignOffsToAssign(entries: Entry[], round: number): { items: 
 }
 
 function updateSignOffs(baseKey: string, signOffs: SignOff[], byKey: Map<string, BatchAssignment>): SignOff[] | undefined {
-  let updated: SignOff[] | undefined;
-  const ensure = () => (updated ??= signOffs.map((one) => ({ ...one })));
+  // Apply dated unfinished updates first so array indices match the original signOffs 1:1.
+  let datedChanged = false;
+  const seen = new Map<string, number>();
+  const withDated = signOffs.map((one) => {
+    if (!isDatedUnfinished(one)) return one;
+    const tag = `${one.job}:${one.round}`;
+    const idx = seen.get(tag) ?? 0;
+    seen.set(tag, idx + 1);
+    const dated = byKey.get(`${baseKey}:dated:${tag}:${idx}`);
+    if (!dated) return one;
+    const requested = one.job === "CC" ? dated.cc : dated.qc;
+    if (requested === undefined) return one;
+    datedChanged = true;
+    return { ...one, name: normalizeName(requested) };
+  });
+  let current = datedChanged ? withDated : signOffs;
+  let updated: SignOff[] | undefined = datedChanged ? withDated : undefined;
+
+  const replaceUnworked = (job: Job, targetRound: string, requested: string) => {
+    const matching = current.filter((one) => one.job === job && isUnworked(one) && one.round === targetRound);
+    if (matching.length === 0) return;
+    const name = normalizeName(requested);
+    const next: SignOff[] = [];
+    let replaced = false;
+    for (const one of current) {
+      if (one.job === job && isUnworked(one) && one.round === targetRound) {
+        if (!replaced) {
+          next.push(matching.length === 1 ? { ...one, name } : { round: targetRound, job, name, date: "" });
+          replaced = true;
+        }
+        continue;
+      }
+      next.push(one);
+    }
+    current = next;
+    updated = next;
+  };
 
   const main = byKey.get(baseKey);
   if (main) {
     for (const job of JOBS) {
       const requested = job === "CC" ? main.cc : main.qc;
       if (requested === undefined) continue;
-      const list = updated ?? signOffs;
-      const unworked = latestRound(list.filter((one) => one.job === job && isUnworked(one)));
-      if (unworked.length === 0) continue;
-      const targetRound = unworked[0]!.round;
-      const name = normalizeName(requested);
-      const next: SignOff[] = [];
-      let replaced = false;
-      for (const one of list) {
-        if (one.job === job && isUnworked(one) && one.round === targetRound) {
-          if (!replaced) {
-            next.push(unworked.length === 1 ? { ...one, name } : { round: targetRound, job, name, date: "" });
-            replaced = true;
-          }
-          continue;
-        }
-        next.push(one);
-      }
-      updated = next;
+      const unworked = latestRound(current.filter((one) => one.job === job && isUnworked(one)));
+      if (unworked.length > 0) replaceUnworked(job, unworked[0]!.round, requested);
     }
   }
 
-  const seen = new Map<string, number>();
-  signOffs.forEach((one, index) => {
-    if (!isDatedUnfinished(one)) return;
-    const tag = `${one.job}:${one.round}`;
-    const idx = seen.get(tag) ?? 0;
-    seen.set(tag, idx + 1);
-    const dated = byKey.get(`${baseKey}:dated:${tag}:${idx}`);
-    if (!dated) return;
-    const requested = one.job === "CC" ? dated.cc : dated.qc;
-    if (requested === undefined) return;
-    const list = ensure();
-    list[index] = { ...list[index]!, name: normalizeName(requested) };
-  });
+  const earlierTargets = new Map<string, { job: Job; round: string; requested: string }>();
+  for (const one of current) {
+    if (!isUnworked(one)) continue;
+    const key = `${baseKey}:earlier:${one.job}:${one.round}`;
+    const earlier = byKey.get(key);
+    if (!earlier) continue;
+    const requested = one.job === "CC" ? earlier.cc : earlier.qc;
+    if (requested !== undefined) earlierTargets.set(key, { job: one.job, round: one.round, requested });
+  }
+  for (const { job, round, requested } of earlierTargets.values()) replaceUnworked(job, round, requested);
 
   return updated;
 }

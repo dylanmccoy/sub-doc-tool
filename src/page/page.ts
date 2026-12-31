@@ -138,7 +138,7 @@ function renderSlot(slot: JobSlot, pending: string | undefined): HTMLElement {
     td.append(element("strong", pending || "Unassigned"));
     if (slot.round) td.append(Object.assign(element("span", `Round ${slot.round}`), { className: "batch-note" }));
     if (slot.date) {
-      const note = slot.wouldFinish ? `Has date “${slot.date}” — will count as done` : `Has date “${slot.date}”`;
+      const note = slot.wouldFinish && pending !== "" ? `Has date “${slot.date}” — will count as done` : `Has date “${slot.date}”`;
       td.append(Object.assign(element("span", note), { className: "batch-note" }));
     }
     return td;
@@ -238,12 +238,14 @@ function applyBatch(clear: boolean) {
   }
   let updatedRows = 0;
   let skippedDone = 0;
+  const updatedJobs = new Set<Job>();
   for (const item of chosen) {
     const openJobs = jobs.filter((job) => (job === "CC" ? item.cc.open : item.qc.open));
     if (openJobs.length < jobs.length) skippedDone++;
     if (openJobs.length === 0) continue;
     const entry = pendingAssignments.get(item.key) ?? {};
     for (const job of openJobs) {
+      updatedJobs.add(job);
       if (job === "CC") entry.cc = name;
       else entry.qc = name;
     }
@@ -253,7 +255,7 @@ function applyBatch(clear: boolean) {
   if (name) addKnownPerson(name);
   selectedKeys.clear();
   renderBatch();
-  const jobLabel = jobs.join(" and ");
+  const jobLabel = (updatedJobs.size > 0 ? [...updatedJobs].sort() : jobs).join(" and ");
   const rowWord = updatedRows === 1 ? "1 row" : `${updatedRows} rows`;
   const note = skippedDone > 0 ? " Finished or unavailable sign-offs were left unchanged." : "";
   if (updatedRows === 0) {
