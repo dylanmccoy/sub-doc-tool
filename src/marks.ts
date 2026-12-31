@@ -1,5 +1,5 @@
 import type { Element } from "@xmldom/xmldom";
-import type { Format, FormattedText, FormatSpan } from "./formatted-text";
+import { pieces, slice, type Format, type FormattedText, type FormatSpan } from "./formatted-text";
 import type { ToolLine } from "./sub-doc-reader";
 import type { ToolField } from "./entry-fields";
 import { escape } from "./markup";
@@ -16,6 +16,8 @@ export interface Mark {
   /** The rest of the word that they start or end in. */
   before: string;
   after: string;
+  /** The rest of the original Word run and its boundary words, if it was split. */
+  runContext?: { before: string; after: string };
   format: Format;
 }
 
@@ -25,11 +27,13 @@ const isOn = (settings: Element, name: string) => {
 };
 
 /** The formatting of a run that the draft didn't have there. */
-function addedFormat(run: Element, { bold, italic, underline, strikethrough, doubleStrikethrough, color }: Format): Format {
+function addedFormat(run: Element, draft: Format): Format {
+  const { bold, italic, allCaps, smallCaps, underline, strikethrough, doubleStrikethrough, color, position } = draft;
   const settings = findW(run, "rPr");
   if (!settings) return {};
   const fill = attr(findW(settings, "shd") ?? settings, "fill");
   const ink = valOf(settings, "color")?.toUpperCase();
+  const align = valOf(settings, "vertAlign");
   const extra =
     (isOn(settings, "highlight") ? `<w:highlight w:val="${escape(valOf(settings, "highlight")!)}"/>` : "") +
     (fill && fill !== "auto" ? `<w:shd w:val="clear" w:color="auto" w:fill="${escape(fill)}"/>` : "");
@@ -37,8 +41,12 @@ function addedFormat(run: Element, { bold, italic, underline, strikethrough, dou
     ...(ink && ink !== "AUTO" && ink !== color && { color: ink }),
     ...(!bold && isOn(settings, "b") && { bold: true as const }),
     ...(!italic && isOn(settings, "i") && { italic: true as const }),
+    ...(!allCaps && isOn(settings, "caps") && { allCaps: true as const }),
+    ...(!smallCaps && isOn(settings, "smallCaps") && { smallCaps: true as const }),
     ...(!underline && isOn(settings, "u") && { underline: valOf(settings, "u") ?? "single" }),
-    ...(!strikethrough && !doubleStrikethrough && isOn(settings, "strike") && { strikethrough: true as const }),
+    ...(!strikethrough && isOn(settings, "strike") && { strikethrough: true as const }),
+    ...(!doubleStrikethrough && isOn(settings, "dstrike") && { doubleStrikethrough: true as const }),
+    ...(align !== position && (align === "superscript" || align === "subscript") && { position: align }),
     ...(extra && { marks: extra }),
   };
 }
@@ -59,9 +67,23 @@ export function readMarks(paragraph: Element, { field, content }: Pick<ToolLine,
     at += text.length;
     const words = content.text.slice(start, start + typed.length);
     if (!words.trim() || words.toLowerCase() !== typed.toLowerCase()) continue;
-    const drafts = content.formats.find((span) => span.start <= start && start < span.end)?.format ?? {};
-    const format = addedFormat(run, drafts);
-    if (Object.keys(format).length > 0) marks.push({ field, start, words, ...restOfWords(content.text, start, start + words.length), format });
+    // Word can save one run across several spans of draft formatting.
+    const runEnd = start + words.length;
+    const outer = restOfWords(content.text, start, runEnd);
+    let from = start;
+    for (const { text: part, format: draft } of pieces(slice(content, start, runEnd))) {
+      const to = from + part.length;
+      const format = addedFormat(run, draft);
+      if (Object.keys(format).length > 0) {
+        const runContext = {
+          before: outer.before + content.text.slice(start, from),
+          after: content.text.slice(to, runEnd) + outer.after,
+        };
+        const boundary = from === start && to === runEnd ? outer : restOfWords(content.text, from, to);
+        marks.push({ field, start: from, words: part, ...boundary, ...(part === words ? {} : { runContext }), format });
+      }
+      from = to;
+    }
   }
   return marks;
 }
@@ -82,7 +104,9 @@ function paragraphOf(run: Element): Element {
 /** Puts marks back on the same words, if the field still has them. */
 export function addMarks(content: FormattedText, marks: Mark[]): FormattedText {
   let { formats } = content;
-  for (const { start, words, before, after, format } of marks) {
+  for (const mark of marks) {
+    const { start, words, format } = mark;
+    const { before, after } = mark.runContext ?? mark;
     const whole = before + words + after;
     const wasAt = start - before.length;
     const found = findWords(content.text, whole, wasAt) === wasAt ? wasAt : findWords(content.text, whole);
@@ -94,9 +118,22 @@ export function addMarks(content: FormattedText, marks: Mark[]): FormattedText {
   return { ...content, formats };
 }
 
+/** Keeps only the matching context within the selected text or source. */
+export function clipRunContext(mark: Mark, from: number, to: number, start: number, end: number): Mark["runContext"] {
+  const { runContext, words } = mark;
+  if (!runContext) return undefined;
+  const anchorAt = mark.start - runContext.before.length;
+  const anchor = runContext.before + words + runContext.after;
+  return {
+    before: anchor.slice(Math.max(0, from - anchorAt), start - anchorAt),
+    after: anchor.slice(end - anchorAt, to - anchorAt),
+  };
+}
+
 /** Keeps a mark on a text that was edited in one place. The mark stays on the words before and after the edit. */
 export function keepMark(mark: Mark, before: string, now: string): Mark[] {
-  const isThere = findWords(now, mark.before + mark.words + mark.after) >= 0;
+  const context = mark.runContext ?? mark;
+  const isThere = findWords(now, context.before + mark.words + context.after) >= 0;
   if (isThere) return [mark];
   let [same, sameAtEnd] = [0, 0];
   const shorter = Math.min(before.length, now.length);
@@ -105,9 +142,15 @@ export function keepMark(mark: Mark, before: string, now: string): Mark[] {
   while (sameAtEnd < shorter - same && before.at(-1 - sameAtEnd) === now.at(-1 - sameAtEnd)) sameAtEnd++;
   while (sameAtEnd > 0 && (isInWord(before, before.length - sameAtEnd) || isInWord(now, now.length - sameAtEnd))) sameAtEnd--;
   const end = mark.start + mark.words.length;
-  const part = (from: number, to: number, moved: number): Mark[] =>
-    from < to && before.slice(from, to).trim() ? [{ ...mark, start: from + moved, words: before.slice(from, to), before: from === mark.start ? mark.before : "", after: to === end ? mark.after : "" }] : [];
-  return [...part(mark.start, Math.min(end, same), 0), ...part(Math.max(mark.start, before.length - sameAtEnd), end, now.length - before.length)];
+  const part = (first: number, last: number, from: number, to: number, moved: number): Mark[] => {
+    if (first >= last) return [];
+    const words = before.slice(first, last);
+    const runContext = clipRunContext(mark, from, to, first, last);
+    if (!words.trim() && !runContext?.before.trim() && !runContext?.after.trim()) return [];
+    return [{ ...mark, runContext, start: first + moved, words, before: first === mark.start ? mark.before : "", after: last === end ? mark.after : "" }];
+  };
+  const suffix = before.length - sameAtEnd;
+  return [...part(mark.start, Math.min(end, same), 0, same, 0), ...part(Math.max(mark.start, suffix), end, suffix, before.length, now.length - before.length)];
 }
 
 function overlay(spans: FormatSpan[], added: FormatSpan): FormatSpan[] {
@@ -116,7 +159,16 @@ function overlay(spans: FormatSpan[], added: FormatSpan): FormatSpan[] {
     const start = edges[i]!;
     const covers = (span: FormatSpan) => span.start <= start && end <= span.end;
     const under = spans.find(covers)?.format;
-    const format = { ...under, ...(covers(added) && { ...added.format, marks: (under?.marks ?? "") + (added.format.marks ?? "") || undefined }) };
+    const mark = covers(added) ? added.format : {};
+    const format = {
+      ...under,
+      ...mark,
+      ...(mark.allCaps && { smallCaps: undefined }),
+      ...(mark.smallCaps && { allCaps: undefined }),
+      ...(mark.doubleStrikethrough && { strikethrough: undefined }),
+      ...(mark.strikethrough && { doubleStrikethrough: undefined }),
+      marks: (under?.marks ?? "") + (mark.marks ?? "") || undefined,
+    };
     return Object.values(format).some(Boolean) ? [{ start, end, format }] : [];
   });
 }
