@@ -156,8 +156,11 @@ class Matcher {
     // Detect exact contiguous combinations and splits before fuzzy 1-to-1 edit matching
     // grabs the larger part (e.g. a 5-source footnote split into 4 + 1, or 2 + 1 combined into 3).
     this.matchCombinations();
-    this.matchSplits();
+    const unconfirmedSplits = this.matchSplits();
     while (rules.some((rule) => rule()));
+    while (this.confirmSplits(unconfirmedSplits)) {
+      while (rules.some((rule) => rule()));
+    }
     const [meant, means] = [new Meanings(this.before), new Meanings(this.now)];
     const { possible, candidates } = this.findPossible();
     for (const [b, n] of this.splitPossible) {
@@ -226,7 +229,7 @@ class Matcher {
     }
   }
 
-  private matchSplits(): void {
+  private matchSplits(): { b: number; ns: number[]; kept: number }[] {
     const freeB = this.freeBefore();
     const freeN = new Set(this.freeNow());
     const found: { b: number; ns: number[]; key: string }[] = [];
@@ -258,11 +261,13 @@ class Matcher {
     const unique = found.filter(({ b, ns, key }) =>
       beforeKeys.filter((other) => other === key).length === 1 &&
       found.every((other) => (other.b === b && other.ns.join() === ns.join()) || (other.b !== b && !other.ns.some((n) => ns.includes(n)))));
+    const pending: { b: number; ns: number[]; kept: number }[] = [];
     for (const { b, ns } of unique) {
       const ranked = ns
         .map((n) => ({ n, parts: citeParts(this.now[n]!.btl).length, words: wordCount(this.now[n]!.btl), sum: this.likeness(b, n).sum }))
         .sort((a, other) => other.parts - a.parts || other.words - a.words || other.sum - a.sum || a.n - other.n);
-      const isClear = ranked[0]!.parts > ranked[1]!.parts && this.splitRefsMatch(this.before[b]!.btl, ns.map((n) => this.now[n]!.btl).join("; "));
+      const hasLarger = ranked[0]!.parts > ranked[1]!.parts;
+      const isClear = hasLarger && this.splitRefsMatch(this.before[b]!.btl, ns.map((n) => this.now[n]!.btl).join("; "));
       const kept = ranked[0]!.n;
       this.splits.set(b, { before: b, now: ns, kept, isClear });
       for (const n of ns) if (n !== kept) this.reservedNow.add(n);
@@ -272,8 +277,28 @@ class Matcher {
         this.reservedBefore.add(b);
         this.reservedNow.add(kept);
         this.splitPossible.set(b, kept);
+        // Cross-references may point to footnotes that match only after edit matching runs.
+        if (hasLarger) pending.push({ b, ns, kept });
       }
     }
+    return pending;
+  }
+
+  /** Promotes pending splits with a strictly larger part once referenced footnotes have matched. */
+  private confirmSplits(pending: { b: number; ns: number[]; kept: number }[]): boolean {
+    let confirmed = false;
+    for (let i = pending.length - 1; i >= 0; i--) {
+      const { b, ns, kept } = pending[i]!;
+      if (!this.splitRefsMatch(this.before[b]!.btl, ns.map((n) => this.now[n]!.btl).join("; "))) continue;
+      this.splits.get(b)!.isClear = true;
+      this.reservedBefore.delete(b);
+      this.reservedNow.delete(kept);
+      this.splitPossible.delete(b);
+      this.match(b, kept);
+      pending.splice(i, 1);
+      confirmed = true;
+    }
+    return confirmed;
   }
 
   /** Whether every cross-reference number that changed in a split still maps to the same matched footnote. */
