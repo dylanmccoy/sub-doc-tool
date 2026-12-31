@@ -76,10 +76,13 @@ export function createSubDoc(input: CreateSubDocInput): CreateSubDocResult {
   const { entries, otherComments, deletedEarlier, round, settings, warnings, problems, assignmentWarnings, previousWarnings, previous, newComments } = prepare(input);
   if (problems.length > 0) throw new LeadError(problems.join("\n"));
   const labels: CreateSubDocResult["labels"] = {};
-  // The ones deleted earlier come last.
-  for (const { change } of entries.slice(0, entries.length - deletedEarlier)) if (change) labels[change.label] = (labels[change.label] ?? 0) + 1;
+  for (const entry of entries) {
+    if (!entry.change || deletedEarlier.has(entry)) continue;
+    const { label } = entry.change;
+    labels[label] = (labels[label] ?? 0) + 1;
+  }
   const subDoc = writeSubDoc(entries, settings, round, { previous, otherComments, newComments });
-  return { subDoc, round, entryCount: entries.length, deletedEarlier, labels, newComments: newComments?.length ?? 0, warnings: [...previousWarnings, ...warnings], assignmentWarnings };
+  return { subDoc, round, entryCount: entries.length, deletedEarlier: deletedEarlier.size, labels, newComments: newComments?.length ?? 0, warnings: [...previousWarnings, ...warnings], assignmentWarnings };
 }
 
 /** Does the first half of createSubDoc, to show the lead what it would find while they fill in the settings. */
@@ -91,7 +94,7 @@ export function checkSettings(input: CreateSubDocInput): SettingsCheck {
 interface Prepared extends SettingsCheck {
   entries: Entry[];
   otherComments: OtherThread[];
-  deletedEarlier: number;
+  deletedEarlier: Set<Entry>;
   round: number;
   settings: SubDocSettings;
   warnings: string[];
@@ -135,7 +138,7 @@ function firstRound(footnotes: Footnote[], { cc = [], qc = [], customFields = []
       cc: ccAssignments.peopleFor(note.number),
       qc: qcAssignments.peopleFor(note.number),
     })),
-    deletedEarlier: 0,
+    deletedEarlier: new Set(),
     round: 1,
     settings: { showFullSentence, customFields: custom.names },
     problems: [...ccAssignments.problems, ...qcAssignments.problems, ...custom.problems],

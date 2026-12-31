@@ -51,8 +51,13 @@ the current one first. The new index and headings give each footnote a label, it
   now, or it has something the tool can't compare, such as an equation or a picture. The reason says which.
 - **Minor**: only formatting changed. The footnote may also have a new number.
 - **Unsure**: the tool couldn't read the current sub doc well enough to tell. See "A damaged sub doc" below.
-- **New**: no match in the previous round. Its sign-offs are blank.
-- **Deleted**: no match in the new draft. Its entry goes in a section at the end, and stays there in later rounds.
+- **New**: no match in the previous round. Its sign-offs are blank unless it returned from an earlier round.
+- **Deleted**: no match in the new draft. Its entry goes in a section at the end, and stays there until it returns.
+
+When a footnote returns with the same ATL, full sentence and BTL, the index says it returned and asks for CC and QC again.
+The entry keeps its sourcing, comments and sign-off history. As with changes, undated work stays open. If there are
+competing edits, identical candidates, missing words the tool cannot compare, or references such as “Id.” that might mean something
+else now, look under “Deleted footnotes” for earlier work.
 
 When the ATL or BTL changes, the first source row shows its previous text just below the current text. Green shading marks
 the new wording or formatting and pink shading marks the old. A changed paragraph break marks the start of the next line.

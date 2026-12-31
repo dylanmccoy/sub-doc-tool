@@ -3,10 +3,10 @@ import type { Footnote } from "./draft-reader";
 import { sameFormat, sameFormats, slice, withoutColors, type FormattedText, type FormatSpan } from "./formatted-text";
 import { DELETED_TITLE, type Change } from "./labels";
 import { numberless, stillCites } from "./likeness";
-import { matchFootnotes } from "./matcher";
+import { matchFootnotes, returningFootnotes } from "./matcher";
 import { meanSame, Meanings } from "./meaning";
 import { hasPlaceholder } from "./placeholders";
-import { matchSources, type SourceMatches } from "./source-matcher";
+import { matchSources, needsFullCitation, type SourceMatches } from "./source-matcher";
 import { citesItself, PREVIOUS_SOURCE, refersToEarlier } from "./sources";
 
 export interface Comparison {
@@ -15,6 +15,8 @@ export interface Comparison {
     change: Change;
     /** Its place in the previous round, if it was there. */
     previous?: number;
+    /** Its place among earlier deletions, if it returned. */
+    returned?: number;
     /** Whether its BTL has the same words as before but may mean another source now, so that its sourcing may be for the old one. */
     citesAnother?: boolean;
     /** Which of its sources are the ones that its footnote in the previous round had. */
@@ -32,8 +34,20 @@ export interface Comparison {
  * Compares the footnotes of two rounds. A wrong match is worse than a missed one. So where it isn't certain that a footnote
  * was edited, it counts as deleted and new, and both reasons name the other one.
  */
-export function compare(before: Footnote[], now: Footnote[], previousRound: number, hasColorHistory = true): Comparison {
-  const { matches, possible, citesAnother } = matchFootnotes(before, now);
+export function compare(before: Footnote[], now: Footnote[], previousRound: number, hasColorHistory = true, deleted: Footnote[] = []): Comparison {
+  const returns = returningFootnotes(before, now, deleted);
+  for (const n of returns.keys()) if (needsFullCitation(now[n]!)) returns.delete(n);
+  // An edit of an active footnote can reproduce a deleted one exactly. Leave both sets of work
+  // separate when the preceding draft also has a candidate, even a tentative one.
+  const { matches, possible, candidates, citesAnother } = matchFootnotes(before, now);
+  const disputed = new Set<number>();
+  for (const n of candidates) if (returns.delete(n)) disputed.add(n);
+  for (const [b, n] of matches) {
+    if (!returns.delete(n)) continue;
+    matches.delete(b);
+    possible.set(b, n);
+    disputed.add(n);
+  }
   const swap = (pairs: Map<number, number>) => new Map([...pairs].map(([b, n]) => [n, b]));
   const [previousOf, possiblePreviousOf] = [swap(matches), swap(possible)];
   const [meant, means] = [new Meanings(before), new Meanings(now)];
@@ -57,6 +71,12 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
   };
   return {
     footnotes: now.map(({ btl, sources: ownSources }, n) => {
+      const returned = returns.get(n);
+      if (returned !== undefined) {
+        const old = deleted[returned]!;
+        const reason = `Returned from “${DELETED_TITLE}” (old footnote ${old.number}). Check the earlier sourcing and get new CC and QC sign-offs`;
+        return { returned, change: { label: "New", reason }, needsNewSignOffs: old.sources.map(() => true) };
+      }
       const previous = previousOf.get(n);
       if (previous !== undefined) {
         const sources = sourcesOf(previous, n);
@@ -66,6 +86,10 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
       }
       const needsNewSignOffs = ownSources.map(() => true);
       const maybe = possiblePreviousOf.get(n);
+      if (disputed.has(n)) {
+        const reason = `May be an edit or a returning footnote. Look for earlier work under “${DELETED_TITLE}”`;
+        return { possible: maybe, change: { label: "New", reason }, needsNewSignOffs };
+      }
       if (maybe !== undefined) {
         const reason = `Added, moved or edited in ${current}. It may be old footnote ${before[maybe]!.number}, under “${DELETED_TITLE}”`;
         return { possible: maybe, change: { label: "New", reason }, needsNewSignOffs };

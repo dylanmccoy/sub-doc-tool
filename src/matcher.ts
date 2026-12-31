@@ -1,6 +1,7 @@
 import { mentionedFootnotes, mentionedNeighbors } from "./cross-references";
 import type { Footnote } from "./draft-reader";
 import { btlLikeness, citesSame, sentenceLikeness, stillCites, tellingLikeness, withoutPages, wordCount, wordsOnlyIn } from "./likeness";
+import { hasPlaceholder } from "./placeholders";
 import { meanSame, Meanings } from "./meaning";
 import { citesItself, FIRST_SIGNAL, PREVIOUS_SOURCE, refersToEarlier } from "./sources";
 
@@ -14,7 +15,8 @@ const hasWords = (text: string) => /\p{L}/u.test(text);
 export const POINTS_BACK =
   /(?<!\p{L})(?:(?:op|loc)\.?\s+cit|same\s+(?:source|act|statute|case|article|book|author|section|page|opinion|work)|(?:ante|post|above|below),?\s+(?:at|pp?\.|\d))(?!\p{L})|^(?:see\s+)?(?:at|pp?\.)\s+\d/iu;
 /** "Id." and "See Doe, supra note 5" can be the text of any footnote. A full citation nearly always has a number. */
-const standsAlone = (btl: string) => /\d/.test(btl) && !POINTS_BACK.test(btl) && mentionedNeighbors(btl).length === 0 && !PREVIOUS_SOURCE.test(btl) && !/\b(?:supra|infra)\b/i.test(btl) && mentionedFootnotes(btl).length === 0;
+const independent = (btl: string, usesPrevious = PREVIOUS_SOURCE.test(btl)) => !POINTS_BACK.test(btl) && mentionedNeighbors(btl).length === 0 && !usesPrevious && !/\b(?:supra|infra)\b/i.test(btl) && mentionedFootnotes(btl).length === 0;
+const standsAlone = (btl: string) => /\d/.test(btl) && independent(btl);
 
 /** Any longer word in lowercase can mean that a text isn't a citation, as in "The rule took effect in May 1999". */
 const SAYS_SOMETHING = /(?<![\p{L}\p{N}.'’-])\p{Ll}[\p{L}'’]{3,}/u;
@@ -31,6 +33,8 @@ export interface Matches {
   matches: Map<number, number>;
   /** The same for footnotes that may be the same, or may not. Each is in no more than one of these pairs. */
   possible: Map<number, number>;
+  /** Every plausible new location, including alternatives left out of the one-to-one suggestions. */
+  candidates: Set<number>;
   /** The matches, by their place in the new round, whose BTL has the same words but may mean another source now, such as "Id." */
   citesAnother: Set<number>;
 }
@@ -39,6 +43,26 @@ const wordsIn = ({ atl, fullSentence }: Footnote) => `${atl} ${fullSentence}`;
 
 /** Finds the footnotes that are the same in both rounds, by their places in each. A wrong match is worse than a missed one. */
 export const matchFootnotes = (before: Footnote[], now: Footnote[]): Matches => new Matcher(before, now).run();
+
+/** No neighbors survive in the deleted section. Require unique, identical wording and no dependence on a missing citation context. */
+export function returningFootnotes(before: Footnote[], now: Footnote[], deleted: Footnote[]): Map<number, number> {
+  const returned = new Map<number, number>();
+  if (!deleted.length) return returned;
+  const active = new Set(before.map(EVERYTHING));
+  const unique = new Map<string, number | undefined>();
+  deleted.forEach((one, i) => {
+    const key = EVERYTHING(one);
+    unique.set(key, unique.has(key) ? undefined : i);
+  });
+  const keys = now.map(EVERYTHING);
+  keys.forEach((key, n) => {
+    const old = unique.get(key);
+    if (old === undefined || active.has(key) || keys.indexOf(key) !== keys.lastIndexOf(key)) return;
+    const { btl, fullSentence, sources } = now[n]!;
+    if (!hasPlaceholder(key) && independent(btl, refersToEarlier(sources)) && (hasWords(fullSentence) || /\d/.test(btl))) returned.set(n, old);
+  });
+  return returned;
+}
 
 /** How alike two footnotes are. Each part goes from 0 to 1, and their sum from 0 to 2. */
 interface Likeness {
@@ -84,7 +108,7 @@ class Matcher {
     while (rules.some((rule) => rule()));
     const [meant, means] = [new Meanings(this.before), new Meanings(this.now)];
     const citesAnother = [...this.found].flatMap(([b, n]) => (this.before[b]!.btl === this.now[n]!.btl && !meanSame(meant.of(b), means.of(n)) ? [n] : []));
-    return { matches: this.found, possible: this.findPossible(), citesAnother: new Set(citesAnother) };
+    return { matches: this.found, ...this.findPossible(), citesAnother: new Set(citesAnother) };
   }
 
   private match(before: number, now: number): void {
@@ -286,7 +310,8 @@ class Matcher {
   }
 
   /** Pairs up what is left where a footnote could be an edited version of another one, the most alike first. */
-  private findPossible(): Map<number, number> {
+  private findPossible(): Pick<Matches, "possible" | "candidates"> {
+    const candidates = new Set<number>();
     const now = this.freeNow();
     const pairs = this.freeBefore().flatMap((b) => now.map((n) => ({ b, n, ...this.likeness(b, n), telling: tellingLikeness(wordsIn(this.before[b]!), wordsIn(this.now[n]!)) })));
     const possible = new Map<number, number>();
@@ -295,12 +320,13 @@ class Matcher {
     // only decides between sentences that are about as good.
     const score = ({ btl, text, telling }: Likeness & { telling: number }) => (text >= RELATED ? 1 + (text + 2 * telling) / 3 + btl / 10 : btl / 2);
     for (const { b, n, btl, text } of pairs.sort((one, other) => score(other) - score(one))) {
-      if (possible.has(b) || used.has(n)) continue;
       if (text < RELATED && !(btl >= 0.6 && (citesItself(this.before[b]!.btl) || this.isInSamePlace(b, n)))) continue;
+      candidates.add(n);
+      if (possible.has(b) || used.has(n)) continue;
       possible.set(b, n);
       used.add(n);
     }
-    return possible;
+    return { possible, candidates };
   }
 
   private group(key: Key, before: number[], now: number[]): { before: number[]; now: number[] }[] {
