@@ -15,7 +15,7 @@ import { isGone, readParagraphs, type Paragraph } from "./paragraphs";
 import { addedSignOffs, newRecord, readRecord, RECORD_NAMESPACE, type RecordedFootnote, type SubDocRecord } from "./record";
 import { fingerprint } from "./screenshots";
 import { DONE, isDone, NOT_COUNTED, NOT_DONE, STRUCK_OUT, UPDATED, writtenSignOffs, type SignOff } from "./sign-offs";
-import { Styles } from "./styles";
+import { isOn, Styles } from "./styles";
 import type { NewDraft } from "./older-comments";
 import { commentMarks, readCommentedWords, sortByDraft, sortComments, type Commented, type SubDocComments } from "./sub-doc-comments";
 import { attr, childElements, damaged, elements, findW, isW, valOf, W, WordFile } from "./word-file";
@@ -745,11 +745,17 @@ class BodyReader {
   private readSignOff(line: Element): SignOff | undefined {
     const cells = outermost(line, "tc");
     if (cells.length !== SIGN_OFF_HEADER.length) return undefined;
-    const [round, job, name, date] = cells.map((cell) => this.cellText(cell));
+    const [round, job] = cells.slice(0, 2).map((cell) => this.cellText(cell));
     if (!/^(CC|QC)$/i.test(job!)) return undefined;
+    const readCell = (cell: Element) => (isInsidePlaceholder(cell, line) ? undefined : withoutPlaceholderControls(cell));
+    const nameCell = readCell(cells[2]!);
+    const dateCell = readCell(cells[3]!);
+    const name = nameCell ? this.cellText(nameCell) : "";
+    const date = dateCell ? this.cellText(dateCell) : "";
     // A date that Word keeps changing doesn't say when the work was done. The words keep the next round from trusting it.
-    const updates = date && UPDATING_FIELD.test(ownParts(cells[3]!).map((el) => (isW(el, "instrText") ? el.textContent : isW(el, "fldSimple") ? attr(el, "instr") : "")).join(""));
-    const storedDate = ownParts(cells[3]!).flatMap((el) => (isW(el, "date") ? (attr(el, "fullDate") ?? "") : [])).find(Boolean);
+    const dateParts = dateCell ? ownParts(dateCell) : [];
+    const updates = date && UPDATING_FIELD.test(dateParts.map((el) => (isW(el, "instrText") ? el.textContent : isW(el, "fldSimple") ? attr(el, "instr") : "")).join(""));
+    const storedDate = dateParts.flatMap((el) => (isW(el, "date") ? (attr(el, "fullDate") ?? "") : [])).find(Boolean);
     const backgrounds = cells.flatMap((cell, i): [number, string][] => {
       const fill = attr(findW(findW(cell, "tcPr"), "shd") ?? cell, "fill")?.toUpperCase();
       return fill && !["AUTO", DONE, NOT_DONE].includes(fill) ? [[i, fill]] : [];
@@ -757,8 +763,8 @@ class BodyReader {
     return {
       round: round!,
       job: job!.toUpperCase() as Job,
-      name: name!,
-      date: updates ? `${date} ${UPDATED}` : date && isStruckOut(cells[3]!) ? `${date} ${STRUCK_OUT}` : date!,
+      name,
+      date: updates ? `${date} ${UPDATED}` : date && dateCell && isStruckOut(dateCell, this.styles) ? `${date} ${STRUCK_OUT}` : date,
       // Word can keep the date of a sign-off that someone cleared.
       ...(date && storedDate && { storedDate: storedDate.slice(0, 10) }),
       ...(backgrounds.length > 0 && { backgrounds: Object.fromEntries(backgrounds) }),
@@ -873,6 +879,31 @@ function ownParts(cell: Element): Element[] {
   return visible(cell).filter((el) => !nested.has(el));
 }
 
+const isPlaceholder = (control: Element) => {
+  const flag = findW(findW(control, "sdtPr"), "showingPlcHdr");
+  return flag !== undefined && isOn(attr(flag, "val"), true);
+};
+
+/** Whether a sign-off cell sits inside a control displaying placeholder text. */
+function isInsidePlaceholder(cell: Element, line: Element): boolean {
+  let above = cell.parentNode as Element | null;
+  while (above?.localName && above !== line) {
+    if (isW(above, "sdt") && isPlaceholder(above)) return true;
+    above = above.parentNode as Element | null;
+  }
+  return false;
+}
+
+/** Read around a displayed prompt without changing the original Word content. */
+function withoutPlaceholderControls(cell: Element): Element {
+  if (!elements(cell, "sdt").some(isPlaceholder)) return cell;
+  const copy = cell.cloneNode(true) as Element;
+  for (const control of elements(copy, "sdt").filter(isPlaceholder)) {
+    control.parentNode?.removeChild(control);
+  }
+  return copy;
+}
+
 const linesIn = (table: Element) => visible(table).filter((el) => isW(el, "tr") && closest(el, "tbl") === table);
 const keyOf = ({ round, job, name, date }: SignOff) => JSON.stringify([round, job, name, date]);
 /** Puts the higher one first, by the first number that differs. */
@@ -888,11 +919,59 @@ function isMarked(table: Element, row: Element): boolean {
   return false;
 }
 
-/** Whether someone put a line through all the words, such as to take back a sign-off. */
-function isStruckOut(cell: Element): boolean {
-  const runs = ownParts(cell).filter((el) => isW(el, "r")).filter((run) => run.textContent?.trim());
-  const isOn = (el: Element | undefined) => el !== undefined && !/^(?:0|false|off)$/.test(attr(el, "val") ?? "");
-  return runs.length > 0 && runs.every((run) => ["strike", "dstrike"].some((name) => isOn(findW(findW(run, "rPr"), name))));
+/** Whether someone put a line through all the words, such as to take back a sign-off. Leftover prompt words ignored by cellText don't count. */
+function isStruckOut(cell: Element, styles: Styles): boolean {
+  let text = "";
+  const struck: boolean[] = [];
+  let lastParagraph: Element | undefined;
+  for (const run of ownParts(cell).filter((el) => isW(el, "r"))) {
+    const words = wordsOf(run);
+    if (!words) continue;
+    const paragraph = closest(run, "p");
+    if (lastParagraph && paragraph !== lastParagraph) {
+      text += " ";
+      struck.push(false);
+    }
+    lastParagraph = paragraph;
+    const format = paragraph ? styles.read(run, paragraph).format : {};
+    const isStruck = Boolean(format.strikethrough || format.doubleStrikethrough);
+    text += words;
+    for (let i = 0; i < words.length; i++) struck.push(isStruck);
+  }
+  let clean = "";
+  let cleanFlags: boolean[] = [];
+  let inSpace = false;
+  for (let i = 0; i < text.length; i++) {
+    if (/\s/.test(text[i]!)) {
+      if (clean.length > 0 && !inSpace) {
+        clean += " ";
+        cleanFlags.push(struck[i]!);
+      }
+      inSpace = true;
+    } else {
+      clean += text[i]!;
+      cleanFlags.push(struck[i]!);
+      inSpace = false;
+    }
+  }
+  while (clean.endsWith(" ")) {
+    clean = clean.slice(0, -1);
+    cleanFlags.pop();
+  }
+  for (const prompt of ALL_PROMPTS) {
+    const at = clean.indexOf(prompt);
+    if (at >= 0) {
+      clean = clean.slice(0, at) + clean.slice(at + prompt.length);
+      cleanFlags = [...cleanFlags.slice(0, at), ...cleanFlags.slice(at + prompt.length)];
+    }
+  }
+  let hasText = false;
+  for (let i = 0; i < clean.length; i++) {
+    if (!clean[i]!.trim()) continue;
+    if (!cleanFlags[i]) return false;
+    hasText = true;
+  }
+  return hasText;
 }
 
 export interface ToolLine {

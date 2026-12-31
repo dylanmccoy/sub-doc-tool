@@ -493,6 +493,9 @@ for (const [direction, reference, step] of [["preceding", 6, -1], ["next", 0, 1]
     ["1,000", 6, "Changed"],
     ["2", 1, "Unchanged", "external"],
     ["two", 1, "Changed", "local"],
+    ["two", 1, "Changed", "nested"],
+    ["two", 6, "Unchanged", "nested"],
+    ["two", 1, "Changed", "nested local"],
   ] as const;
   for (const [count, distance, label, quoted] of cases) {
     test(`${quoted ? `${quoted} quote, ` : ""}the ${direction} ${count} footnotes, with a replacement ${distance} away, are ${label}`, () => {
@@ -501,6 +504,8 @@ for (const [direction, reference, step] of [["preceding", 6, -1], ["next", 0, 1]
       citations[reference] =
         quoted === "external" ? `The statute omits “the ${words}” from the reproduction.`
         : quoted === "local" ? `See this Article’s “${words}” for the authorities.`
+        : quoted === "nested" ? `See this Article’s „the ${words} discuss the statute’s ‘${direction} six footnotes’.“`
+        : quoted === "nested local" ? `See this Article’s “see this Article’s ‘${words}’ for examples.”`
         : `See the ${words}.`;
       const draft = () => citations.map((btl, index) => `Rule ${index + 1} applies. | ${btl}`);
       const first = signAll(round1(draft()));

@@ -1,3 +1,4 @@
+import { beforeCharacter } from "./unicode-boundary";
 import type { ArticleComment, Thread } from "./article-comments";
 import { append, trim, type Format, type FormattedText } from "./formatted-text";
 import type { Edit, Paragraph, Step } from "./paragraphs";
@@ -674,8 +675,9 @@ function shorten({ text, formats }: FormattedText, longest = 400): FormattedText
   // It is cut between words, unless there is only one very long one.
   const start = text.slice(0, longest / 2).search(/\s\S*$/);
   const end = text.slice(-longest / 3).search(/\s\S/);
-  const first = start > 0 ? start : Math.floor(longest / 2);
-  const last = text.length - Math.floor(longest / 3) + (end >= 0 ? end + 1 : 0);
+  const first = beforeCharacter(text, start > 0 ? start : Math.floor(longest / 2));
+  const proposedLast = text.length - Math.floor(longest / 3) + (end >= 0 ? end + 1 : 0);
+  const last = beforeCharacter(text, proposedLast) === proposedLast ? proposedLast : proposedLast + 1;
   const move = first + between.length - last;
   return {
     text: text.slice(0, first) + between + text.slice(last),

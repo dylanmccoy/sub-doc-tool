@@ -28,19 +28,190 @@ const AFTER_MORE = String.raw`(?=$|[.,;:?!)\]”"’'\u2010-\u2015-]|\s+(?:[(\[&
 const AFTER_LIST_END = String.raw`(?=$|[.,;:?!)\]”"’'\u2010-\u2015-]|\s+(?:[(\[&\u2014]|passim\b|(?:and|or|to|through|at|for|with|in|on)\s))`;
 const ONE_MORE = new RegExp(String.raw`,\s*(\d+)${END}${AFTER_MORE}`, "uy");
 const ONE_MORE_LAST = new RegExp(String.raw`(?:,\s*|(?=\s+(?:and|or|&)\s))(\s*(?:and|or|&)\s+)(\d+)${END}${AFTER_LIST_END}`, "uy");
+const QUOTE_START_BEFORE = /[\s([{:—–«„“‘]/;
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+const DECADE_APOSTROPHE = /\d{2}s\b/y;
+const POSSESSIVE_AFTER = /\s+[\p{L}\p{N}]/uy;
+
+interface TextSpan {
+  start: number;
+  end: number;
+}
+
+const matchesAt = (pattern: RegExp, text: string, index: number): boolean => {
+  pattern.lastIndex = index;
+  return pattern.test(text);
+};
+
+const isQuoteStart = (text: string, index: number): boolean =>
+  index === 0 || QUOTE_START_BEFORE.test(text[index - 1]!);
+
+const isWordChar = (char: string | undefined): boolean =>
+  char !== undefined && WORD_CHAR.test(char);
+
+const isS = (char: string | undefined): boolean =>
+  char === "s" || char === "S";
+
+interface SingleQuoteResult {
+  close: number;
+  /** When no strong close exists up to `stopAt`, later `s`-ending quotes before it can stop immediately. */
+  noStrongUntil: number;
+  /** True when the scan reached EOF without finding even a candidate closing mark. */
+  noCloseAtAll?: boolean;
+}
+
+/**
+ * Finds the end of a single-quoted span starting at `openIndex`.
+ * Keeps scanning past apostrophes and possible plural possessives only when a clear
+ * non-`s` closing mark follows before a new quotation starts, so a genuine reference
+ * between an `s`-ending quote and a later possessive is never swallowed.
+ */
+function findSingleQuoteEnd(
+  text: string,
+  openIndex: number,
+  open: "‘" | "'",
+  close: "’" | "'",
+  noStrongCloseUntil: number,
+): SingleQuoteResult {
+  const next = text[openIndex + 1];
+  if (!isQuoteStart(text, openIndex) || !next || /\s/.test(next)) return { close: -1, noStrongUntil: -1 };
+  if (open === "'" && matchesAt(DECADE_APOSTROPHE, text, openIndex + 1)) return { close: -1, noStrongUntil: -1 };
+
+  let firstClose = -1;
+  let stopAt = text.length;
+  for (let j = openIndex + 1; j < text.length; j++) {
+    const ch = text[j]!;
+    if (open === "‘" && ch === "‘") {
+      stopAt = j;
+      break;
+    }
+    if (ch !== close) continue;
+
+    const prev = text[j - 1];
+    const after = text[j + 1];
+    // Within-word apostrophe, e.g. don't, O'Connor, d'état.
+    if (isWordChar(prev) && isWordChar(after)) continue;
+    // Leading apostrophe inside curly quotes (’em, ’90s) or decade apostrophe inside straight quotes ('90s).
+    if (isQuoteStart(text, j) && after && !/\s/.test(after)) {
+      if (open === "‘" && isWordChar(after)) continue;
+      if (open === "'" && matchesAt(DECADE_APOSTROPHE, text, j + 1)) continue;
+      if (open === "'") {
+        if (firstClose !== -1) {
+          stopAt = j;
+          break;
+        }
+        continue;
+      }
+    }
+    if (isWordChar(after)) continue;
+
+    // Possible plural possessive before another word/number (e.g. ‘The Judges’ Rules, supra note 1.’).
+    if (isS(prev) && matchesAt(POSSESSIVE_AFTER, text, j + 1)) {
+      if (firstClose === -1) firstClose = j;
+      if (j < noStrongCloseUntil) return { close: firstClose, noStrongUntil: -1 };
+      continue;
+    }
+
+    // Wait past a second `s`-ending mark (e.g. `workers’.`) after an earlier possible possessive,
+    // so `‘lamps’ rule; supra note 1; and the workers’.` closes at `lamps’`.
+    if (isS(prev) && firstClose !== -1) {
+      if (j < noStrongCloseUntil) return { close: firstClose, noStrongUntil: -1 };
+      continue;
+    }
+
+    return { close: j, noStrongUntil: -1 };
+  }
+  return {
+    close: firstClose,
+    noStrongUntil: firstClose === -1 ? -1 : stopAt,
+    noCloseAtAll: firstClose === -1 && stopAt === text.length,
+  };
+}
+
+/** Finds the end of a German low-high quotation („…“), allowing nested English double quotes (“…”). */
+function findLowHighQuoteEnd(text: string, openIndex: number, lastRightDouble: number): number {
+  for (let j = openIndex + 1; j < text.length; j++) {
+    if (text[j] !== "“") continue;
+    if (j < lastRightDouble && isQuoteStart(text, j) && text[j + 1] && !/\s/.test(text[j + 1]!)) {
+      const innerClose = text.indexOf("”", j + 1);
+      if (innerClose !== -1) {
+        const nextOpen = text.indexOf("“", j + 1);
+        if (nextOpen === -1 || nextOpen > innerClose) {
+          j = innerClose;
+          continue;
+        }
+      }
+    }
+    return j;
+  }
+  return -1;
+}
+
 /** A quotation refers to the footnotes of what it quotes. */
-const QUOTATION = /“[^”]*”|(?<![^\s([—–])"(?=\S)[^"]*"/gu;
+function findQuotationSpans(text: string): TextSpan[] {
+  const spans: TextSpan[] = [];
+  const lastClose = {
+    "“": text.lastIndexOf("“"),
+    "”": text.lastIndexOf("”"),
+    "»": text.lastIndexOf("»"),
+    '"': text.lastIndexOf('"'),
+    "’": text.lastIndexOf("’"),
+    "'": text.lastIndexOf("'"),
+  };
+  const noStrongCloseUntil: Record<"‘" | "'", number> = { "‘": -1, "'": -1 };
+  const noCloseSingle: Record<"‘" | "'", boolean> = { "‘": false, "'": false };
+  let noCloseLowHigh = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    let close = -1;
+    if (ch === "„") {
+      if (noCloseLowHigh || i >= lastClose["“"]) continue;
+      close = findLowHighQuoteEnd(text, i, lastClose["”"]);
+      if (close === -1) noCloseLowHigh = true;
+    } else if (ch === "“") {
+      if (i >= lastClose["”"]) continue;
+      close = text.indexOf("”", i + 1);
+    } else if (ch === "«") {
+      if (i >= lastClose["»"]) continue;
+      close = text.indexOf("»", i + 1);
+    } else if (ch === '"') {
+      if (i >= lastClose['"']) continue;
+      if (isQuoteStart(text, i) && text[i + 1] && !/\s/.test(text[i + 1]!)) {
+        close = text.indexOf('"', i + 1);
+      }
+    } else if (ch === "‘" || ch === "'") {
+      const closeChar = ch === "‘" ? "’" : "'";
+      if (noCloseSingle[ch] || i >= lastClose[closeChar]) continue;
+      const result = findSingleQuoteEnd(text, i, ch, closeChar, noStrongCloseUntil[ch]);
+      close = result.close;
+      if (result.noCloseAtAll) noCloseSingle[ch] = true;
+      if (result.noStrongUntil > noStrongCloseUntil[ch]) {
+        noStrongCloseUntil[ch] = result.noStrongUntil;
+      }
+    }
+    if (close !== -1) {
+      spans.push({ start: i, end: close + 1 });
+      i = close;
+    }
+  }
+  return spans;
+}
+
+function matchesOutsideQuotations(text: string, ...patterns: RegExp[]): RegExpExecArray[] {
+  const quotations = findQuotationSpans(text);
+  return patterns.flatMap((pattern) =>
+    Array.from(text.matchAll(pattern)).filter(({ index }) => !quotations.some(({ start, end }) => start < index && index < end)),
+  );
+}
 
 /** Finds where a text refers to other footnotes, such as "note 12" in "supra note 12". */
 export function findCrossReferences(text: string): CrossReference[] {
-  const quotations = Array.from(text.matchAll(QUOTATION), ({ index, 0: quotation }) => ({ start: index, end: index + quotation.length }));
-  return Array.from(text.matchAll(NOTE))
-    .filter(({ index }) => !quotations.some(({ start, end }) => start < index && index < end))
-    .flatMap((match) => {
-      const word = match[1] ?? match[2]!;
-      const at = match.index + match[0].length;
-      return readNumbers(text, match.index + match[0].lastIndexOf(word), at, IS_PLURAL.test(word));
-    });
+  return matchesOutsideQuotations(text, NOTE).flatMap((match) => {
+    const word = match[1] ?? match[2]!;
+    const at = match.index + match[0].length;
+    return readNumbers(text, match.index + match[0].lastIndexOf(word), at, IS_PLURAL.test(word));
+  });
 }
 
 interface FoundNumber {
@@ -160,7 +331,7 @@ function addSpan(found: Set<number>, { from, to }: { from: number; to: number })
 }
 
 function rawMentionSpans(text: string): RawMentionSpan[] {
-  return [...text.matchAll(ANY_NOTE), ...text.matchAll(SHORT_NOTE)].flatMap((match) => {
+  return matchesOutsideQuotations(text, ANY_NOTE, SHORT_NOTE).flatMap((match) => {
     const [words, isPlural, list] = match;
     // Only a bare pair at the end of a citation. Following words can point back to the article.
     if (/^n\./i.test(words) && /\d+\s+n\.\s*\d+\s*(?:&|and)\s*$/i.test(text.slice(0, match.index)) &&
@@ -242,15 +413,24 @@ function explicitCount(text: string | undefined): number | undefined {
   return total + group;
 }
 
+/** Only look inside a quotation if it explicitly belongs to this article. */
+function externalQuotations(text: string, offset = 0): TextSpan[] {
+  return findQuotationSpans(text).flatMap(({ start, end }) => {
+    if (/\bthis\s+article[’']s\s*$/iu.test(text.slice(0, start))) {
+      return externalQuotations(text.slice(start + 1, end - 1), offset + start + 1);
+    }
+    return [{ start: offset + start, end: offset + end }];
+  });
+}
+
 /**
  * Offsets of relative footnote references. A plural without a recognized count means the nearest five.
  * Callers bound the offsets by the positions they can observe, even when the text names a huge number.
  */
 export function mentionedNeighbors(text: string, limit: number, forwardLimit = limit): number[] {
-  // A possessive like this Article's explicitly refers to the current draft.
-  const quotations = Array.from(text.matchAll(QUOTATION)).filter(({ index }) => !/\bthis\s+article[’']s\s*$/iu.test(text.slice(0, index)));
+  const quotations = externalQuotations(text);
   return Array.from(text.matchAll(NEIGHBOR)).flatMap((match) => {
-    if (quotations.some(({ index, 0: quote }) => index < match.index && match.index < index + quote.length)) return [];
+    if (quotations.some(({ start, end }) => start < match.index && match.index < end)) return [];
     const [, place, count, isPlural, isPluralBeside, beside] = match;
     const forward = /^(?:next|following|subsequent|succeeding|below|after\s+this)$/i.test(place ?? beside!);
     const length = Math.min(forward ? forwardLimit : limit, explicitCount(count) ?? (isPlural || isPluralBeside ? 5 : 1));

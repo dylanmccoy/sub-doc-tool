@@ -1,7 +1,7 @@
 import { version } from "../package.json";
 import type { Footnote } from "./draft-reader";
 import type { FormattedText } from "./formatted-text";
-import type { Change } from "./labels";
+import { isDeleted, LABEL_COLORS, type Change } from "./labels";
 import { LeadError } from "./lead-error";
 import type { Span } from "./sentences";
 import type { SignOff } from "./sign-offs";
@@ -150,6 +150,26 @@ export const addedSignOffs = ({ added }: Pick<RecordedFootnote, "added">): SignO
 /** The sources that the BTL has now, without its old parts. */
 export const currentSources = <T extends Pick<RecordedSource, "oldPart">>(sources: T[]): T[] => sources.filter(({ oldPart }) => !oldPart);
 
+const LABELS = new Set(Object.keys(LABEL_COLORS));
+const NEW_COMMENT_WHATS = new Set(
+  Object.keys({
+    "New comment": true,
+    "New reply": true,
+    "Edited comment": true,
+    "Edited reply": true,
+    "Comment that may be new": true,
+    "Comment that may be edited": true,
+    "Reply that may be new": true,
+    "Reply that may be edited": true,
+  } satisfies Record<NewComment["what"], true>),
+);
+
+const FOOTNOTE_ID = /^f\d+$/;
+const SOURCE_ID = /^s\d+$/;
+const XML_SAFE_ATTR = '(?:[^"<>&]|&(?:amp|lt|gt|quot);)+';
+const MARKS_XML = new RegExp(`^(?:<w:highlight w:val="${XML_SAFE_ATTR}"/>|<w:shd w:val="clear" w:color="auto" w:fill="${XML_SAFE_ATTR}"/>)*$`);
+const BACKGROUND_FILL = /^[A-Za-z0-9_-]+$/;
+
 /** Reads what recordToXml wrote, or gives nothing if it is damaged. Only one from a newer version stops the lead. */
 export function readRecord(json: string): SubDocRecord | undefined {
   let record: Partial<SubDocRecord> | null = null;
@@ -158,36 +178,108 @@ export function readRecord(json: string): SubDocRecord | undefined {
   } catch {
     return undefined;
   }
-  if (typeof record?.format !== "number") return undefined;
+  if (typeof record?.format !== "number" || !Number.isInteger(record.format) || record.format < FORMATS.first) return undefined;
+  if (typeof record.toolVersion !== "string" || record.toolVersion === "") return undefined;
   if (record.format > FORMATS.withSplitAndCombined) {
     throw new LeadError(
       `This sub doc was made with a newer version of the tool (${record.toolVersion}). Use that version or a later one.`,
     );
   }
-  const isSource = (one?: Partial<RecordedSource>) => one?.id && typeof one.text === "string" && [one.formats, one.cc, one.qc, one.screenshots].every(Array.isArray) && isNumber(one.fromNote);
   const isObj = (one: unknown): one is Record<string, unknown> => typeof one === "object" && one !== null && !Array.isArray(one);
   const isText = (one: unknown) => one === undefined || typeof one === "string";
+  const isTexts = (one: unknown) => Array.isArray(one) && one.every((item) => typeof item === "string");
   const isNumber = (one: unknown) => one === undefined || (typeof one === "number" && Number.isFinite(one));
-  const isNumbers = (one: unknown) => one === undefined || (Array.isArray(one) && one.every((item) => typeof item === "number" && Number.isFinite(item)));
-  const isSpan = (one: unknown) => isObj(one) && typeof one.start === "number" && Number.isFinite(one.start) && typeof one.end === "number" && Number.isFinite(one.end);
-  const isPrevious = (one: unknown) => one === undefined || (isObj(one) && typeof one.text === "string" && Array.isArray(one.formats) && one.formats.every((span) => isSpan(span) && isObj(span.format)));
-  const isFootnote = (one?: Partial<RecordedFootnote>) =>
-    one?.id && typeof one.atl === "string" && typeof one.btl === "string" && one.formats && Array.isArray(one.sources) && one.sources.every(isSource) &&
-    isNumbers(one.change?.previousNumbers) &&
-    isPrevious(one.change?.previousAtl) && isPrevious(one.change?.previousBtl);
-  const isWhole = Array.isArray(record.footnotes) && record.footnotes.every(isFootnote);
-  const isPlace = (one: unknown) => isObj(one) && typeof one.words === "string" && isText(one.footnoteId) && isText(one.field) && isNumber(one.start) && isText(one.shown);
-  const isComment = (one: unknown) =>
+  const isNoteNumber = (one: unknown) => typeof one === "number" && Number.isInteger(one) && one >= 1;
+  const isOptNoteNumber = (one: unknown) => one === undefined || isNoteNumber(one);
+  const isOptNoteNumbers = (one: unknown) => one === undefined || (Array.isArray(one) && one.every(isNoteNumber));
+  const isSpan = (one: unknown, maxLength?: number): one is { start: number; end: number; format?: unknown } =>
+    isObj(one) && typeof one.start === "number" && Number.isInteger(one.start) && one.start >= 0 &&
+    typeof one.end === "number" && Number.isInteger(one.end) && one.end > one.start &&
+    (maxLength === undefined || one.end <= maxLength);
+  const isSpans = (one: unknown, maxLength?: number, checkItem: (span: { start: number; end: number; format?: unknown }) => boolean = () => true) =>
+    Array.isArray(one) && one.every((span, i) => {
+      if (!isSpan(span, maxLength) || !checkItem(span)) return false;
+      return i === 0 || span.start >= (one[i - 1] as { end: number }).end;
+    });
+  const isOptTrue = (one: unknown) => one === undefined || one === true;
+  const isFormat = (one: unknown) =>
     isObj(one) &&
-    typeof one.id === "string" &&
-    (one.from === undefined || one.from === "article" || one.from === "tool") &&
-    (one.articleIds === undefined || (Array.isArray(one.articleIds) && one.articleIds.every((id) => typeof id === "string"))) &&
-    isNumber(one.number) &&
-    [one.author, one.date, one.dateUtc, one.text, one.about, one.words].every(isText) &&
-    (one.symbols === undefined || (Array.isArray(one.symbols) && one.symbols.every(isSpan))) &&
+    [one.bold, one.italic, one.allCaps, one.smallCaps, one.strikethrough, one.doubleStrikethrough].every(isOptTrue) &&
+    [one.underline, one.color].every(isText) &&
+    (one.marks === undefined || (typeof one.marks === "string" && MARKS_XML.test(one.marks))) &&
+    (one.position === undefined || one.position === "superscript" || one.position === "subscript") &&
+    (one.difference === undefined || one.difference === "PreviousText" || one.difference === "CurrentText");
+  const isFormats = (one: unknown, maxLength: number) => isSpans(one, maxLength, (span) => isFormat(span.format));
+  const isPrevious = (one: unknown) => one === undefined || (isObj(one) && typeof one.text === "string" && isFormats(one.formats, one.text.length));
+  const isChange = (one: unknown) => one === undefined || (
+    isObj(one) && typeof one.label === "string" && LABELS.has(one.label) &&
+    isOptNoteNumber(one.previousNumber) && isOptNoteNumbers(one.previousNumbers) &&
+    isText(one.reason) && isPrevious(one.previousAtl) && isPrevious(one.previousBtl)
+  );
+  const isSignOff = (one: unknown) =>
+    isObj(one) && (one.job === "CC" || one.job === "QC") &&
+    typeof one.round === "string" && typeof one.name === "string" && typeof one.date === "string" &&
+    isText(one.storedDate) &&
+    (one.backgrounds === undefined || (isObj(one.backgrounds) && Object.values(one.backgrounds).every((value) => typeof value === "string" && BACKGROUND_FILL.test(value))));
+  const isSignOffs = (one: unknown) => Array.isArray(one) && one.every(isSignOff);
+  const isSignOffTables = (one: unknown) => Array.isArray(one) && one.every(isSignOffs);
+  const isAdded = (one: unknown) => one === undefined || (
+    isObj(one) && isSignOffs(one.signOffs) && isTexts(one.screenshots) &&
+    (one.belowOldParts === undefined || isSignOffs(one.belowOldParts)) &&
+    (one.notCounted === undefined || (Array.isArray(one.notCounted) && one.notCounted.every((row) =>
+      isObj(row) && isSignOffs(row.signOffs) && isSignOffTables(row.tables))))
+  );
+  const seenFootnotes = new Set<string>();
+  const seenSources = new Set<string>();
+  const seenActiveNumbers = new Set<number>();
+  const isSource = (one: unknown) => {
+    if (!isObj(one) || typeof one.id !== "string" || !SOURCE_ID.test(one.id) || seenSources.has(one.id)) return false;
+    seenSources.add(one.id);
+    return typeof one.text === "string" && isFormats(one.formats, one.text.length) && [one.cc, one.qc, one.screenshots].every(isTexts) &&
+      isOptNoteNumber(one.fromNote) && isText(one.oldPart) && isOptTrue(one.isRemoved) && isText(one.meant) &&
+      (one.signOffs === undefined || isSignOffs(one.signOffs)) &&
+      (one.notes === undefined || isTexts(one.notes)) &&
+      (one.notCounted === undefined || isSignOffTables(one.notCounted));
+  };
+  const isFootnote = (one: unknown) => {
+    if (!isObj(one) || typeof one.id !== "string" || !FOOTNOTE_ID.test(one.id) || seenFootnotes.has(one.id)) return false;
+    seenFootnotes.add(one.id);
+    if (typeof one.atl !== "string" || typeof one.btl !== "string" || typeof one.fullSentence !== "string" || !isNoteNumber(one.number)) return false;
+    if (!isObj(one.formats) || !isFormats(one.formats.atl, one.atl.length) || !isFormats(one.formats.fullSentence, one.fullSentence.length) || !isFormats(one.formats.btl, one.btl.length)) return false;
+    if (!Array.isArray(one.sources) || !one.sources.every(isSource)) return false;
+    const current = currentSources(one.sources as RecordedSource[]);
+    if (current.length === 0 || current.map(({ text }) => text).join("") !== one.btl) return false;
+    if (!isAdded(one.added) || !isChange(one.change)) return false;
+    if (!isDeleted({ change: one.change as Change | undefined })) {
+      if (seenActiveNumbers.has(one.number as number)) return false;
+      seenActiveNumbers.add(one.number as number);
+    }
+    return true;
+  };
+  const isWhole = Array.isArray(record.footnotes) && record.footnotes.every(isFootnote) && seenActiveNumbers.size > 0;
+  const isPlace = (one: unknown) => isObj(one) && typeof one.words === "string" && isText(one.footnoteId) && isText(one.field) && isNumber(one.start) && isText(one.shown);
+  const isCarriedComment = (one: unknown) =>
+    isObj(one) && typeof one.id === "string" && [one.author, one.date, one.dateUtc, one.text, one.words].every(isText);
+  const isRecordedComment = (one: unknown) =>
+    isCarriedComment(one) && isObj(one) && (one.from === "article" || one.from === "tool") &&
+    (one.articleIds === undefined || isTexts(one.articleIds)) &&
+    isNumber(one.number) && isText(one.about) &&
+    (one.symbols === undefined || isSpans(one.symbols, typeof one.text === "string" ? one.text.length : undefined)) &&
     (one.place === undefined || isPlace(one.place));
-  const hasComments = [record.comments, record.carriedComments].every((some) => some === undefined || (Array.isArray(some) && some.every(isComment)));
-  return isWhole && hasComments && Array.isArray(record.settings?.customFields) && typeof record.round === "number" ? (record as SubDocRecord) : undefined;
+  const isNewComment = (one: unknown) =>
+    isObj(one) && typeof one.what === "string" && NEW_COMMENT_WHATS.has(one.what) &&
+    typeof one.author === "string" && typeof one.text === "string" && isTexts(one.footnoteIds);
+  const hasComments =
+    (record.comments === undefined || (Array.isArray(record.comments) && record.comments.every(isRecordedComment))) &&
+    (record.carriedComments === undefined || (Array.isArray(record.carriedComments) && record.carriedComments.every(isCarriedComment)));
+  const hasNewComments =
+    record.newComments === undefined || record.newComments === null || (Array.isArray(record.newComments) && record.newComments.every(isNewComment));
+  const hasOtherCommentLines = record.otherCommentLines === undefined || isTexts(record.otherCommentLines);
+  const hasScreenshots = record.unplacedScreenshots === undefined || isTexts(record.unplacedScreenshots);
+  const hasSettings = isObj(record.settings) && typeof record.settings.showFullSentence === "boolean" && isTexts(record.settings.customFields);
+  return isWhole && hasComments && hasNewComments && hasOtherCommentLines && hasScreenshots && hasSettings && isNoteNumber(record.round)
+    ? (record as SubDocRecord)
+    : undefined;
 }
 
 /** Whether a newer version of the tool made a sub doc that this one can still read. */
