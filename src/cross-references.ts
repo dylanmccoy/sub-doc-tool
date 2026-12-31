@@ -30,13 +30,18 @@ const ONE_MORE = new RegExp(String.raw`,\s*(\d+)${END}${AFTER_MORE}`, "uy");
 const ONE_MORE_LAST = new RegExp(String.raw`(?:,\s*|(?=\s+(?:and|or|&)\s))(\s*(?:and|or|&)\s+)(\d+)${END}${AFTER_LIST_END}`, "uy");
 const QUOTE_START_BEFORE = /[\s([{:—–«„“‘]/;
 const WORD_CHAR = /[\p{L}\p{N}]/u;
-const DECADE_APOSTROPHE = /^\d{2}s\b/;
-const POSSESSIVE_AFTER = /^\s+[\p{L}\p{N}]/u;
+const DECADE_APOSTROPHE = /\d{2}s\b/y;
+const POSSESSIVE_AFTER = /\s+[\p{L}\p{N}]/uy;
 
 interface TextSpan {
   start: number;
   end: number;
 }
+
+const matchesAt = (pattern: RegExp, text: string, index: number): boolean => {
+  pattern.lastIndex = index;
+  return pattern.test(text);
+};
 
 const isQuoteStart = (text: string, index: number): boolean =>
   index === 0 || QUOTE_START_BEFORE.test(text[index - 1]!);
@@ -51,6 +56,8 @@ interface SingleQuoteResult {
   close: number;
   /** When no strong close exists up to `stopAt`, later `s`-ending quotes before it can stop immediately. */
   noStrongUntil: number;
+  /** True when the scan reached EOF without finding even a candidate closing mark. */
+  noCloseAtAll?: boolean;
 }
 
 /**
@@ -68,7 +75,7 @@ function findSingleQuoteEnd(
 ): SingleQuoteResult {
   const next = text[openIndex + 1];
   if (!isQuoteStart(text, openIndex) || !next || /\s/.test(next)) return { close: -1, noStrongUntil: -1 };
-  if (open === "'" && DECADE_APOSTROPHE.test(text.slice(openIndex + 1))) return { close: -1, noStrongUntil: -1 };
+  if (open === "'" && matchesAt(DECADE_APOSTROPHE, text, openIndex + 1)) return { close: -1, noStrongUntil: -1 };
 
   let firstClose = -1;
   let stopAt = text.length;
@@ -87,7 +94,7 @@ function findSingleQuoteEnd(
     // Leading apostrophe inside curly quotes (’em, ’90s) or decade apostrophe inside straight quotes ('90s).
     if (isQuoteStart(text, j) && after && !/\s/.test(after)) {
       if (open === "‘" && isWordChar(after)) continue;
-      if (open === "'" && DECADE_APOSTROPHE.test(text.slice(j + 1))) continue;
+      if (open === "'" && matchesAt(DECADE_APOSTROPHE, text, j + 1)) continue;
       if (open === "'") {
         if (firstClose !== -1) {
           stopAt = j;
@@ -99,7 +106,7 @@ function findSingleQuoteEnd(
     if (isWordChar(after)) continue;
 
     // Possible plural possessive before another word/number (e.g. ‘The Judges’ Rules, supra note 1.’).
-    if (isS(prev) && POSSESSIVE_AFTER.test(text.slice(j + 1))) {
+    if (isS(prev) && matchesAt(POSSESSIVE_AFTER, text, j + 1)) {
       if (firstClose === -1) firstClose = j;
       if (j < noStrongCloseUntil) return { close: firstClose, noStrongUntil: -1 };
       continue;
@@ -114,18 +121,25 @@ function findSingleQuoteEnd(
 
     return { close: j, noStrongUntil: -1 };
   }
-  return { close: firstClose, noStrongUntil: firstClose === -1 ? -1 : stopAt };
+  return {
+    close: firstClose,
+    noStrongUntil: firstClose === -1 ? -1 : stopAt,
+    noCloseAtAll: firstClose === -1 && stopAt === text.length,
+  };
 }
 
 /** Finds the end of a German low-high quotation („…“), allowing nested English double quotes (“…”). */
-function findLowHighQuoteEnd(text: string, openIndex: number): number {
+function findLowHighQuoteEnd(text: string, openIndex: number, lastRightDouble: number): number {
   for (let j = openIndex + 1; j < text.length; j++) {
     if (text[j] !== "“") continue;
-    if (isQuoteStart(text, j) && text[j + 1] && !/\s/.test(text[j + 1]!)) {
+    if (j < lastRightDouble && isQuoteStart(text, j) && text[j + 1] && !/\s/.test(text[j + 1]!)) {
       const innerClose = text.indexOf("”", j + 1);
-      if (innerClose !== -1 && text.slice(j + 1, innerClose).indexOf("“") === -1) {
-        j = innerClose;
-        continue;
+      if (innerClose !== -1) {
+        const nextOpen = text.indexOf("“", j + 1);
+        if (nextOpen === -1 || nextOpen > innerClose) {
+          j = innerClose;
+          continue;
+        }
       }
     }
     return j;
@@ -136,24 +150,42 @@ function findLowHighQuoteEnd(text: string, openIndex: number): number {
 /** A quotation refers to the footnotes of what it quotes. */
 function findQuotationSpans(text: string): TextSpan[] {
   const spans: TextSpan[] = [];
+  const lastClose = {
+    "“": text.lastIndexOf("“"),
+    "”": text.lastIndexOf("”"),
+    "»": text.lastIndexOf("»"),
+    '"': text.lastIndexOf('"'),
+    "’": text.lastIndexOf("’"),
+    "'": text.lastIndexOf("'"),
+  };
   const noStrongCloseUntil: Record<"‘" | "'", number> = { "‘": -1, "'": -1 };
+  const noCloseSingle: Record<"‘" | "'", boolean> = { "‘": false, "'": false };
+  let noCloseLowHigh = false;
 
   for (let i = 0; i < text.length; i++) {
     const ch = text[i]!;
     let close = -1;
     if (ch === "„") {
-      close = findLowHighQuoteEnd(text, i);
+      if (noCloseLowHigh || i >= lastClose["“"]) continue;
+      close = findLowHighQuoteEnd(text, i, lastClose["”"]);
+      if (close === -1) noCloseLowHigh = true;
     } else if (ch === "“") {
+      if (i >= lastClose["”"]) continue;
       close = text.indexOf("”", i + 1);
     } else if (ch === "«") {
+      if (i >= lastClose["»"]) continue;
       close = text.indexOf("»", i + 1);
     } else if (ch === '"') {
+      if (i >= lastClose['"']) continue;
       if (isQuoteStart(text, i) && text[i + 1] && !/\s/.test(text[i + 1]!)) {
         close = text.indexOf('"', i + 1);
       }
     } else if (ch === "‘" || ch === "'") {
-      const result = findSingleQuoteEnd(text, i, ch, ch === "‘" ? "’" : "'", noStrongCloseUntil[ch]);
+      const closeChar = ch === "‘" ? "’" : "'";
+      if (noCloseSingle[ch] || i >= lastClose[closeChar]) continue;
+      const result = findSingleQuoteEnd(text, i, ch, closeChar, noStrongCloseUntil[ch]);
       close = result.close;
+      if (result.noCloseAtAll) noCloseSingle[ch] = true;
       if (result.noStrongUntil > noStrongCloseUntil[ch]) {
         noStrongCloseUntil[ch] = result.noStrongUntil;
       }
