@@ -9,6 +9,9 @@ import { hasPlaceholder } from "./placeholders";
 import { matchSources, type SourceMatches } from "./source-matcher";
 import { citesItself, PREVIOUS_SOURCE, refersToEarlier } from "./sources";
 
+/** The lead's choices for this comparison only, by position in the new draft. */
+export type UnsureChoices = ReadonlyMap<number, "same" | "new">;
+
 export interface Comparison {
   /** One for each footnote of the new draft, in order. */
   footnotes: {
@@ -30,8 +33,14 @@ export interface Comparison {
  * Only certain matches can establish that a cross-reference still points to the same footnote.
  * A possible match carries work too, but asks for new checks on every source.
  */
-export function compare(before: Footnote[], now: Footnote[], previousRound: number, hasColorHistory = true): Comparison {
+export function compare(before: Footnote[], now: Footnote[], previousRound: number, hasColorHistory = true, choices?: UnsureChoices): Comparison {
   const { matches, possible, citesAnother } = matchFootnotes(before, now);
+  // Resolve only the pairs shown to the lead. Don't let one answer change the next question.
+  for (const [b, n] of possible) {
+    const choice = choices?.get(n);
+    if (choice === "same") matches.set(b, n);
+    if (choice === "same" || choice === "new") possible.delete(b);
+  }
   const swap = (pairs: Map<number, number>) => new Map([...pairs].map(([b, n]) => [n, b]));
   const [previousOf, possiblePreviousOf] = [swap(matches), swap(possible)];
   const changes = new Differences(before, now, matches, previousOf, citesAnother);

@@ -1,6 +1,7 @@
 import { Assignments, type AssignmentInput } from "./assignments";
 import type { Previous } from "./carry-over";
 import type { OtherThread } from "./comment-places";
+import type { UnsureChoices } from "./comparer";
 import { readCustomFields } from "./custom-fields";
 import { readDraft, type Footnote } from "./draft-reader";
 import type { Entry } from "./entry";
@@ -20,13 +21,23 @@ export interface CreateSubDocInput extends SubDocSettings {
    * are only for round 1, because a later round takes them from the current sub doc.
    */
   previousSubDoc?: Uint8Array;
+  /** For just the pairs returned by checkSettings for these files. Omit to leave all Unsure. */
+  choices?: UnsureChoices;
   /** Who does the cite check. */
   cc?: AssignmentInput[];
   /** Who does the quote check. */
   qc?: AssignmentInput[];
 }
 
+export interface UnsurePair {
+  position: number;
+  old: Pick<Footnote, "number" | "atl" | "btl">;
+  current: Pick<Footnote, "number" | "atl" | "btl">;
+}
+
 export interface SettingsCheck {
+  /** Only when there is previous text to compare. A lost record doesn't give the lead a choice. */
+  unsure?: UnsurePair[];
   /** What the lead has to fix before a sub doc can be made. */
   problems: string[];
   /**
@@ -75,8 +86,13 @@ export function createSubDoc(input: CreateSubDocInput): CreateSubDocResult {
 
 /** Does the first half of createSubDoc, to show the lead what it would find while they fill in the settings. */
 export function checkSettings(input: CreateSubDocInput): SettingsCheck {
-  const { problems, assignmentWarnings, previousWarnings } = prepare(input);
-  return { problems, assignmentWarnings, previousWarnings };
+  const { problems, assignmentWarnings, previousWarnings, entries } = prepare(input);
+  const unsure = entries.flatMap(({ change, number, atl, btl }, position) => {
+    if (change?.label !== "Unsure" || change.previousNumber === undefined || !change.previousAtl || !change.previousBtl) return [];
+    const old = { number: change.previousNumber, atl: change.previousAtl.text, btl: change.previousBtl.text };
+    return [{ position, old, current: { number, atl, btl } }];
+  });
+  return { problems, assignmentWarnings, previousWarnings, ...(unsure.length && { unsure }) };
 }
 
 interface Prepared extends SettingsCheck {
@@ -90,13 +106,13 @@ interface Prepared extends SettingsCheck {
   newComments?: NewComment[];
 }
 
-function prepare({ draft, previousSubDoc, ...settings }: CreateSubDocInput): Prepared {
+function prepare({ draft, previousSubDoc, choices, ...settings }: CreateSubDocInput): Prepared {
   // The sub doc is read first, so that a mix-up of the two files is explained by its own message.
   const previous = previousSubDoc && readSubDoc(previousSubDoc);
   const read = readDraft(draft);
   const { footnotes, otherComments, warnings } = read;
   if (!previous) return { ...firstRound(footnotes, settings), otherComments, warnings, previousWarnings: [] };
-  const next = nextRound(read, previous);
+  const next = nextRound(read, previous, choices);
   return { ...next, otherComments, settings: previous.record.settings, warnings: [...next.warnings, ...warnings], problems: [], assignmentWarnings: [] };
 }
 

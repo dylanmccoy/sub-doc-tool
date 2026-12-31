@@ -50,7 +50,9 @@ the current one first. The new index and headings give each footnote a label, it
 - **Changed**: the same footnote, but its BTL, sentence or ATL changed, a cross-reference or "Id." in it may point to something else
   now, or it has something the tool can't compare, such as an equation or a picture. The reason says which.
 - **Minor**: only formatting changed. The footnote may also have a new number.
-- **Unsure**: the tool couldn't read the current sub doc well enough to tell. See "A damaged sub doc" below.
+- **Unsure**: this might be the old footnote rewritten or a new one. Compare the previous ATL and BTL with the current
+  ones. Keep the sourcing that still applies and delete the rest. The earlier file still has it. A damaged sub doc
+  can also give this label, as described below.
 - **New**: no match in the previous round. Its sign-offs are blank.
 - **Deleted**: no match in the new draft. Its entry goes in a section at the end, and stays there in later rounds.
 
@@ -65,9 +67,15 @@ The comparison uses the text stored in the previous sub doc, so typing over the 
 is matched by its BTL, its sentence and ATL, and the footnotes around it. Nearly always, two of these must agree. A long sentence
 that is there only once is enough by itself, even if it moved and has a new BTL. "Id." and other BTLs that name no source don't
 count as a sign, but one that moved with exactly the same sentence is matched. When that isn't enough to be certain, or another
-footnote fits about as well, they aren't matched, and the reasons name the footnote that it may be. A Changed footnote asks
+footnote fits about as well, the best guess is marked Unsure. Each source needs CC and QC again. A Changed footnote asks
 again for each job that someone has already dated. Work counts as done when it has a name and nothing but a date, so "by Oct 15"
 still needs attention.
+
+Before creating the next round, the lead can open **Review Unsure entries** and compare the texts. **Same footnote**
+uses the usual comparison. **New footnote** starts a fresh entry and keeps the earlier work under Deleted footnotes.
+Leave any others to the people working in Word. **Skip all and create** clears the choices and leaves every pair Unsure.
+If you make no choices, just use **Create sub doc**. Nobody has to record a decision in Word. The next round takes
+the sourcing people left in the document.
 
 Everything people added follows its source, as Word stored it: screenshots with their size and quality, notes, custom fields,
 formatting, lists, tables, links, text boxes, and sign-offs with their names and dates. A deleted footnote's entry keeps its
@@ -148,8 +156,8 @@ or cancel. The same list is on the page afterwards. Damage never makes the tool 
 
 The formatting of a name or date in a sign-off isn't kept, but a date that someone struck out doesn't count as done.
 
-Status: early version. Round 1 works. **Later rounds aren't ready for real use:** when the tool isn't certain that a footnote
-was edited, it lists the old version as Deleted, with its sourcing, and the new one as New. When it isn't certain which source
+Status: early version. Round 1 works. **Later rounds aren't ready for real use.** Keep earlier files and check the
+deleted entries for edits the tool missed. When it isn't certain which source
 some sourcing belongs to, someone has to move it to the right one.
 
 ## Use it
@@ -236,7 +244,7 @@ in `private/worked-in/`, which Git ignores. Without any, those tests are skipped
 - `src/screenshots.ts`: a screenshot and its fingerprint.
 - `src/entry-fields.ts`: the words the tool writes in a row, so that the reader can tell them from what people add.
 - `src/next-round.ts`: makes the entries of a later round. `src/comparer.ts` labels the footnotes of two rounds, and knows
-  nothing about Word. `src/matcher.ts` finds the matches, and the pairs that are too uncertain to match, by how alike
+  nothing about Word. `src/matcher.ts` finds the matches and the Unsure pairs by how alike
   `src/likeness.ts` says they are. `src/meaning.ts` tells whether "Id." or a note number still means the
   same source. `tests/comparer.spec.ts` lists the cases it must get right.
 - `src/source-matcher.ts`: finds the sources that a matched footnote still cites, and the ones that are gone. Only the same words or

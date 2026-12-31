@@ -19,7 +19,7 @@
 <label class="option"><input id="next-round" type="radio" name="round"> The next round, from the current sub doc and a new draft</label>
 </fieldset>
 <div id="next-round-only" hidden>
-<p><strong>The next round isn't ready for real use yet.</strong> It carries over the sourcing and the sub doc comments. When it isn't certain that a footnote was edited, the old version is labeled Deleted and keeps the sourcing, and the new one is labeled New. When a footnote's text changed, someone has to move its sourcing to the right source. Use it only to try it out.</p>
+<p><strong>The next round isn't ready for real use yet.</strong> It carries over the sourcing and the sub doc comments. You can review unclear matches here or leave them marked Unsure for the people checking them in Word.</p>
 <p><strong>Before you start, ask everyone to stop editing the current sub doc.</strong> Anything they change after you select it won't be in the new one.</p>
 <label for="sub-doc">Current sub doc (.docx)</label>
 <input id="sub-doc" type="file" accept=".docx,.docm">
@@ -44,6 +44,12 @@
 <p id="custom-fields-hint">Each one is added to every entry, blank and in this order.</p>
 <label class="option"><input id="full-sentence" type="checkbox" checked> Show the full sentence when the ATL is only part of it</label>
 </div>
+<details id="unsure" hidden>
+<summary></summary>
+<p>Same footnote keeps the earlier work with this entry. New footnote puts the old entry under Deleted footnotes. Leave Unsure keeps the old work here for someone to check in Word.</p>
+<button type="button" id="skip">Skip all and create</button>
+<div id="pairs"></div>
+</details>
 <button type="submit">Create sub doc</button>
 </form>
 <div id="messages" role="status"></div>

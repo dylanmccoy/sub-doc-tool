@@ -85,6 +85,9 @@ export const SECTIONS = [DELETED, OTHER_COMMENTS, UNPLACED];
 export const EARLIER_WORDS = [
   "Don't use this sub doc for real work yet, and keep the earlier sub docs. When this version of the tool isn't certain that a " +
     "footnote was edited, its old version is labeled Deleted and has the sourcing, and its new version is labeled New. When it " +
+    "isn't certain which source some sourcing belongs to, someone has to move it to the right one.",
+  "Don't use this sub doc for real work yet, and keep the earlier sub docs. When this version of the tool isn't certain that a " +
+    "footnote was edited, its old version is labeled Deleted and has the sourcing, and its new version is labeled New. When it " +
     "isn't certain which source some sourcing belongs to, someone has to move it to the right one. The tool also doesn't carry over sub doc comments.",
   "Don't use this sub doc for real work yet, and keep the earlier sub docs. When this version of the tool isn't certain that a " +
     "footnote was edited, its old version is labeled Deleted and has the sourcing, and its new version is labeled New. When a BTL changed " +

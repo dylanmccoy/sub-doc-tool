@@ -1,4 +1,4 @@
-import { compare, divideLike } from "./comparer";
+import { compare, divideLike, type UnsureChoices } from "./comparer";
 import type { Draft, Footnote } from "./draft-reader";
 import { hasSourcing, NO_CONTENT, type AddedRow, type CommentPlace, type Entry, type EntrySource, type PartOfBtl, type RowContent } from "./entry";
 import { EARLIER_PROOF, EDITED_PROOF, headingParts, LOST_PROOF, NEW_PROOF, NO_PROOF, oldPartName } from "./entry-fields";
@@ -30,7 +30,7 @@ export interface NextRound {
  * follow their sources, also when the BTL changed. What people did for a source that is gone, or that can't be found with certainty,
  * stays in the entry. Sub doc comments follow what they are on.
  */
-export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" | "otherComments">, subDoc: SubDoc): NextRound {
+export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" | "otherComments">, subDoc: SubDoc, choices?: UnsureChoices): NextRound {
   const { record } = subDoc;
   const round = record.round + 1;
   const before = record.footnotes.filter((one) => !isDeleted(one));
@@ -63,7 +63,7 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
       });
     });
   const divided = before.map(({ sources }) => divide(sources));
-  const { footnotes: compared, deleted } = compare(before.map((one, i) => ({ ...one, sources: divided[i]!.map(({ source }) => source) })), footnotes, record.round, recordsColors(record));
+  const { footnotes: compared, deleted } = compare(before.map((one, i) => ({ ...one, sources: divided[i]!.map(({ source }) => source) })), footnotes, record.round, recordsColors(record), choices);
   const changedSources = new Set(compared.flatMap(({ needsNewSignOffs, previous, sources: matched }) => {
     if (previous === undefined || !matched) return [];
     const oldSources = divided[previous]!;

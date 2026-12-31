@@ -251,6 +251,36 @@ const GLASS = "Ruth Roe, Glass and Its Many Uses in the Harbor, 5 Inv. L. Rev. 4
 const SMITH = "Smith v. Jones, 12 F.3d 45, 47 (2d Cir. 1999).";
 /** Edits, moves and look-alikes. */
 const edits: [name: string, before: string[], now: string[], expected: string[]][] = [
+  [
+    "a moved short sentence shares only a statute while the case changed",
+    ["The court agreed. | 42 U.S.C. § 1983; Smith v. Jones, 12 F.3d 45 (2d Cir. 1999).", "Wax melts. | Moss 7."],
+    ["Wax melts. | Moss 7.", "The court agreed. | 42 U.S.C. § 1983; Brown v. Green, 88 F.3d 21 (2d Cir. 1999)."],
+    ["2 > 1 Renumbered", "1 > 2 Unsure"],
+  ],
+  ...[[], ["Police may look inside a vehicle without a warrant. | Reed 8."]].map((added): (typeof edits)[number] => [
+    `a moved citation with only the form of its old sentence in common and ${added.length} other candidates`,
+    [`The court held that the search of the car was lawful. | ${SMITH}`, "Wax melts. | Moss 7."],
+    [...added, "Wax melts. | Moss 7.", `The court held that the sale of the farm was void. | ${SMITH}`],
+    added.length ? ["- > 1 New", "2 > 2 Unchanged", "1 > 3 Unsure"] : ["2 > 1 Renumbered", "1 > 2 Unsure"],
+  ]),
+  [
+    "an Id. shares the form of its old sentence but two of five telling words changed",
+    ["Wax melts. | Moss 7.", "The court held that the senate of the winter was reversed. | Id."],
+    ["Wax melts. | Roe 8.", "The court held that the senate of the storms was proved. | Id."],
+    ["1 > 1 Changed", "2 > 2 Unsure"],
+  ],
+  [
+    "a moved short citation with two notes in the source itself",
+    ["Lamps in every town glow at night. | Doe, 5 Inv. L. Rev. 4, 34 n.3 & n.4.", "Oils burn. | Roe 6."],
+    ["Oils burn. | Roe 6.", "Lamps in every city glow at night. | Doe, 5 Inv. L. Rev. 4, 34 n.3 & n.4."],
+    ["2 > 1 Renumbered", "1 > 2 Changed"],
+  ],
+  ...[["34 n.3 & n.4", "Unchanged"], ["34 n.3 & n.4 above", "Changed"], ["supra n.3 & n.4", "Changed"]].map(([where, label]): (typeof edits)[number] => {
+    const one = `Lamps glow. | Doe, 5 Inv. L. Rev. 4, ${where}.`;
+    const common = [one, "Oils burn. | Roe 6.", "Wax melts. | Moss 7."];
+    return [`a second short note after ${where}`, [...common, "Tar sticks. | Ash 3."], [...common, "Tar sticks. | Hale 9."],
+      [`1 > 1 ${label}`, "2 > 2 Unchanged", "3 > 3 Unchanged", "4 > 4 Changed"]];
+  }),
   ["a completely rewritten BTL on the same sentence", ["Lamps glow. | Doe, Lamps 5 (1801).", "Oils burn. | Roe 6."], ["Lamps glow. | Moss, Wicks 77.", "Oils burn. | Roe 6."], ["1 > 1 Changed", "2 > 2 Unchanged"]],
   [
     "a completely rewritten BTL on the same sentence, which moved",

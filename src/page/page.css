@@ -9,6 +9,10 @@ label, legend { font-weight: 600; }
 .option { display: block; font-weight: 400; }
 form p { margin: 0; }
 fieldset { box-sizing: border-box; width: 100%; margin: 0; }
+#unsure { width: 100%; overflow-wrap: anywhere; }
+#unsure summary { cursor: pointer; font-weight: 600; }
+#unsure fieldset { min-width: 0; margin-top: 1rem; }
+#unsure p { margin: 0.5rem 0; white-space: pre-wrap; }
 .line { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.5rem; }
 .line input { flex: 1 1 10rem; min-width: 0; }
 textarea { box-sizing: border-box; width: 100%; }

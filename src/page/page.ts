@@ -1,5 +1,5 @@
 import type { Job } from "../assignments";
-import { checkSettings, createSubDoc, type CreateSubDocInput, type CreateSubDocResult, type SettingsCheck } from "../create-sub-doc";
+import { checkSettings, createSubDoc, type CreateSubDocInput, type CreateSubDocResult, type SettingsCheck, type UnsurePair } from "../create-sub-doc";
 import { LABEL_COLORS, type Label } from "../labels";
 import { LeadError } from "../lead-error";
 
@@ -97,16 +97,56 @@ async function readInput({ draft, subDoc }: { draft: File; subDoc?: File }): Pro
   };
 }
 
+const review = document.querySelector<HTMLDetailsElement>("#unsure")!;
+const pairs = document.querySelector("#pairs")!;
+const choices = new Map<number, "same" | "new">();
+
+function showPairs(found: UnsurePair[]) {
+  choices.clear();
+  review.hidden = found.length === 0;
+  review.open = false;
+  review.querySelector("summary")!.textContent = `Review ${found.length} Unsure ${found.length === 1 ? "entry" : "entries"} (optional)`;
+  pairs.replaceChildren();
+  for (const { position, old, current } of found) {
+    const group = document.createElement("fieldset");
+    group.append(element("legend", `FN ${current.number} and old FN ${old.number}`));
+    for (const [name, note] of [["Previous", old], ["Current", current]] as const) {
+      group.append(element("strong", name), element("p", `ATL  ${note.atl}\nBTL  ${note.btl}`));
+    }
+    for (const [choice, name] of [["unsure", "Leave Unsure"], ["same", "Same footnote"], ["new", "New footnote"]] as const) {
+      const label = document.createElement("label");
+      label.className = "option";
+      const radio = Object.assign(document.createElement("input"), { type: "radio", name: `pair-${position}`, value: choice, checked: choice === "unsure" });
+      radio.addEventListener("change", () => {
+        if (choice === "unsure") choices.delete(position);
+        else choices.set(position, choice);
+        show();
+      });
+      label.append(radio, " " + name);
+      group.append(label);
+    }
+    pairs.append(group);
+  }
+}
+
+document.querySelector("#skip")!.addEventListener("click", () => {
+  choices.clear();
+  for (const radio of pairs.querySelectorAll<HTMLInputElement>('input[value="unsure"]')) radio.checked = true;
+  form.requestSubmit();
+});
+
 let latestCheck = 0;
 
 /** Shows gaps, overlaps and problems while the lead fills in the page. */
 async function check() {
   const thisCheck = ++latestCheck;
+  showPairs([]);
   const files = selectedFiles();
   let found: Node[] = [];
   try {
     if ("draft" in files) {
       const settings = checkSettings(await readInput(files));
+      if (thisCheck === latestCheck && settings.unsure) showPairs(settings.unsure);
       found = files.subDoc ? [] : describe(settings);
     }
   } catch (error) {
@@ -173,6 +213,7 @@ async function create(files: { draft: File; subDoc?: File }) {
   latestCheck++; // A check that is still running must not replace what this shows.
   try {
     const input = await readInput(files);
+    if (files.subDoc) input.choices = choices;
     const found = files.subDoc ? checkSettings(input).previousWarnings : [];
     if (found.length > 0) {
       if (!(await ask(found))) return show("Canceled. No sub doc was made.");
@@ -220,6 +261,7 @@ form.addEventListener("change", () => {
   showRound();
   settingsChanged();
 });
+review.addEventListener("change", (event) => event.stopPropagation());
 form.addEventListener("keydown", (event) => {
   if (event.key !== "Enter" || (event.target as HTMLInputElement).type !== "text") return;
   event.preventDefault(); // Otherwise the browser would create the sub doc while the lead is still filling in names.

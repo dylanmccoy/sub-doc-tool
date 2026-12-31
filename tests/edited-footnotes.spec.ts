@@ -204,6 +204,43 @@ test("Unsure keeps previous text, sourcing and finished sign-offs in the entry",
   expect(readSubDoc(subDoc).outsideRows).toEqual([]);
 });
 
+test("an Unsure entry keeps the screenshot from the worked-in Word file with the earlier source", () => {
+  const first = readFileSync("tests/fixtures/worked-in.docx");
+  const old = readSubDoc(first).rows[0]!.screenshots;
+  expect(old).toHaveLength(1);
+  const changed = "Most lamps glow. | Hale, Ice 18 (1808); Reed, Ash 6 (1803).";
+  const second = next(first, changed).subDoc;
+  expect(readBack(second, { hasSourcing: true })[0]!.heading).toContain("Unsure");
+  for (const doc of [second, next(second, changed).subDoc]) {
+    const rows = readSubDoc(doc).rows.filter(({ heading }) => heading.startsWith("FN 1 "));
+    expect(rows.flatMap(({ screenshots }) => screenshots)).toEqual(old);
+    expect(rows[0]!.screenshots).toEqual([]);
+    expect(readPictures(doc)).toEqual(readPictures(first));
+  }
+});
+
+test("the next round keeps only the sourcing left in an Unsure entry, without a decision", () => {
+  const first = editRow(round1(LAMPS_AT_5, OILS), 0, both(type("Notes", "Old note"), prove("Old proof"), sign("Ana Lark", "Oct 6, 2026")));
+  const moved = LAMPS_AT_5.replace("Lamps glow.", "A new ferry arrived.");
+  const second = next(first, OILS, moved).subDoc;
+  const entry = readBack(second, { hasSourcing: true })[1]!;
+  expect(entry.heading).toContain("FN 2 (was 1)   Unsure");
+  expect(entry.fields["Previous BTL"]).toEqual(entry.fields.BTL);
+  expect(entry.sources.map(seen)[0]!.slice(1)).toEqual([DONE + ", 2 CC -, 2 QC -", "Old note", "Old proof"]);
+  for (const [note, proof] of [["Keep this", "Old proof"], ["", ""]] as const) {
+    const edited = editRow(second, 1, (row) => row.replace("Old note", note).replace("Old proof", proof));
+    const third = next(edited, OILS, moved);
+    expect(third.labels).toEqual({ Unchanged: 2 });
+    const now = readBack(third.subDoc, { hasSourcing: true })[1]!;
+    expect(now.fields["Previous BTL"]).toBeUndefined();
+    expect(now.fields.Notes!.join()).toBe(note);
+    const words = readWords(third.subDoc).join("\n");
+    expect(words).not.toMatch(/Old note|Keep any old sourcing/);
+    expect(words.includes("Old proof")).toBe(!!proof);
+    expect(findDamage(third.subDoc)).toEqual([]);
+  }
+});
+
 test("the words that version 0.10.0 wrote aren't taken for something people typed", () => {
   const before = readFileSync("tests/fixtures/round-2-from-0.10.0.docx");
   const { rows, outsideRows } = readSubDoc(before);

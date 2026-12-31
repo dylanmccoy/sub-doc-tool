@@ -6,6 +6,8 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { version } from "../package.json";
+import { createSubDoc } from "../src/create-sub-doc";
+import { buildDraft, fn, p, t } from "./fixtures/draft";
 import { readSubDoc } from "../src/sub-doc-reader";
 import { NOBODY, readBack, whoDoes } from "./support/read-back";
 import { findDamage, readPictures, readWords } from "./support/sourcing";
@@ -91,6 +93,44 @@ test("the lead is told what is damaged before a new round, can cancel or go on, 
   expect(findDamage(subDoc)).toEqual([]);
 });
 
+test("the lead can settle individual Unsure entries or skip them all in one click", async ({ page }) => {
+  const draft = (old: boolean) => buildDraft({
+    body: ["lamps in town glow at night.", "shops pay rent in June.", "roads cross the valley."].map((words, i) =>
+      p(t((old ? "Most " : "Many ") + words), fn(i + 1))).join(""),
+    footnotes: old ? { 1: "Doe, Lamps 5.", 2: "Roe, Shops 6.", 3: "Moss, Roads 7." } : { 1: "Hale, Ice 88.", 2: "Ash, Tar 9.", 3: "Reed, Oil 11." },
+  });
+  const file = (buffer: Uint8Array) => ({ name: "draft.docx", mimeType: "", buffer: Buffer.from(buffer) });
+  const first = createSubDoc({ draft: draft(true), cc: [{ person: "Ana Lark", footnotes: "1-3" }] });
+  await page.getByLabel("The next round").check();
+  await page.getByLabel("Current sub doc (.docx)").setInputFiles(file(first.subDoc));
+  await page.getByLabel("Article draft").setInputFiles(file(draft(false)));
+  const review = page.getByText("Review 3 Unsure entries");
+  await review.click({ timeout: 3000 });
+  const one = page.getByRole("group", { name: "FN 1 and old FN 1" });
+  await expect(one).toContainText("Most lamps in town glow at night.");
+  await expect(one).toContainText("Many lamps in town glow at night.");
+  await expect(one).toContainText("Doe, Lamps 5.");
+  await expect(one).toContainText("Hale, Ice 88.");
+  await one.getByLabel("Same footnote").check();
+  await page.getByRole("group", { name: "FN 2 and old FN 2" }).getByLabel("New footnote").check();
+  const getEntries = async (button: string) => {
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: button }).click();
+    return readBack(readFileSync(await (await download).path()));
+  };
+  const entries = await getEntries("Create sub doc");
+  expect(entries.map(({ heading }) => heading.split("   ")[1])).toEqual(["Changed", "New", "Unsure", "Deleted"]);
+  expect(entries[0]!.fields["Previous BTL"]).toEqual(["Doe, Lamps 5."]);
+  expect(entries[1]!.sources[0]!.signOffs[0]!.who).toBe(NOBODY);
+  expect(entries[3]!.heading).toContain("Old FN 2");
+  expect(entries[3]!.sources[0]!.signOffs[0]!.who).toBe("Ana Lark");
+  const skipped = await getEntries("Skip all and create");
+  expect(skipped.map(({ heading }) => heading.split("   ")[1])).toEqual(["Unsure", "Unsure", "Unsure"]);
+  await page.getByLabel("Article draft").setInputFiles(file(draft(true)));
+  await expect(review).toBeHidden();
+  expect(consoleErrors).toEqual([]);
+});
+
 test("the next round is made from the current sub doc and a new draft, after a reminder that everyone should stop editing", async ({ page }) => {
   const reminder = page.getByText("Before you start, ask everyone to stop editing the current sub doc.");
   const notReady = page.getByText("The next round isn't ready for real use yet.");
@@ -123,7 +163,7 @@ test("the next round is made from the current sub doc and a new draft, after a r
   const { record } = readSubDoc(readFileSync(await download.path()));
   expect(record.round).toBe(2);
   const count = (label: string) => `${record.footnotes.filter(({ change }) => change!.label === label).length} ${label}`;
-  const counts = ["New", "Changed", "Minor", "Renumbered", "Deleted", "Unchanged"].map(count).join(", ");
+  const counts = ["New", "Unsure", "Changed", "Minor", "Renumbered", "Deleted", "Unchanged"].map(count).join(", ");
   await expect(messages(page)).toContainText(`Round 2 sub doc created with ${record.footnotes.length} entries: ${counts}.`);
   await expect(messages(page)).toContainText(/Its index lists \d+ article comments and replies that are or may be new or edited\./);
   await expect(messages(page)).toContainText("It isn't ready for real use. Keep the current sub doc");

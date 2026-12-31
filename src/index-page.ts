@@ -15,9 +15,8 @@ const about = (round: number) =>
 /** Finds the round in the words above. */
 export const ROUND_SHOWN = /It shows round (\d+) as it was/;
 const NOT_READY =
-  "Don't use this sub doc for real work yet, and keep the earlier sub docs. When this version of the tool isn't certain that a " +
-  "footnote was edited, its old version is labeled Deleted and has the sourcing, and its new version is labeled New. When it " +
-  "isn't certain which source some sourcing belongs to, someone has to move it to the right one.";
+  "Don't use this sub doc for real work yet, and keep the earlier sub docs. Check Unsure entries for earlier sourcing. " +
+  "If the tool missed an edit, look under Deleted footnotes too. Move any misplaced sourcing to the right source.";
 /** Shown where there is nothing to say, so that a cell never looks forgotten. */
 export const NONE = "–";
 
