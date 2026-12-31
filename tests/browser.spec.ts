@@ -6,8 +6,11 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { version } from "../package.json";
+import { createSubDoc } from "../src/create-sub-doc";
 import { readSubDoc } from "../src/sub-doc-reader";
-import { NOBODY, readBack, whoDoes } from "./support/read-back";
+import { buildDraft, fn, p, t } from "./fixtures/draft";
+import { editEntries } from "./support/edit-word";
+import { NOBODY, readBack, readIndexTable, whoDoes } from "./support/read-back";
 import { findDamage, readPictures, readWords } from "./support/sourcing";
 
 const builtFile = resolve("dist/sub-doc-tool.html");
@@ -337,4 +340,129 @@ test("a problem shows a clear message, downloads nothing, and clears once anothe
   await page.getByLabel("Article draft").setInputFiles(draftFile);
   await expect(messages(page)).toBeEmpty();
   expect(downloads).toBe(0);
+});
+
+test("in a later round, the lead sees sources needing sign-offs and assigns CC and QC in batches", async ({ page }) => {
+  const doe = "Jane Doe, Lamps, 5 Inv. L. Rev. 4, 9 (1801)";
+  const smith = "Smith v. Jones, 12 F.3d 45, 47 (2d Cir. 1999)";
+  const roe = "Ruth Roe, Glass and Oil 88 (1850)";
+  const makeDraft = (notes: { body: string; footnotes: Record<number, string> }) => Buffer.from(buildDraft(notes));
+  const draft1 = makeDraft({
+    body: p(t("Lamps glow."), fn(1)) + p(t("Oils burn."), fn(2)),
+    footnotes: { 1: `See ${doe}; ${smith}.`, 2: `${roe}.` },
+  });
+  const r1Raw = createSubDoc({
+    draft: draft1,
+    cc: [{ person: "Ana Lark", footnotes: "1-2" }],
+    qc: [{ person: "Ben Moss", footnotes: "1-2" }],
+  }).subDoc;
+  // Sign FN 1 source 1 (CC done, QC done) and source 2 (CC done, QC done). Leave FN 2 CC unfinished (blank) and QC unreadable date.
+  const r1 = Buffer.from(
+    editEntries(r1Raw, (xml) => {
+      let nth = -1;
+      return xml
+        .split(/(?=<w:tr><w:tc><w:tcPr><w:tcW w:w="1008")/)
+        .map((line) => {
+          if (!/<w:t xml:space="preserve">(?:CC|QC)<\/w:t>/.test(line.slice(0, 900))) return line;
+          nth++;
+          const fill = (control: string, words: string) =>
+            control.replace("<w:showingPlcHdr/>", "").replace(/<w:sdtContent>.*?<\/w:sdtContent>/, () => `<w:sdtContent>${t(words)}</w:sdtContent>`);
+          const [before, nameControl, dateControl, ...others] = line.split(/(?=<w:sdt>)/);
+          if (nth <= 3) {
+            return [before, nameControl, fill(dateControl!, "Oct 6, 2026").replace("<w:date>", '<w:date w:fullDate="2026-10-06T00:00:00Z">'), ...others].join("");
+          }
+          if (nth === 5) {
+            return [before, nameControl, fill(dateControl!, "soon"), ...others].join("");
+          }
+          return line;
+        })
+        .join("");
+    }),
+  );
+  // In draft 2, FN 1 source 2 changes, FN 2 is unchanged (with unfinished CC & dated QC), and FN 3 is New.
+  const draft2 = makeDraft({
+    body: p(t("Lamps glow."), fn(1)) + p(t("Oils burn."), fn(2)) + p(t("Wax melts."), fn(3)),
+    footnotes: { 1: `See ${doe}; ${smith.replace("47", "49")}.`, 2: `${roe}.`, 3: "Carl Moss, Wax 7 (1805)." },
+  });
+
+  await page.getByLabel("The next round").check();
+  await page.getByLabel("Current sub doc (.docx)").setInputFiles({ name: "round-1.docx", mimeType: "", buffer: r1 });
+  await page.getByLabel("Article draft").setInputFiles({ name: "draft-2.docx", mimeType: "", buffer: draft2 });
+
+  const batch = page.getByRole("region", { name: "Assign CC and QC" });
+  await expect(batch).toBeVisible();
+  // Existing people are offered in the datalist.
+  const options = await page.locator("#known-people option").evaluateAll((els) => els.map((el) => (el as HTMLOptionElement).value));
+  expect(options).toEqual(["Ana Lark", "Ben Moss"]);
+
+  const rows = batch.locator("tbody tr");
+  await expect(rows).toHaveCount(4);
+  // Row 0: FN 1 Changed (source 2), Row 1: FN 2 Unchanged (CC r1 Ana Lark), Row 2: FN 2 Unchanged (dated QC r1 Ben Moss), Row 3: FN 3 New.
+  await expect(rows.nth(0)).toContainText("FN 1");
+  await expect(rows.nth(0)).toContainText("Changed");
+  await expect(rows.nth(0)).toContainText(smith.replace("47", "49"));
+  await expect(rows.nth(1)).toContainText("FN 2");
+  await expect(rows.nth(1)).toContainText("Unchanged");
+  await expect(rows.nth(1)).toContainText(roe);
+  await expect(rows.nth(2)).toContainText("soon");
+  await expect(rows.nth(3)).toContainText("FN 3");
+  await expect(rows.nth(3)).toContainText("New");
+  await expect(rows.nth(3)).toContainText("Carl Moss, Wax 7 (1805).");
+
+  // Select all selects only the 3 unworked rows (skips the dated row).
+  await page.getByRole("button", { name: "Select all" }).click();
+  await expect(rows.nth(0).getByRole("checkbox")).toBeChecked();
+  await expect(rows.nth(1).getByRole("checkbox")).toBeChecked();
+  await expect(rows.nth(2).getByRole("checkbox")).not.toBeChecked();
+  await expect(rows.nth(3).getByRole("checkbox")).toBeChecked();
+
+  // Assign CC only to a new person (pressing Enter in Person doesn't submit).
+  await batch.getByLabel("Person").fill("Cy Fenn");
+  await batch.getByLabel("Person").press("Enter");
+  await expect(rows.nth(0).getByRole("checkbox")).toBeChecked();
+  await page.getByLabel("QC", { exact: true }).uncheck();
+  await page.getByRole("button", { name: "Assign to selected" }).click();
+  await expect(rows.nth(0)).toContainText("Cy Fenn");
+  await expect(rows.nth(1)).toContainText("Cy Fenn");
+  await expect(rows.nth(3)).toContainText("Cy Fenn");
+
+  // Select FN 1 and FN 3 and assign QC to an existing person (Ana Lark).
+  await rows.nth(0).getByRole("checkbox").check();
+  await rows.nth(3).getByRole("checkbox").check();
+  await page.getByLabel("CC", { exact: true }).uncheck();
+  await page.getByLabel("QC", { exact: true }).check();
+  await batch.getByLabel("Person").fill("Ana Lark");
+  await page.getByRole("button", { name: "Assign to selected" }).click();
+
+  // Download (confirming the unreadable-date warning) and verify index + sign-off tables.
+  await createButton(page).click();
+  await expect(messages(page)).toContainText("Check the current sub doc first");
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Create it anyway" }).click();
+  const subDoc = readFileSync(await (await downloading).path());
+
+  const summary = (prefix: string) =>
+    readBack(subDoc)
+      .find(({ heading }) => heading.startsWith(prefix))!
+      .sources.map((s) => s.signOffs.map(({ round, job, who, date }) => `${round} ${job} ${who === NOBODY ? "-" : who}${date === "[pick a date]" ? "" : `: ${date}`}`));
+
+  expect(summary("FN 1")).toEqual([
+    ["1 CC Ana Lark: Oct 6, 2026", "1 QC Ben Moss: Oct 6, 2026"],
+    ["1 CC Ana Lark: Oct 6, 2026", "1 QC Ben Moss: Oct 6, 2026", "2 CC Cy Fenn", "2 QC Ana Lark"],
+  ]);
+  expect(summary("FN 2")).toEqual([["1 CC Cy Fenn", "1 QC Ben Moss: soon"]]);
+  expect(summary("FN 3")).toEqual([["2 CC Cy Fenn", "2 QC Ana Lark"]]);
+
+  expect(readIndexTable(subDoc, "Needs attention this round").map(([who, job]) => `${who![0]} ${job![0]}`)).toEqual([
+    "Ana Lark QC",
+    "Ben Moss QC",
+    "Cy Fenn CC",
+  ]);
+  expect(readIndexTable(subDoc, "All footnotes").map(([, , label, , , cc, qc]) => [label![0], cc, qc])).toEqual([
+    ["Changed", ["Ana Lark", "Cy Fenn"], ["Ben Moss", "Ana Lark"]],
+    ["Unchanged", ["Cy Fenn"], ["Ben Moss"]],
+    ["New", ["Cy Fenn"], ["Ana Lark"]],
+  ]);
+  expect(requests.filter((url) => !/^(file|blob):/.test(url))).toEqual([]);
+  expect(consoleErrors).toEqual([]);
 });

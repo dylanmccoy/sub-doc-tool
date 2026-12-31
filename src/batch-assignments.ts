@@ -1,0 +1,275 @@
+import { isNobody, type Job } from "./assignments";
+import { addedRowsOf, notesOf, signOffsOf, type AddedRow, type Entry } from "./entry";
+import { headingParts } from "./entry-fields";
+import { isDeleted, type Label } from "./labels";
+import { currentSources } from "./record";
+import { isDone, JOBS, type SignOff } from "./sign-offs";
+import { tidyName } from "./typed-text";
+
+/** Status of CC or QC on one assignable row. */
+export interface JobSlot {
+  /** Whether this row has an unfinished sign-off for this job that can be changed here. */
+  open: boolean;
+  /** Current name ("" if unassigned) for an open slot, or the finished/other-row person's name. */
+  name: string;
+  /** All names when several unworked sign-offs overlap on the same job and round. */
+  names?: string[];
+  /** Non-empty when an unfinished sign-off already has a date typed in it. */
+  date?: string;
+  /** True when this job is finished in the latest round and cannot be changed here. */
+  done: boolean;
+  /** True if entering a name on this dated sign-off would make it count as finished. */
+  wouldFinish?: boolean;
+  /** The round of this sign-off, such as "1" or "2". */
+  round?: string;
+  /** The date of a finished sign-off, when shown for context. */
+  finishedDate?: string;
+}
+
+/** One source or added row with unfinished sign-offs in a later round. */
+export interface SignOffItem {
+  /** Stable key matching this row between checkSettings and createSubDoc. */
+  key: string;
+  /** Entry heading name, such as "FN 2" or "FN 2 (was 1)". */
+  footnote: string;
+  label: Label;
+  /** Source text (or description of an added row). */
+  citation: string;
+  /** The latest round represented among this item's open sign-offs. */
+  round: string;
+  /** True when this row is for an unfinished sign-off that already has a date entered. */
+  hasDate: boolean;
+  cc: JobSlot;
+  qc: JobSlot;
+}
+
+/** One assignment choice supplied for a later round. */
+export interface BatchAssignment {
+  /** Matches {@link SignOffItem.key}. */
+  key: string;
+  /** New name for CC, if changing it. Empty string leaves it unassigned. */
+  cc?: string;
+  /** New name for QC, if changing it. Empty string leaves it unassigned. */
+  qc?: string;
+}
+
+const isUnworked = (one: SignOff) => !isDone(one) && one.date === "";
+const isDatedUnfinished = (one: SignOff) => !isDone(one) && one.date !== "";
+const roundNumber = ({ round }: SignOff) => Number(round) || 0;
+
+function latestRound(signOffs: SignOff[]): SignOff[] {
+  if (signOffs.length === 0) return [];
+  const last = Math.max(...signOffs.map(roundNumber));
+  return signOffs.filter((one) => roundNumber(one) === last);
+}
+
+function normalizeName(raw: string): string {
+  const clean = tidyName(raw);
+  return isNobody(clean) ? "" : clean;
+}
+
+function collectPeople(entries: Entry[], round: number): string[] {
+  const people = new Map<string, string>();
+  const add = (raw: string) => {
+    const clean = tidyName(raw);
+    if (!clean || isNobody(clean)) return;
+    const key = clean.toLowerCase();
+    if (!people.has(key)) people.set(key, clean);
+  };
+  for (const entry of entries) {
+    for (const source of entry.sources) {
+      for (const one of signOffsOf(entry, source, round)) add(one.name);
+    }
+    for (const row of addedRowsOf(entry)) {
+      for (const one of row.signOffs) add(one.name);
+    }
+  }
+  return [...people.values()].sort((a, b) => a.localeCompare(b, "en"));
+}
+
+function addedCitation(row: AddedRow, allSources: Map<string, string>): string {
+  for (const { sourceId } of row.shown) {
+    const text = allSources.get(sourceId)?.trim();
+    if (text) return `Added row: ${text}`;
+  }
+  const firstNote = notesOf(row.content)[0];
+  return firstNote ? `Added row: ${firstNote}` : "Added row";
+}
+
+function describeJob(signOffs: SignOff[], job: Job): JobSlot {
+  const own = signOffs.filter((one) => one.job === job);
+  const unworked = latestRound(own.filter(isUnworked));
+  if (unworked.length > 0) {
+    const names = unworked.map(({ name }) => name);
+    return {
+      open: true,
+      done: false,
+      name: names.length === 1 ? names[0]! : names.map((one) => one || "Unassigned").join("; "),
+      names,
+      round: unworked[0]!.round,
+    };
+  }
+  const done = latestRound(own.filter(isDone));
+  if (done.length > 0) {
+    const last = done.at(-1)!;
+    return { open: false, done: true, name: last.name, round: last.round, finishedDate: last.date };
+  }
+  const dated = latestRound(own.filter(isDatedUnfinished));
+  if (dated.length > 0) {
+    const last = dated.at(-1)!;
+    return { open: false, done: false, name: last.name, round: last.round, date: last.date };
+  }
+  return { open: false, done: false, name: "" };
+}
+
+function itemsFor(baseKey: string, footnote: string, label: Label, citation: string, signOffs: SignOff[]): SignOffItem[] {
+  const items: SignOffItem[] = [];
+  const cc = describeJob(signOffs, "CC");
+  const qc = describeJob(signOffs, "QC");
+  if (cc.open || qc.open) {
+    const round = [cc, qc]
+      .filter((slot) => slot.open && slot.round)
+      .sort((a, b) => (Number(b.round) || 0) - (Number(a.round) || 0))[0]?.round ?? "";
+    items.push({ key: baseKey, footnote, label, citation, round, hasDate: false, cc, qc });
+  }
+  const seen = new Map<string, number>();
+  for (const one of signOffs) {
+    if (!isDatedUnfinished(one)) continue;
+    const tag = `${one.job}:${one.round}`;
+    const idx = seen.get(tag) ?? 0;
+    seen.set(tag, idx + 1);
+    const openSlot: JobSlot = {
+      open: true,
+      done: false,
+      name: one.name,
+      date: one.date,
+      round: one.round,
+      ...(one.name === "" && isDone({ ...one, name: "Anyone" }) && { wouldFinish: true }),
+    };
+    const closedSlot: JobSlot = { open: false, done: false, name: "" };
+    items.push({
+      key: `${baseKey}:dated:${tag}:${idx}`,
+      footnote,
+      label,
+      citation,
+      round: one.round,
+      hasDate: true,
+      cc: one.job === "CC" ? openSlot : closedSlot,
+      qc: one.job === "QC" ? openSlot : closedSlot,
+    });
+  }
+  return items;
+}
+
+/**
+ * Lists every current source (and added row) in non-deleted entries that has unfinished sign-offs
+ * to assign or reassign in a later round, plus all people who have appeared in any sign-off so far.
+ */
+export function listSignOffsToAssign(entries: Entry[], round: number): { items: SignOffItem[]; people: string[] } {
+  const allSources = new Map(entries.flatMap((entry) => entry.sources.map((source) => [source.id, source.text] as const)));
+  const items: SignOffItem[] = [];
+  for (const entry of entries) {
+    if (isDeleted(entry)) continue;
+    const footnote = headingParts(entry)[0];
+    const label: Label = entry.change?.label ?? "New";
+    const current = currentSources(entry.sources);
+    for (const source of current) {
+      items.push(...itemsFor(source.id, footnote, label, source.text.trim(), signOffsOf(entry, source, round)));
+    }
+    const added = addedRowsOf({ added: entry.added, sources: current });
+    added.forEach((row, index) => {
+      items.push(...itemsFor(`added:${entry.id}:${index}`, footnote, label, addedCitation(row, allSources), row.signOffs));
+    });
+  }
+  return { items, people: collectPeople(entries, round) };
+}
+
+function updateSignOffs(baseKey: string, signOffs: SignOff[], byKey: Map<string, BatchAssignment>): SignOff[] | undefined {
+  let updated: SignOff[] | undefined;
+  const ensure = () => (updated ??= signOffs.map((one) => ({ ...one })));
+
+  const main = byKey.get(baseKey);
+  if (main) {
+    for (const job of JOBS) {
+      const requested = job === "CC" ? main.cc : main.qc;
+      if (requested === undefined) continue;
+      const list = updated ?? signOffs;
+      const unworked = latestRound(list.filter((one) => one.job === job && isUnworked(one)));
+      if (unworked.length === 0) continue;
+      const targetRound = unworked[0]!.round;
+      const name = normalizeName(requested);
+      const next: SignOff[] = [];
+      let replaced = false;
+      for (const one of list) {
+        if (one.job === job && isUnworked(one) && one.round === targetRound) {
+          if (!replaced) {
+            next.push(unworked.length === 1 ? { ...one, name } : { round: targetRound, job, name, date: "" });
+            replaced = true;
+          }
+          continue;
+        }
+        next.push(one);
+      }
+      updated = next;
+    }
+  }
+
+  const seen = new Map<string, number>();
+  signOffs.forEach((one, index) => {
+    if (!isDatedUnfinished(one)) return;
+    const tag = `${one.job}:${one.round}`;
+    const idx = seen.get(tag) ?? 0;
+    seen.set(tag, idx + 1);
+    const dated = byKey.get(`${baseKey}:dated:${tag}:${idx}`);
+    if (!dated) return;
+    const requested = one.job === "CC" ? dated.cc : dated.qc;
+    if (requested === undefined) return;
+    const list = ensure();
+    list[index] = { ...list[index]!, name: normalizeName(requested) };
+  });
+
+  return updated;
+}
+
+/**
+ * Returns a copy of entries with batch assignments applied to unfinished sign-offs only.
+ * Finished sign-offs, deleted footnotes, old parts, and unknown keys are never changed.
+ */
+export function applyBatchAssignments(entries: Entry[], round: number, assignments: BatchAssignment[] = []): Entry[] {
+  if (assignments.length === 0) return entries;
+  const byKey = new Map(assignments.map((one) => [one.key, one]));
+  return entries.map((entry) => {
+    if (isDeleted(entry)) return entry;
+    let changed = false;
+    let addedIndex = 0;
+
+    const mapAdded = (rows: AddedRow[] | undefined) => {
+      if (!rows) return rows;
+      let rowsChanged = false;
+      const mapped = rows.map((row) => {
+        const next = updateSignOffs(`added:${entry.id}:${addedIndex++}`, row.signOffs, byKey);
+        if (!next) return row;
+        rowsChanged = true;
+        changed = true;
+        return { ...row, signOffs: next };
+      });
+      return rowsChanged ? mapped : rows;
+    };
+
+    const entryAdded = mapAdded(entry.added);
+    const sources = entry.sources.map((source) => {
+      if (source.oldPart) return source;
+      const nextSignOffs = updateSignOffs(source.id, signOffsOf(entry, source, round), byKey);
+      const nextAdded = mapAdded(source.added);
+      if (!nextSignOffs && nextAdded === source.added) return source;
+      changed = true;
+      return {
+        ...source,
+        ...(nextSignOffs && { signOffs: nextSignOffs }),
+        ...(nextAdded !== source.added && { added: nextAdded }),
+      };
+    });
+
+    return changed ? { ...entry, ...(entryAdded !== entry.added && { added: entryAdded }), sources } : entry;
+  });
+}
