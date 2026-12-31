@@ -59,7 +59,7 @@ export function returningFootnotes(before: Footnote[], now: Footnote[], deleted:
     const old = unique.get(key);
     if (old === undefined || active.has(key) || keys.indexOf(key) !== keys.lastIndexOf(key)) return;
     const { btl, fullSentence, sources } = now[n]!;
-    if (!hasPlaceholder(key) && independent(btl, refersToEarlier(sources)) && (hasWords(fullSentence) || standsAlone(btl))) returned.set(n, old);
+    if (!hasPlaceholder(key) && independent(btl, refersToEarlier(sources)) && (hasWords(fullSentence) || /\d/.test(btl))) returned.set(n, old);
   });
   return returned;
 }

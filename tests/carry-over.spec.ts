@@ -757,9 +757,11 @@ test("a possible edit still competes with a return when another footnote got the
 });
 
 test("Id. after its own full citation returns with its sourcing", () => {
-  const local = "Lamps glow. | P. Wax, The Lamp 12 (1805). See id. at 19.";
-  const worked = editRow(round1(local, OILS), 1, type("Notes", t("Check page nineteen")));
-  const back = next(next(worked, OILS).subDoc, OILS, local);
-  expect(back.entryCount).toBe(2);
-  expect(sourcesOf(back.subDoc, "FN 2")[1]!.fields.Notes).toEqual(["Check page nineteen"]);
+  for (const sentence of ["Lamps glow.", ""]) {
+    const local = sentence + " | P. Wax, The Lamp 12 (1805). See id. at 19.";
+    const worked = editRow(round1(local, OILS), 1, type("Notes", t("Check page nineteen")));
+    const back = next(next(worked, OILS).subDoc, OILS, local);
+    expect(back.entryCount).toBe(2);
+    expect(sourcesOf(back.subDoc, "FN 2")[1]!.fields.Notes).toEqual(["Check page nineteen"]);
+  }
 });
