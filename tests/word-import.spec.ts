@@ -31,3 +31,20 @@ for (const part of ["_rels/.rels", "word/_rels/document.xml.rels"]) {
     expect(readBack(createSubDoc({ draft: prefixed }).subDoc)).toEqual(ordinary);
   });
 }
+
+test("a character reference in a Strict namespace gives the same entry as the literal namespace", () => {
+  const uri = "http://purl.oclc.org/ooxml/wordprocessingml/main";
+  const draft = (namespace: string) => buildDraft({
+    body: p(t("Lanterns glow."), fn(1)),
+    footnotes: { 1: "Lamp Act § 5." },
+    edit: (xml) => xml.replaceAll("http://schemas.openxmlformats.org/wordprocessingml/2006/main", namespace),
+  });
+  const plain = readBack(createSubDoc({ draft: draft(uri) }).subDoc);
+  for (const encoded of [
+    uri.replace(/n$/, "&#110;"),
+    uri.replace(/n$/, "&#x6e;"),
+    uri.replace("ooxml/", "ooxml&#47;"),
+  ]) {
+    expect(readBack(createSubDoc({ draft: draft(encoded) }).subDoc)).toEqual(plain);
+  }
+});
