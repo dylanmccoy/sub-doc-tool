@@ -13,8 +13,9 @@ export const RECORD_NAMESPACE = "urn:sub-doc-tool:record";
  * Add one when an older version of the tool would misread the record. Versions before 0.13.0 don't know old parts of a BTL, and those before
  * 0.17.0 take the lines about proof to check and sources that are no longer cited for something that people typed.
  * Versions before 0.19.0 would do the same with a previous ATL or BTL and draft text colors.
+ * Versions before 0.20.0 would do the same with the old footnote label on a combined source row.
  */
-const FORMATS = { first: 1, withOldParts: 2, withMatchedSources: 3, withComparisonsAndColors: 4 } as const;
+const FORMATS = { first: 1, withOldParts: 2, withMatchedSources: 3, withComparisonsAndColors: 4, withSplitAndCombined: 5 } as const;
 
 /** 0.19 introduced both text colors in the draft and the tool's comparison styles. */
 export function recordsColors({ toolVersion }: Pick<SubDocRecord, "toolVersion">) {
@@ -111,6 +112,8 @@ export interface RecordedSource extends FormattedText {
   isRemoved?: true;
   /** For an old part such as "Id." or "Doe, supra note 1": the full citation that it meant in its round. */
   meant?: string;
+  /** When footnotes were combined in this round, the old footnote number this source came from. */
+  fromNote?: number;
   /**
    * The people assigned in round 1. In a later round, everyone named in the sign-offs it started with. The visible sign-offs
    * say who really did the work.
@@ -134,6 +137,7 @@ export const newRecord = (content: Omit<SubDocRecord, "format" | "toolVersion">,
 });
 
 function formatFor(footnotes: RecordedFootnote[], hasProofToCheck: boolean) {
+  if (footnotes.some(({ change, sources }) => (change?.previousNumbers?.length ?? 0) > 1 || sources.some(({ fromNote }) => fromNote !== undefined))) return FORMATS.withSplitAndCombined;
   if (footnotes.some(({ change, formats, sources }) => change?.previousAtl || change?.previousBtl ||
     [...Object.values(formats), ...sources.map((one) => one.formats)].some((spans) => spans.some(({ format }) => format.color)))) return FORMATS.withComparisonsAndColors;
   if (hasProofToCheck || footnotes.some(({ sources }) => sources.some(({ isRemoved, meant }) => isRemoved || meant))) return FORMATS.withMatchedSources;
@@ -155,19 +159,21 @@ export function readRecord(json: string): SubDocRecord | undefined {
     return undefined;
   }
   if (typeof record?.format !== "number") return undefined;
-  if (record.format > FORMATS.withComparisonsAndColors) {
+  if (record.format > FORMATS.withSplitAndCombined) {
     throw new LeadError(
       `This sub doc was made with a newer version of the tool (${record.toolVersion}). Use that version or a later one.`,
     );
   }
-  const isSource = (one?: Partial<RecordedSource>) => one?.id && typeof one.text === "string" && [one.formats, one.cc, one.qc, one.screenshots].every(Array.isArray);
+  const isSource = (one?: Partial<RecordedSource>) => one?.id && typeof one.text === "string" && [one.formats, one.cc, one.qc, one.screenshots].every(Array.isArray) && isNumber(one.fromNote);
   const isObj = (one: unknown): one is Record<string, unknown> => typeof one === "object" && one !== null && !Array.isArray(one);
   const isText = (one: unknown) => one === undefined || typeof one === "string";
   const isNumber = (one: unknown) => one === undefined || (typeof one === "number" && Number.isFinite(one));
+  const isNumbers = (one: unknown) => one === undefined || (Array.isArray(one) && one.every((item) => typeof item === "number" && Number.isFinite(item)));
   const isSpan = (one: unknown) => isObj(one) && typeof one.start === "number" && Number.isFinite(one.start) && typeof one.end === "number" && Number.isFinite(one.end);
   const isPrevious = (one: unknown) => one === undefined || (isObj(one) && typeof one.text === "string" && Array.isArray(one.formats) && one.formats.every((span) => isSpan(span) && isObj(span.format)));
   const isFootnote = (one?: Partial<RecordedFootnote>) =>
     one?.id && typeof one.atl === "string" && typeof one.btl === "string" && one.formats && Array.isArray(one.sources) && one.sources.every(isSource) &&
+    isNumbers(one.change?.previousNumbers) &&
     isPrevious(one.change?.previousAtl) && isPrevious(one.change?.previousBtl);
   const isWhole = Array.isArray(record.footnotes) && record.footnotes.every(isFootnote);
   const isPlace = (one: unknown) => isObj(one) && typeof one.words === "string" && isText(one.footnoteId) && isText(one.field) && isNumber(one.start) && isText(one.shown);

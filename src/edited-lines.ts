@@ -1,6 +1,6 @@
 import type { Element } from "@xmldom/xmldom";
 import { cutWords, explain, isBlank, trimWords, wordsOf } from "./edit-paragraph";
-import { MEANT, NAME_STYLE, OLD_PART, type ToolField } from "./entry-fields";
+import { FROM_OLD_FN, MEANT, NAME_STYLE, OLD_PART, type ToolField } from "./entry-fields";
 import type { PartOfBtl } from "./entry";
 import { readMarks, type Mark } from "./marks";
 import { fieldNameOf, type StoredRow, type ToolLine } from "./sub-doc-reader";
@@ -170,5 +170,6 @@ function keyOf(words: string): ToolField["key"] | undefined {
   if (/^(?:Old )?FN\b.{0,12}\bATL\b/.test(words)) return "ATL";
   if (words.startsWith(OLD_PART)) return "BTL part";
   if (words.startsWith(MEANT)) return "Meant";
+  if (words.startsWith(FROM_OLD_FN)) return "From";
   return (["BTL part", "BTL", "Previous ATL", "Previous BTL", "Full sentence"] as const).find((name) => words.startsWith(name));
 }

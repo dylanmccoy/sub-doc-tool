@@ -24,7 +24,7 @@ export interface Entry extends Omit<Footnote, "sources">, Pick<RecordedFootnote,
   screenshotsAround?: string[];
 }
 
-export interface EntrySource extends FormattedText, Pick<RecordedSource, "id" | "signOffs" | "oldPart" | "isRemoved" | "meant"> {
+export interface EntrySource extends FormattedText, Pick<RecordedSource, "id" | "signOffs" | "oldPart" | "isRemoved" | "meant" | "fromNote"> {
   /** What people put in its row in an earlier round. */
   content?: RowContent;
   /** Rows that people added or split off below it. */

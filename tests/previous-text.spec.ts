@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { DOMParser, type Element } from "@xmldom/xmldom";
 import { strFromU8, unzipSync } from "fflate";
+import { version } from "../package.json";
 import { createSubDoc } from "../src/create-sub-doc";
 import { readSubDoc } from "../src/sub-doc-reader";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
@@ -92,7 +93,7 @@ test("a comment on previous wording never moves silently onto a different draft"
 
 test("a pre-existing Current Text style still makes people's notes bold", () => {
   const article = draft("Lamps glow.", "Lamp Act § 4.");
-  const legacy = editPart(round(article), "customXml/item1.xml", (xml) => xml.replace("0.19.0", "0.18.0"));
+  const legacy = editPart(round(article), "customXml/item1.xml", (xml) => xml.replace(version, "0.18.0"));
   const styled = editPart(legacy, "word/styles.xml", (xml) => xml.replace(/<w:style [^>]*w:styleId="CurrentText">.*?<\/w:style>/,
     '<w:style w:type="character" w:styleId="CurrentText"><w:name w:val="Current Text"/><w:rPr><w:b/></w:rPr></w:style>'));
   const worked = editRow(styled, 0, typeIn("Notes", t("Check chapter").replace("<w:r>", '<w:r><w:rPr><w:rStyle w:val="CurrentText"/></w:rPr>')));
@@ -111,7 +112,7 @@ test("a pre-existing Current Text style still makes people's notes bold", () => 
 test("a reader without color history cannot prove that a font color changed", () => {
   const first = round(draft("Lamps glow.", "Lamp Act § 4."));
   // A 0.18 draft with red text produced exactly the same record as a plain one.
-  const legacy = editPart(first, "customXml/item1.xml", (xml) => xml.replace("0.19.0", "0.18.0"));
+  const legacy = editPart(first, "customXml/item1.xml", (xml) => xml.replace(version, "0.18.0"));
   const red = t("Lamp").replace("<w:r>", '<w:r><w:rPr><w:color w:val="FF1010"/></w:rPr>');
   const colored = (section: number) => draft("Lamps glow.", p(red, t(` Act § ${section}.`)));
   const upgraded = round(colored(4), legacy);
@@ -146,7 +147,7 @@ test("Word's underline values and font colors are compared without becoming peop
 test("an older custom field called Previous ATL keeps its own name and notes", () => {
   const article = draft("Several lamps glow.", "Lamp Act § 4.");
   const first = createSubDoc({ draft: article, customFields: ["Topic"] }).subDoc;
-  const legacy = editPart(first, "customXml/item1.xml", (xml) => xml.replace("Topic", "Previous ATL").replace("0.19.0", "0.18.0"));
+  const legacy = editPart(first, "customXml/item1.xml", (xml) => xml.replace("Topic", "Previous ATL").replace(version, "0.18.0"));
   const worked = editEntries(legacy, (xml) => xml.replace(/>Topic(<\/w:t>.*?)(<\/w:p>)/, `>Previous ATL$1${t("Keep this note")}$2`));
   const second = round(draft("Most lamps glow.", "Lamp Act § 4."), worked);
   expect(readBack(second)[0]!.fields).toMatchObject({ "Previous ATL (draft)": ["Several lamps glow."], "Previous ATL": ["Keep this note"] });

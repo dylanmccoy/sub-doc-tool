@@ -179,7 +179,7 @@ function entry(one: Entry, round: number, { showFullSentence = true, customField
       key === "BTL part" && part && content.text.startsWith(part.words, part.start) ? shortened(content, part) : content;
     return fields.map(({ key, name, content, style }, at) => {
       const shown = shorten(key, addMarks(content, marks.filter((mark) => mark.field === key)));
-      const isOld = isDeleted(from) || key === "Previous ATL" || key === "Previous BTL" || ((key === "BTL part" || key === "Meant") && from.sources[i]!.oldPart !== undefined);
+      const isOld = isDeleted(from) || key === "Previous ATL" || key === "Previous BTL" || key === "From" || ((key === "BTL part" || key === "Meant") && from.sources[i]!.oldPart !== undefined);
       const slot = marker && i === 0 && at === 0 ? comments.slot(from.id, shown.text.length) : [];
       const anchors = [...anchorsIn(key, content), ...comments.startedIn(placesIn(key), key, shown.text), ...slot];
       return field(name, bookmarks.linkedLines(shown, isOld, anchors), style, at === fields.length - 1 ? marker : undefined);
@@ -288,9 +288,10 @@ const styles = `<w:styles xmlns:w="${W}">
 <w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:basedOn w:val="TableNormal"/><w:tblPr><w:tblBorders>${["top", "left", "bottom", "right", "insideH", "insideV"].map((side) => `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="A6A6A6"/>`).join("")}</w:tblBorders></w:tblPr></w:style>
 </w:styles>`;
 
-const sourceRecord = ({ cc, qc }: Entry, { id, oldPart, isRemoved, meant, text, formats, signOffs, content, screenshots = [] }: EntrySource): RecordedSource => ({
+const sourceRecord = ({ cc, qc }: Entry, { id, oldPart, isRemoved, meant, fromNote, text, formats, signOffs, content, screenshots = [] }: EntrySource): RecordedSource => ({
   id,
   ...(oldPart && { oldPart, ...(isRemoved && { isRemoved }), ...(meant && { meant }) }),
+  ...(fromNote !== undefined && !oldPart && { fromNote }),
   text,
   formats,
   cc: signOffs ? namesIn(signOffs, "CC").filter(Boolean) : cc,

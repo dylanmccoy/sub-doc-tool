@@ -399,8 +399,16 @@ function pairUnits(before: Unit[], now: Unit[]): Map<number, { was: number; isEd
  * A source can be several citations that couldn't be told apart. It is matched only if all of them are still together, or if the new
  * BTL can be divided where the old one was.
  */
-export function matchSources(old: Cited, current: Cited): SourceMatches {
-  const [before, now] = [unitsOf(old), unitsOf(current)];
+export function matchSources(old: Cited | Cited[], current: Cited): SourceMatches {
+  const olds = Array.isArray(old) ? old : [old];
+  const oldSources = olds.flatMap(({ sources }) => sources);
+  let sourceOffset = 0;
+  const before = olds.flatMap((one) => {
+    const units = unitsOf(one).map((unit) => ({ ...unit, source: unit.source + sourceOffset }));
+    sourceOffset += one.sources.length;
+    return units;
+  });
+  const now = unitsOf(current);
   const pairs = pairUnits(before, now);
   const btl = current.sources.map(({ text }) => text).join("");
   const whole = joined(current.sources);
@@ -433,7 +441,7 @@ export function matchSources(old: Cited, current: Cited): SourceMatches {
     else add(owned, new Set(owners).size === 1 && (canDivide || (runs[0]![0]!.owner !== undefined && runs.at(-1)![0]!.owner !== undefined)) ? owners[0] : undefined);
   });
 
-  const removed = new Set(old.sources.flatMap((_, i) => (!matched.has(i) && isRemoved(before.filter(({ source }) => source === i), before, now, pairs) ? [i] : [])));
+  const removed = new Set(oldSources.flatMap((_, i) => (!matched.has(i) && isRemoved(before.filter(({ source }) => source === i), before, now, pairs) ? [i] : [])));
   const meant = before.flatMap((unit, _, all): [number, string][] => {
     const citation = isReference(unit) && all.filter(({ source }) => source === unit.source).length === 1 ? fullCitation(unit.meaning)?.written : undefined;
     return citation ? [[unit.source, citation]] : [];
