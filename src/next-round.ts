@@ -1,4 +1,4 @@
-import { compare, divideLike } from "./comparer";
+import { compare, divideLike, type UnsureChoices } from "./comparer";
 import type { Draft, Footnote } from "./draft-reader";
 import { hasSourcing, NO_CONTENT, type AddedRow, type CommentPlace, type Entry, type EntrySource, type PartOfBtl, type RowContent } from "./entry";
 import { EARLIER_PROOF, EDITED_PROOF, headingParts, LOST_PROOF, NEW_PROOF, NO_PROOF, oldPartName } from "./entry-fields";
@@ -30,7 +30,7 @@ export interface NextRound {
  * follow their sources, also when the BTL changed. What people did for a source that is gone, or that can't be found with certainty,
  * stays in the entry. Sub doc comments follow what they are on.
  */
-export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" | "otherComments">, subDoc: SubDoc): NextRound {
+export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" | "otherComments">, subDoc: SubDoc, choices?: UnsureChoices): NextRound {
   const { record } = subDoc;
   const round = record.round + 1;
   const before = record.footnotes.filter((one) => !isDeleted(one));
@@ -66,7 +66,7 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
   const all = [...before, ...earlier];
   const divided = all.map(({ sources }) => divide(sources));
   const skeleton = all.map((one, i) => ({ ...one, sources: divided[i]!.map(({ source }) => source) }));
-  const comparison = compare(skeleton.slice(0, before.length), footnotes, record.round, recordsColors(record), skeleton.slice(before.length));
+  const comparison = compare(skeleton.slice(0, before.length), footnotes, record.round, recordsColors(record), skeleton.slice(before.length), choices);
   const restored = new Set<number>();
   const { deleted } = comparison;
   const compared = comparison.footnotes.map((one) => {
@@ -308,6 +308,10 @@ function idsAfter({ footnotes }: SubDocRecord): { footnote: () => string; source
 
 function wrongFileWarnings(changes: Change[], deletedCount: number, previousRound: number, restored: number): string[] {
   if (restored === changes.length) return [];
+  if (changes.some(({ label }) => label === "Unsure") && changes.every(({ label }) => label === "New" || label === "Unsure")) {
+    if (restored) return [`No footnote in this draft could be matched with certainty to an active footnote in round ${previousRound}. Check that both files are for the same article.`];
+    return ["No footnote in this draft could be matched with certainty. Check that both files are for the same article."];
+  }
   if (changes.every(({ label }) => label === "New") && deletedCount > 0) {
     if (restored) return [`No footnote in this draft matches an active footnote in round ${previousRound}. Check that both files are for the same article.`];
     return [`No footnote in this draft matches one in the round ${previousRound} sub doc. Check that both files are for the same article.`];

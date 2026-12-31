@@ -15,9 +15,8 @@ const about = (round: number) =>
 /** Finds the round in the words above. */
 export const ROUND_SHOWN = /It shows round (\d+) as it was/;
 const NOT_READY =
-  "Don't use this sub doc for real work yet, and keep the earlier sub docs. When this version of the tool isn't certain that a " +
-  "footnote was edited, its old version is labeled Deleted and has the sourcing, and its new version is labeled New. When it " +
-  "isn't certain which source some sourcing belongs to, someone has to move it to the right one.";
+  "Don't use this sub doc for real work yet, and keep the earlier sub docs. Check Unsure entries for earlier sourcing. " +
+  "If the tool missed an edit, look under Deleted footnotes too. Move any misplaced sourcing to the right source.";
 /** Shown where there is nothing to say, so that a cell never looks forgotten. */
 export const NONE = "–";
 
@@ -123,10 +122,12 @@ function allFootnotes(entries: Entry[], bookmarks: Bookmarks, round: number): st
       const signOffs = allSignOffs(entry, round);
       const people = (job: Job) => ({ content: namesIn(signOffs, job).map((name) => text(name || "Unassigned")).join("") });
       const number = line(linkedNumber(entry, bookmarks));
+      const old = change?.previousNumber;
+      const oldNumber = old === undefined ? NONE : change?.label === "Unsure" ? `Maybe ${old}` : String(old);
       return [
         // A deleted footnote has only an old number, so that one is the link to its entry.
         { content: isDeleted(entry) ? text(NONE) : number },
-        { content: isDeleted(entry) ? number : text(String(change?.previousNumber ?? NONE)) },
+        { content: isDeleted(entry) ? number : text(oldNumber) },
         {
           content: line(change ? labelRun(change.label) : run(NONE, {})),
           background: change && LABEL_COLORS[change.label].background,

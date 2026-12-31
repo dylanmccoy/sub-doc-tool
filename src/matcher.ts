@@ -107,8 +107,9 @@ class Matcher {
     ];
     while (rules.some((rule) => rule()));
     const [meant, means] = [new Meanings(this.before), new Meanings(this.now)];
-    const citesAnother = [...this.found].flatMap(([b, n]) => (this.before[b]!.btl === this.now[n]!.btl && !meanSame(meant.of(b), means.of(n)) ? [n] : []));
-    return { matches: this.found, ...this.findPossible(), citesAnother: new Set(citesAnother) };
+    const { possible, candidates } = this.findPossible();
+    const citesAnother = [...this.found, ...possible].flatMap(([b, n]) => (this.before[b]!.btl === this.now[n]!.btl && !meanSame(meant.of(b), means.of(n)) ? [n] : []));
+    return { matches: this.found, possible, candidates, citesAnother: new Set(citesAnother) };
   }
 
   private match(before: number, now: number): void {
@@ -152,13 +153,22 @@ class Matcher {
   /** Whether two footnotes with the same text in the same place are one. Only a text that names its source is a sign of its own. */
   private isSameThere(b: number, n: number): boolean {
     if (this.haveNoSentence(b, n) || (standsAlone(this.before[b]!.btl) && this.isBetweenSame(b, n))) return true;
+    if (this.onlySameForm(b, n)) return false;
     const { text } = this.likeness(b, n);
     // With nearly the same sentence, the place and the sentence agree. The label then says that an "Id." may mean another source.
     return text >= NEARLY_SAME || (text >= SIMILAR && this.pointsToSame(b, n));
   }
 
   /** Whether the sentence or the place agrees with the same full citation. A citation can move to another footnote on its own. */
-  private hasSupport = (b: number, n: number) => this.likeness(b, n).text >= SIMILAR || this.haveNoSentence(b, n) || this.isBetweenSame(b, n);
+  private hasSupport = (b: number, n: number) => (this.likeness(b, n).text >= SIMILAR && !this.onlySameForm(b, n)) || this.haveNoSentence(b, n) || this.isBetweenSame(b, n);
+
+  /** Be cautious when common words account for much of the apparent similarity. */
+  private onlySameForm(b: number, n: number): boolean {
+    const { text } = this.likeness(b, n);
+    if (text === 1) return false;
+    const telling = tellingLikeness(wordsIn(this.before[b]!), wordsIn(this.now[n]!));
+    return telling <= 0.6 && text - telling >= 0.2;
+  }
 
   /** Whether neither footnote has a sentence, so that it says nothing. */
   private haveNoSentence = (b: number, n: number) => !hasWords(this.before[b]!.fullSentence) && !hasWords(this.now[n]!.fullSentence);
@@ -224,23 +234,26 @@ class Matcher {
   /** Whether two footnotes would certainly be the same one if no other footnote were like either of them. */
   private isSureEdit(b: number, n: number, isInPlace = this.isInSamePlace(b, n)): boolean {
     const { btl, text, sum } = this.likeness(b, n);
+    if (text >= SIMILAR && this.onlySameForm(b, n)) return false;
     const { fullSentence, btl: oldBtl } = this.before[b]!;
     // "Id." and "See supra note 5" can be the text of any footnote, and "The court agreed." the sentence of any.
     const namesSource = citesItself(oldBtl);
     const isSameBtl = btl === 1 && citesSame(oldBtl, this.now[n]!.btl) && this.pointsToSame(b, n);
     if (isInPlace) return text === 1 || (oldBtl === this.now[n]!.btl && text >= NEARLY_SAME) || (isSameBtl && text >= (namesSource ? SIMILAR : NEARLY_SAME)) || (Math.min(btl, text) >= SIMILAR && sum >= 1.4 && (this.keepsSources(b, n) || this.shareCitation(b, n)));
     if (namesSource && isSameBtl && text >= NEARLY_SAME) return true;
-    return text === 1 && ((btl >= 0.5 && this.shareCitation(b, n)) || (wordCount(fullSentence) >= LONG_SENTENCE && this.isOnlyOneThere(b, n)));
+    return text === 1 && ((btl >= 0.5 && this.shareCitation(b, n, true)) || (wordCount(fullSentence) >= LONG_SENTENCE && this.isOnlyOneThere(b, n)));
   }
 
   /**
    * Whether two footnotes have a whole citation in common that no other footnote has. How alike two citations are shows nothing:
    * "United States v. Doe" and "United States v. Roe" differ only in the word that counts.
    */
-  private shareCitation(b: number, n: number): boolean {
+  private shareCitation(b: number, n: number, moved = false): boolean {
     const isOnlyOne = (round: Footnote[], citation: string) => round.filter(({ btl }) => btl.includes(citation)).length === 1;
     const others = citationsIn(this.now[n]!.btl);
-    return citationsIn(this.before[b]!.btl).some((one) => others.includes(one) && isOnlyOne(this.before, one) && isOnlyOne(this.now, one));
+    // A bare section number such as 42 U.S.C. § 1983 can accompany many different cases.
+    return citationsIn(this.before[b]!.btl).some((one) =>
+      (!moved || !one.includes("§")) && others.includes(one) && isOnlyOne(this.before, one) && isOnlyOne(this.now, one));
   }
 
   /** Whether the new BTL still cites everything that the old one did, maybe on other pages, whatever was added. */
@@ -323,6 +336,8 @@ class Matcher {
       if (text < RELATED && !(btl >= 0.6 && (citesItself(this.before[b]!.btl) || this.isInSamePlace(b, n)))) continue;
       candidates.add(n);
       if (possible.has(b) || used.has(n)) continue;
+      // Position alone can't make an "Id." on unrelated words a candidate for carrying proof.
+      if (text < RELATED && !(btl >= 0.6 && standsAlone(this.before[b]!.btl) && citesItself(this.before[b]!.btl))) continue;
       possible.set(b, n);
       used.add(n);
     }

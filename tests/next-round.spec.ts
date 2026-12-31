@@ -258,7 +258,7 @@ test("the sub doc says what isn't supported yet, and where the proof of an edite
   const words = readIndex(subDoc).filter((block) => typeof block === "string").join("\n");
   expect(words).toContain("It shows round 2 as it was when the round was created.");
   expect(words).toContain("Don't use this sub doc for real work yet, and keep the earlier sub docs.");
-  expect(words).toContain("isn't certain that a footnote was edited");
+  expect(words).toContain("Check Unsure entries for earlier sourcing");
   expect(words).not.toContain("sub doc comments");
   expect(words).not.toMatch(/can\'t recognize|screenshots|\bnotes/);
   const proof = readBack(subDoc).map(({ sources }) => sources[0]!.proof[0]);
@@ -366,6 +366,16 @@ test.describe("files that are probably the wrong ones", () => {
     expect(next(round1(), ICE).warnings).toEqual(["No footnote in this draft matches one in the round 1 sub doc. Check that both files are for the same article."]);
   });
 
+  test("only guesses still warn about the wrong article even when every old entry has a candidate", () => {
+    const previous = round1(draftOf("Most lamps in town glow at night. | Doe, Lamps 5 (1801)."));
+    const maybe = "Many lamps in town glow at night. | Hale, Ice 88 (1807).";
+    for (const draft of [[maybe], [ICE, maybe]]) {
+      const { labels, warnings } = next(previous, ...draft);
+      expect(labels.Unsure).toBe(1);
+      expect(warnings).toContain("No footnote in this draft could be matched with certainty. Check that both files are for the same article.");
+    }
+  });
+
   test("a draft in place of the sub doc, and a sub doc in place of the draft", () => {
     expect(messageOf(() => createSubDoc({ draft: draftOf(LAMPS), previousSubDoc: draftOf(LAMPS) }))).toContain("doesn't have the information this tool stores in a sub doc");
     expect(messageOf(() => createSubDoc({ draft: round1(), previousSubDoc: round1() }))).toBe("The file selected as the article draft is a sub doc that this tool made. Select the article draft.");
@@ -449,4 +459,21 @@ test("a return alone cannot vouch for other unrelated additions when every activ
   const back = next(next(round1(), OILS).subDoc, LAMPS, ICE, "Rain falls. | Pine, Clouds 10 (1808).", "Sand shifts. | Dune Act § 5.");
   expect(back.warnings.join()).toContain("Check that both files are for the same article");
   expect(back.warnings.join()).toContain("active");
+});
+
+test("one return cannot vouch for guesses about the active footnotes", () => {
+  const ships = "Ships cross the harbor. | Moss, Sail 8.";
+  const lamps = "Most lanterns in town glow at night. | Slate, Fuel 5.";
+  const doors = "Doors keep out the rain. | Tern, Materials 9.";
+  const guess = "Many lanterns in town glow at night. | Rook, Roads 88.";
+  const fresh = "Only steam engines need grease. | Ash, Machines 19.";
+  for (const active of [[lamps], [lamps, doors]]) {
+    const second = next(round1(draftOf(ships, ...active)), ...active).subDoc;
+    const back = next(second, ships, guess, fresh);
+    expect(back.labels.Unsure).toBe(1);
+    expect(readBack(back.subDoc)[0]!.heading).toContain("Returned");
+    expect(back.warnings.join()).toContain("matched with certainty to an active footnote in round 2");
+    expect(next(second, ships, guess).warnings.join()).toContain("matched with certainty to an active footnote in round 2");
+    expect(next(second, ships, lamps).warnings).toEqual([]);
+  }
 });

@@ -222,6 +222,15 @@ test.describe("a comment that someone starts in the sub doc", () => {
     stays(subDoc, draft);
   });
 
+  test("a sub doc comment follows the Unsure entry and survives the next round once", () => {
+    const said = sayIn(one, { text: "Check the date", on: "Oil", after: "FN 2 ATL" });
+    const draft = draftWith(LAMPS + p(t("Oil often burns."), fn(2)) + WAX, { ...NOTES, 2: "Hale, Ice 9 (1807)." }, WHY);
+    const { subDoc } = next(said, draft);
+    expect(readBack(subDoc, { hasSourcing: true })[1]!.heading).toContain("Unsure");
+    expect(ofPeople(subDoc)).toEqual(["FN 2 ATL: Oil | Ana Lark: Check the date"]);
+    stays(subDoc, draft);
+  });
+
   test("in the index, goes to the entry on that line, or under Unplaced", () => {
     const said = sayIn(one, { text: "Mine", on: "Oil burns.", after: "All footnotes" }, { text: "Old?", on: "snapshot" });
     const { subDoc, warnings } = next(said);

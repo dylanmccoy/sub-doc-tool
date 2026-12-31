@@ -291,9 +291,15 @@ for (const file of files) {
       const sorted = (subDoc: Uint8Array) => readPictures(subDoc).map((one) => JSON.stringify(one)).sort();
       expect(sorted(after), `the pictures in round ${round}`).toEqual(sorted(before));
       const words = readWords(after).join("\n");
+      // Only the first copy of a guessed number is in the index. Someone's note could say the same thing.
+      const previous = readWords(before);
+      for (const row of readIndexTable(before, "All footnotes")) {
+        const old = row[1]![0]!;
+        if (old.startsWith("Maybe ") && previous.includes(old)) previous.splice(previous.indexOf(old), 1);
+      }
       // The index has a new label and reason for each footnote in every round.
       const labels = new Set(readSubDoc(before).record.footnotes.flatMap(({ change }) => [change?.label, change?.reason]));
-      const missing = readWords(before).map((line) => line.replace(/^– |^pick a date /, "")).filter((line) => !TOOLS_OWN.test(line) && !labels.has(line as never) && !words.includes(line));
+      const missing = previous.map((line) => line.replace(/^– |^pick a date /, "")).filter((line) => !TOOLS_OWN.test(line) && !labels.has(line as never) && !words.includes(line));
       expect(missing, `the words that round ${round} lost`).toEqual([]);
       expect(findDamage(after), `the damage in round ${round}`).toEqual([]);
       before = after;
@@ -729,12 +735,20 @@ test("a page edit of an active citation can look exactly like an earlier deletio
   const old = "Lamps glow. | 17 Guild 12, 19.";
   const current = "Lamps glow. | 17 Guild 12, 20.";
   const worked = editRow(editRow(round1(old, current), 0, type("Notes", t("First copy"))), 1, type("Notes", t("Second copy")));
-  const back = next(next(worked, current).subDoc, old);
+  const previousSubDoc = next(worked, current).subDoc;
+  const back = next(previousSubDoc, old);
   const entries = readBack(back.subDoc, { hasSourcing: true });
+  expect(back.labels.Unsure).toBe(1);
   expect(entries[0]!.heading).toContain("May be an edit or a returning footnote");
-  expect(entries).toHaveLength(3);
+  expect(entries[0]!.heading).toContain("Deleted footnotes");
+  expect(entries[0]!.fields["Previous BTL"]).toEqual(["17 Guild 12, 20."]);
+  expect(entries[0]!.sources.map(({ fields }) => fields.Notes)).toEqual([[""], ["Second copy"]]);
+  expect(entries).toHaveLength(2);
   expect(entries.filter(({ section }) => section).flatMap(({ fields }) => fields.Notes)).toContain("First copy");
-  expect(entries.flatMap(({ fields }) => fields.Notes ?? []).filter((note) => note === "Second copy")).toHaveLength(1);
+  expect(entries.flatMap(({ sources }) => sources.flatMap(({ fields }) => fields.Notes)).filter((note) => note === "Second copy")).toHaveLength(1);
+  const separate = createSubDoc({ draft: draftOf(old), previousSubDoc, choices: new Map([[0, "new"]]) });
+  expect(separate.labels.New).toBe(1);
+  expect(readBack(separate.subDoc, { hasSourcing: true }).filter(({ section }) => section).flatMap(({ fields }) => fields.Notes).sort()).toEqual(["First copy", "Second copy"]);
 });
 
 test("a return between identical active footnotes keeps both copies in order", () => {
@@ -753,6 +767,7 @@ test("a possible edit still competes with a return when another footnote got the
   const back = next(next(worked, cite(20)).subDoc, cite(21), cite(19));
   const entries = readBack(back.subDoc, { hasSourcing: true });
   expect(entries[1]!.heading).toContain("May be an edit or a returning footnote");
+  expect(entries[1]!.heading).toContain("Unsure");
   expect(entries.filter(({ section }) => section).flatMap(({ fields }) => fields.Notes)).toContain("First copy");
 });
 

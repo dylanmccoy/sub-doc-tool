@@ -9,6 +9,7 @@ import { version } from "../package.json";
 import { createSubDoc } from "../src/create-sub-doc";
 import { readSubDoc } from "../src/sub-doc-reader";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
+import { editRow } from "./support/edit-rows";
 import { editEntries } from "./support/edit-word";
 import { NOBODY, readBack, readIndexTable, whoDoes } from "./support/read-back";
 import { findDamage, readPictures, readWords } from "./support/sourcing";
@@ -94,6 +95,114 @@ test("the lead is told what is damaged before a new round, can cancel or go on, 
   expect(findDamage(subDoc)).toEqual([]);
 });
 
+test("the lead can settle individual Unsure entries or skip them all in one click", async ({ page }) => {
+  const draft = (old: boolean) => buildDraft({
+    body: ["lamps in town glow at night.", "shops pay rent in June.", "roads cross the valley."].map((words, i) =>
+      p(t((old ? "Most " : "Many ") + words), fn(i + 1))).join(""),
+    footnotes: old ? { 1: "Doe, Lamps 5.", 2: "Roe, Shops 6.", 3: "Moss, Roads 7." } : { 1: "Hale, Ice 88.", 2: "Ash, Tar 9.", 3: "Reed, Oil 11." },
+  });
+  const file = (buffer: Uint8Array) => ({ name: "draft.docx", mimeType: "", buffer: Buffer.from(buffer) });
+  const first = createSubDoc({ draft: draft(true), cc: [{ person: "Ana Lark", footnotes: "1-3" }] });
+  await page.getByLabel("The next round").check();
+  await page.getByLabel("Current sub doc (.docx)").setInputFiles(file(first.subDoc));
+  await page.getByLabel("Article draft").setInputFiles(file(draft(false)));
+  const review = page.getByText("Review 3 Unsure entries");
+  await review.click({ timeout: 3000 });
+  const one = page.getByRole("group", { name: "FN 1 and old FN 1" });
+  await expect(one).toContainText("Most lamps in town glow at night.");
+  await expect(one).toContainText("Many lamps in town glow at night.");
+  await expect(one).toContainText("Doe, Lamps 5.");
+  await expect(one).toContainText("Hale, Ice 88.");
+  const batch = page.getByRole("region", { name: "Assign CC and QC" });
+  const rows = batch.locator("tbody tr");
+  await rows.nth(1).getByRole("checkbox").check();
+  await rows.nth(2).getByRole("checkbox").check();
+  await batch.getByLabel("Person").fill("Cy Fenn");
+  await batch.getByRole("button", { name: "Assign to selected" }).click();
+  await one.getByLabel("Same footnote").press("Space");
+  await page.getByRole("group", { name: "FN 2 and old FN 2" }).getByLabel("New footnote").check();
+  await expect(batch.locator(".batch-label")).toHaveText(["Changed", "New", "Unsure"]);
+  await expect(rows.nth(1)).not.toContainText("Cy Fenn");
+  await expect(rows.nth(2)).toContainText("Cy Fenn");
+  await expect(batch).toContainText("Review the assignments");
+  await page.getByLabel("Round 1, from the first draft").check();
+  await page.getByLabel("The next round").check();
+  await expect(one.getByLabel("Same footnote")).toBeChecked();
+  await expect(batch.locator(".batch-label")).toHaveText(["Changed", "New", "Unsure"]);
+  const getEntries = async (button: string) => {
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: button }).click();
+    return readBack(readFileSync(await (await download).path()));
+  };
+  const entries = await getEntries("Create sub doc");
+  expect(entries.map(({ heading }) => heading.split("   ")[1])).toEqual(["Changed", "New", "Unsure", "Deleted"]);
+  expect(entries[0]!.fields["Previous BTL"]).toEqual(["Doe, Lamps 5."]);
+  expect(entries[1]!.sources[0]!.signOffs[0]!.who).toBe(NOBODY);
+  expect(entries[2]!.sources[0]!.signOffs[0]!.who).toBe("Cy Fenn");
+  expect(entries[3]!.heading).toContain("Old FN 2");
+  expect(entries[3]!.sources[0]!.signOffs[0]!.who).toBe("Ana Lark");
+  const skipped = await getEntries("Skip all and create");
+  expect(skipped.map(({ heading }) => heading.split("   ")[1])).toEqual(["Unsure", "Unsure", "Unsure"]);
+  expect(skipped[1]!.sources[0]!.signOffs[0]!.who).toBe("Ana Lark");
+  expect(skipped[2]!.sources[0]!.signOffs[0]!.who).toBe("Cy Fenn");
+  await expect(batch.locator(".batch-label")).toHaveText(["Unsure", "Unsure", "Unsure"]);
+  await expect(messages(page)).toContainText("Check that both files are for the same article.");
+  await page.getByLabel("Article draft").setInputFiles(file(draft(true)));
+  await expect(review).toBeHidden();
+  expect(consoleErrors).toEqual([]);
+});
+
+test("changing a match keeps an assignment on the second of two identical citations", async ({ page }) => {
+  const doe = "Jane Doe, Lamps, 5 Inv. L. Rev. 4, 9 (1801).";
+  const moss = "Carl Moss, Wax 7 (1805).";
+  const draft = (old: boolean) => buildDraft({
+    body: (old ? ["Lamps glow.", "Wicks smoke."] : ["Wicks smoke.", "Oils burn.", "Ice cracks."])
+      .map((words, i) => p(t(words), fn(i + 1))).join(""),
+    footnotes: old ? { 1: doe, 2: moss } : { 1: moss, 2: doe, 3: "See Hale, Ice 88 (1807). See Hale, Ice 88 (1807)." },
+  });
+  await assignSecondCitation(page, createSubDoc({ draft: draft(true) }).subDoc, draft(false), "New footnote");
+});
+
+test("confirming a match keeps assignments when a manual split changes the preceding rows", async ({ page }) => {
+  const prefix = "For a comparison see supra note 1";
+  const btl = `${prefix}; ${prefix}. See Hale, Ice 88 (1807). See Hale, Ice 88 (1807).`;
+  const lamps = "Jane Doe, Lamps 5 (1801).";
+  const wicks = "Carl Moss, Wicks 7 (1805).";
+  const draft = (old: boolean) => buildDraft({
+    body: (old ? ["Lamps light the streets.", "Wicks smoke indoors.", "Most oils burn in shops."]
+      : ["Wicks smoke indoors.", "Lamps light the streets.", "Many oils burn in stores."])
+      .map((words, i) => p(t(words), fn(i + 1))).join(""),
+    footnotes: old ? { 1: lamps, 2: wicks, 3: btl } : { 1: wicks, 2: lamps, 3: btl.replaceAll("note 1", "note 2") },
+  });
+  const previous = editRow(createSubDoc({ draft: draft(true) }).subDoc, 2, (row) => {
+    const half = (words: string) => row.replace(/(BTL part 1 of 3.*?xml:space="preserve"> {2}<\/w:t><\/w:r>).*?<\/w:p>/s,
+      (_, start) => start + t(words) + "</w:p>");
+    return half(prefix + ";") + half(prefix + ".").replace(/<w:bookmark(?:Start|End)[^>]*>/g, "");
+  });
+  await assignSecondCitation(page, previous, draft(false), "Same footnote");
+});
+
+async function assignSecondCitation(page: Page, previous: Uint8Array, draft: Uint8Array, choice: string) {
+  const file = (buffer: Uint8Array) => ({ name: "draft.docx", mimeType: "", buffer: Buffer.from(buffer) });
+  await page.getByLabel("The next round").check();
+  await page.getByLabel("Current sub doc (.docx)").setInputFiles(file(previous));
+  await page.getByLabel("Article draft").setInputFiles(file(draft));
+  const batch = page.getByRole("region", { name: "Assign CC and QC" });
+  const rows = batch.locator("tbody tr").filter({ hasText: "Hale, Ice" });
+  await expect(rows).toHaveCount(2);
+  await rows.nth(1).getByRole("checkbox").check();
+  await batch.getByLabel("Person").fill("Cy Fenn");
+  await batch.getByRole("button", { name: "Assign to selected" }).click();
+  await page.getByText("Review 1 Unsure entry").click();
+  await page.getByLabel(choice).check();
+  await expect(rows.first()).not.toContainText("Cy Fenn");
+  await expect(rows.nth(1)).toContainText("Cy Fenn");
+  const download = page.waitForEvent("download");
+  await createButton(page).click();
+  const entries = readBack(readFileSync(await (await download).path()));
+  expect(entries[2]!.sources.slice(-2).map(({ signOffs }) => signOffs.map(({ who }) => who))).toEqual([[NOBODY, NOBODY], ["Cy Fenn", "Cy Fenn"]]);
+}
+
 test("the next round is made from the current sub doc and a new draft, after a reminder that everyone should stop editing", async ({ page }) => {
   const reminder = page.getByText("Before you start, ask everyone to stop editing the current sub doc.");
   const notReady = page.getByText("The next round isn't ready for real use yet.");
@@ -126,7 +235,7 @@ test("the next round is made from the current sub doc and a new draft, after a r
   const { record } = readSubDoc(readFileSync(await download.path()));
   expect(record.round).toBe(2);
   const count = (label: string) => `${record.footnotes.filter(({ change }) => change!.label === label).length} ${label}`;
-  const counts = ["New", "Changed", "Minor", "Renumbered", "Deleted", "Unchanged"].map(count).join(", ");
+  const counts = ["New", "Unsure", "Changed", "Minor", "Renumbered", "Deleted", "Unchanged"].map(count).join(", ");
   await expect(messages(page)).toContainText(`Round 2 sub doc created with ${record.footnotes.length} entries: ${counts}.`);
   await expect(messages(page)).toContainText(/Its index lists \d+ article comments and replies that are or may be new or edited\./);
   await expect(messages(page)).toContainText("It isn't ready for real use. Keep the current sub doc");

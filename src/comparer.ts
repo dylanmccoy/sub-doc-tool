@@ -9,6 +9,9 @@ import { hasPlaceholder } from "./placeholders";
 import { matchSources, needsFullCitation, type SourceMatches } from "./source-matcher";
 import { citesItself, PREVIOUS_SOURCE, refersToEarlier } from "./sources";
 
+/** The lead's choices for this comparison only, by position in the new draft. */
+export type UnsureChoices = ReadonlyMap<number, "same" | "new">;
+
 export interface Comparison {
   /** One for each footnote of the new draft, in order. */
   footnotes: {
@@ -23,22 +26,20 @@ export interface Comparison {
     sources?: SourceMatches;
     /** For each source of the new draft, in order: whether it needs new CC and QC sign-offs. */
     needsNewSignOffs: boolean[];
-    /** For a new footnote: the place in the previous round of a deleted one that it may be an edited version of. */
-    possible?: number;
   }[];
   /** The footnotes of the previous round that the new draft doesn't have, in order. */
   deleted: { change: Change; previous: number }[];
 }
 
 /**
- * Compares the footnotes of two rounds. A wrong match is worse than a missed one. So where it isn't certain that a footnote
- * was edited, it counts as deleted and new, and both reasons name the other one.
+ * Only certain matches can establish that a cross-reference still points to the same footnote.
+ * A possible match carries work too, but asks for new checks on every source.
  */
-export function compare(before: Footnote[], now: Footnote[], previousRound: number, hasColorHistory = true, deleted: Footnote[] = []): Comparison {
+export function compare(before: Footnote[], now: Footnote[], previousRound: number, hasColorHistory = true, deleted: Footnote[] = [], choices?: UnsureChoices): Comparison {
   const returns = returningFootnotes(before, now, deleted);
   for (const n of returns.keys()) if (needsFullCitation(now[n]!)) returns.delete(n);
-  // An edit of an active footnote can reproduce a deleted one exactly. Leave both sets of work
-  // separate when the preceding draft also has a candidate, even a tentative one.
+  // An edit can reproduce a deletion exactly. Leave the archived work separate and
+  // offer the active candidate only as a guess.
   const { matches, possible, candidates, citesAnother } = matchFootnotes(before, now);
   const disputed = new Set<number>();
   for (const n of candidates) if (returns.delete(n)) disputed.add(n);
@@ -47,6 +48,12 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
     matches.delete(b);
     possible.set(b, n);
     disputed.add(n);
+  }
+  // Resolve only the pairs shown to the lead. Don't let one answer change the next question.
+  for (const [b, n] of possible) {
+    const choice = choices?.get(n);
+    if (choice === "same") matches.set(b, n);
+    if (choice === "same" || choice === "new") possible.delete(b);
   }
   const swap = (pairs: Map<number, number>) => new Map([...pairs].map(([b, n]) => [n, b]));
   const [previousOf, possiblePreviousOf] = [swap(matches), swap(possible)];
@@ -77,22 +84,29 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
         const reason = `Returned from “${DELETED_TITLE}” (old footnote ${old.number}). Check the earlier sourcing and get new CC and QC sign-offs`;
         return { returned, change: { label: "New", reason }, needsNewSignOffs: old.sources.map(() => true) };
       }
-      const previous = previousOf.get(n);
+      const previous = previousOf.get(n) ?? possiblePreviousOf.get(n);
       if (previous !== undefined) {
         const sources = sourcesOf(previous, n);
-        const change = changes.describe(previous, n, hasColorHistory, sources);
+        const old = before[previous]!;
+        const change: Change = possiblePreviousOf.has(n) ? {
+          label: "Unsure",
+          previousNumber: old.number,
+          reason: (disputed.has(n)
+            ? `May be an edit or a returning footnote. Check old FN ${old.number} here and earlier work under “${DELETED_TITLE}”.`
+            : `This may be old FN ${old.number} rewritten or a new footnote.`) +
+            ` Keep any old sourcing that still applies and delete the rest. Round ${previousRound} still has it.`,
+          previousAtl: { text: old.atl, formats: old.formats.atl },
+          previousBtl: { text: old.btl, formats: old.formats.btl },
+        } : changes.describe(previous, n, hasColorHistory, sources);
         const needsNewSignOffs = changes.needsNewSignOffs(previous, n, change, sources, hasColorHistory);
         return { previous, change, sources, needsNewSignOffs, ...(citesAnother.has(n) && { citesAnother: true }) };
       }
       const needsNewSignOffs = ownSources.map(() => true);
-      const maybe = possiblePreviousOf.get(n);
       if (disputed.has(n)) {
-        const reason = `May be an edit or a returning footnote. Look for earlier work under “${DELETED_TITLE}”`;
-        return { possible: maybe, change: { label: "New", reason }, needsNewSignOffs };
-      }
-      if (maybe !== undefined) {
-        const reason = `Added, moved or edited in ${current}. It may be old footnote ${before[maybe]!.number}, under “${DELETED_TITLE}”`;
-        return { possible: maybe, change: { label: "New", reason }, needsNewSignOffs };
+        const isNew = choices?.get(n) === "new";
+        const reason = (isNew ? "Starting fresh." : "May be an edit or a returning footnote.") +
+          ` Check “${DELETED_TITLE}” and copy only the sourcing that applies.`;
+        return { change: { label: isNew ? "New" : "Unsure", reason }, needsNewSignOffs };
       }
       const reason = {
         none: `Added or edited in ${current}. No footnote in ${then} has the same text`,
@@ -102,12 +116,7 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
       return { change: { label: "New", reason }, needsNewSignOffs };
     }),
     deleted: before.flatMap(({ number, btl }, previous) => {
-      if (matches.has(previous)) return [];
-      const maybe = possible.get(previous);
-      if (maybe !== undefined) {
-        const reason = `Deleted, moved or edited in ${current}. It may be footnote ${now[maybe]!.number} of that round`;
-        return [{ previous, change: { label: "Deleted", previousNumber: number, reason } }];
-      }
+      if (matches.has(previous) || possible.has(previous)) return [];
       const reason = {
         none: `Deleted or edited in ${current}, where no footnote has the same text`,
         matched: `Deleted in ${current}. Each footnote there with the same text matches another one`,
@@ -246,6 +255,8 @@ class Differences {
 
   /** Whether the only BTL difference is cross-reference numbers that still point to the same footnotes. */
   isOnlyRenumberedRefs(b: number, n: number): boolean {
+    // The reference checks compare both texts only for a confirmed pair.
+    if (this.matches.get(b) !== n) return false;
     const [before, now] = [this.before[b]!, this.now[n]!];
     const info = this.mayCiteAnother[n]!;
     return (

@@ -91,6 +91,9 @@ export const SECTIONS = [DELETED, OTHER_COMMENTS, UNPLACED];
 export const EARLIER_WORDS = [
   "Don't use this sub doc for real work yet, and keep the earlier sub docs. When this version of the tool isn't certain that a " +
     "footnote was edited, its old version is labeled Deleted and has the sourcing, and its new version is labeled New. When it " +
+    "isn't certain which source some sourcing belongs to, someone has to move it to the right one.",
+  "Don't use this sub doc for real work yet, and keep the earlier sub docs. When this version of the tool isn't certain that a " +
+    "footnote was edited, its old version is labeled Deleted and has the sourcing, and its new version is labeled New. When it " +
     "isn't certain which source some sourcing belongs to, someone has to move it to the right one. The tool also doesn't carry over sub doc comments.",
   "Don't use this sub doc for real work yet, and keep the earlier sub docs. When this version of the tool isn't certain that a " +
     "footnote was edited, its old version is labeled Deleted and has the sourcing, and its new version is labeled New. When a BTL changed " +
@@ -130,7 +133,9 @@ export function headingParts(footnote: Pick<RecordedFootnote, "number" | "change
   const { number, change } = footnote;
   if (!change) return [nameOf(footnote)];
   const { previousNumber = number, label, reason } = change;
-  return [`${nameOf(footnote)}${previousNumber === number ? "" : ` (was ${previousNumber})`}`, label, reason];
+  // For an Unsure pair the reason already names the possible old footnote.
+  const was = label !== "Unsure" && previousNumber !== number ? ` (was ${previousNumber})` : "";
+  return [nameOf(footnote) + was, label, reason];
 }
 
 /** What the lead knows a source by, such as "FN 4 (BTL part 1 of 2)" or "FN 4 (Old BTL part 1 of 2, round 1)". */

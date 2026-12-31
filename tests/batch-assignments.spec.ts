@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { applyBatchAssignments, listSignOffsToAssign } from "../src/batch-assignments";
 import { checkSettings, createSubDoc } from "../src/create-sub-doc";
+import { NO_CONTENT } from "../src/entry";
 import { readSubDoc } from "../src/sub-doc-reader";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
 import { ROW } from "./support/edit-rows";
@@ -55,11 +56,40 @@ const signOffSummary = (subDoc: Uint8Array, headingPrefix: string) =>
     );
 
 test.describe("listing sources needing sign-offs for a later round", () => {
+  test("splitting an earlier row cannot move a preview choice between repeated citations or their added rows", () => {
+    const first = "For a comparison see supra note 2; ";
+    const second = "For a comparison see supra note 2. ";
+    const cite = "See Hale, Ice 88 (1807).";
+    const added = { content: NO_CONTENT, shown: [], signOffs: [{ job: "CC" as const, name: "", date: "", round: "1" }] };
+    const preview = (split: boolean) => {
+      const parts = split ? [first, second] : [first + second];
+      const sources = [
+        ...parts.map((text, i) => ({ id: `s${i + 1}`, text, formats: [], added: split ? [added] : [] })),
+        { id: "s3", text: cite + " ", formats: [], added: [added] },
+        { id: "s4", text: cite, formats: [], added: [added] },
+      ];
+      const entry = {
+        id: "f3", number: 3, atl: "Many oils burn in stores.", fullSentence: "Many oils burn in stores.",
+        btl: sources.map(({ text }) => text).join(""), formats: { atl: [], fullSentence: [], btl: [] },
+        cc: [], qc: [], sources,
+      };
+      return listSignOffsToAssign([entry], 2).items;
+    };
+    const before = preview(false);
+    const after = preview(true);
+    const keys = (items: typeof before, text: string) => items.filter(({ source }) => source === text).map(({ previewKey }) => previewKey);
+    for (const text of [cite, "Added row"]) {
+      const original = keys(before, text);
+      expect(new Set(original).size).toBe(2);
+      expect(keys(after, text).slice(-2)).toEqual(original);
+    }
+  });
+
   test("lists sources with footnote number, label, and citation, skipping done, deleted, and old-part sources", () => {
     // FN 1: 2 sources; source 1 done, source 2 changes in round 2 (source 2 stays done in r1, gets new r2 CC & QC).
     // FN 2: deleted in round 2.
     // FN 3: completely unchanged and finished in round 1.
-    // FN 4 (added in round 2): New footnote with 1 source.
+    // New FN 3 reuses old FN 2's citation. The lead confirms it's new.
     const r1 = sign(
       round1([`Lamps glow. | See ${DOE}; ${SMITH}.`, `Oils burn. | ${ROE}.`, `Wicks smoke. | ${MOSS}.`]),
       new Map([
@@ -78,7 +108,9 @@ test.describe("listing sources needing sign-offs for a later round", () => {
       `Wicks smoke. | ${MOSS}.`,
       `Glass breaks. | ${ROE}.`,
     );
-    const checked = checkSettings({ draft: draft2, previousSubDoc: r1 });
+    const input = { draft: draft2, previousSubDoc: r1 };
+    expect(checkSettings(input).signOffsToAssign?.map(({ label }) => label)).toEqual(["Changed", "Unsure"]);
+    const checked = checkSettings({ ...input, choices: new Map([[2, "new"]]) });
     expect(checked.round).toBe(2);
     expect(checked.knownPeople).toEqual(["Ana Lark", "Ben Moss"]);
     expect(

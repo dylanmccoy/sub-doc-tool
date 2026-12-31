@@ -1,6 +1,6 @@
 import { isNobody, type Job } from "../assignments";
 import type { BatchAssignment, JobSlot, SignOffItem } from "../batch-assignments";
-import { checkSettings, createSubDoc, type CreateSubDocInput, type CreateSubDocResult, type SettingsCheck } from "../create-sub-doc";
+import { checkSettings, createSubDoc, type CreateSubDocInput, type CreateSubDocResult, type SettingsCheck, type UnsurePair } from "../create-sub-doc";
 import { LABEL_COLORS, type Label } from "../labels";
 import { LeadError } from "../lead-error";
 import { tidyName } from "../typed-text";
@@ -108,10 +108,14 @@ const pendingAssignments = new Map<string, { cc?: string; qc?: string }>();
 const selectedKeys = new Set<string>();
 
 function batchAssignmentList(): BatchAssignment[] {
-  return [...pendingAssignments.entries()].map(([key, choice]) => ({ key, ...choice }));
+  return batchItems.flatMap(({ key, previewKey }) => {
+    const choice = pendingAssignments.get(previewKey);
+    return choice ? [{ key, ...choice }] : [];
+  });
 }
 
 function resetBatch() {
+  showPairs([]);
   batchItems = [];
   knownPeople = [];
   pendingAssignments.clear();
@@ -199,13 +203,13 @@ function renderBatch() {
     ...batchItems.map((item) => {
       const tr = document.createElement("tr");
       const checkTd = document.createElement("td");
-      const checkbox = Object.assign(document.createElement("input"), { type: "checkbox", checked: selectedKeys.has(item.key) });
+      const checkbox = Object.assign(document.createElement("input"), { type: "checkbox", checked: selectedKeys.has(item.previewKey) });
       const openJobs = [...(item.cc.open ? ["CC"] : []), ...(item.qc.open ? ["QC"] : [])].join(" and ");
       const details = [item.round ? `round ${item.round}` : "", item.hasDate ? "dated" : "", openJobs].filter(Boolean).join(", ");
       checkbox.setAttribute("aria-label", `Select ${item.footnote}${details ? ` (${details})` : ""}: ${item.source.slice(0, 60)}`);
       checkbox.addEventListener("change", () => {
-        if (checkbox.checked) selectedKeys.add(item.key);
-        else selectedKeys.delete(item.key);
+        if (checkbox.checked) selectedKeys.add(item.previewKey);
+        else selectedKeys.delete(item.previewKey);
       });
       checkTd.append(checkbox);
 
@@ -220,7 +224,7 @@ function renderBatch() {
       if (item.hasDate) {
         citeTd.append(Object.assign(element("span", "Earlier unfinished sign-off with a date — select individually to change who is assigned."), { className: "batch-note" }));
       }
-      const pending = pendingAssignments.get(item.key);
+      const pending = pendingAssignments.get(item.previewKey);
       tr.append(checkTd, fnTd, labelTd, citeTd, renderSlot(item.cc, pending?.cc), renderSlot(item.qc, pending?.qc));
       return tr;
     }),
@@ -228,7 +232,7 @@ function renderBatch() {
 }
 
 function applyBatch(clear: boolean) {
-  const chosen = batchItems.filter((item) => selectedKeys.has(item.key));
+  const chosen = batchItems.filter((item) => selectedKeys.has(item.previewKey));
   if (chosen.length === 0) {
     batchMessage.textContent = "Select at least one row first.";
     return;
@@ -254,13 +258,13 @@ function applyBatch(clear: boolean) {
     const openJobs = jobs.filter((job) => (job === "CC" ? item.cc.open : item.qc.open));
     if (openJobs.length < jobs.length) skippedDone++;
     if (openJobs.length === 0) continue;
-    const entry = pendingAssignments.get(item.key) ?? {};
+    const entry = pendingAssignments.get(item.previewKey) ?? {};
     for (const job of openJobs) {
       counts[job]++;
       if (job === "CC") entry.cc = name;
       else entry.qc = name;
     }
-    pendingAssignments.set(item.key, entry);
+    pendingAssignments.set(item.previewKey, entry);
     updatedRows++;
   }
   if (name) addKnownPerson(name);
@@ -293,6 +297,69 @@ async function readInput({ draft, subDoc }: { draft: File; subDoc?: File }): Pro
   };
 }
 
+const review = document.querySelector<HTMLDetailsElement>("#unsure")!;
+const pairs = document.querySelector("#pairs")!;
+const choices = new Map<number, "same" | "new">();
+const skip = document.querySelector<HTMLButtonElement>("#skip")!;
+
+function showPairs(found: UnsurePair[], input?: CreateSubDocInput) {
+  choices.clear();
+  review.hidden = found.length === 0;
+  review.open = false;
+  review.querySelector("summary")!.textContent = `Review ${found.length} Unsure ${found.length === 1 ? "entry" : "entries"} (optional)`;
+  pairs.replaceChildren();
+  skip.onclick = null;
+  if (!input || !found.length) return;
+  const refresh = () => updateBatch(checkSettings({ ...input, choices, batchAssignments: [] }));
+  skip.onclick = () => {
+    choices.clear();
+    for (const radio of pairs.querySelectorAll<HTMLInputElement>('input[value="unsure"]')) radio.checked = true;
+    refresh();
+    form.requestSubmit();
+  };
+  for (const { position, old, current } of found) {
+    const group = document.createElement("fieldset");
+    group.append(element("legend", `FN ${current.number} and old FN ${old.number}`));
+    for (const [name, note] of [["Previous", old], ["Current", current]] as const) {
+      group.append(element("strong", name), element("p", `ATL  ${note.atl}\nBTL  ${note.btl}`));
+    }
+    for (const [choice, name] of [["unsure", "Leave Unsure"], ["same", "Same footnote"], ["new", "New footnote"]] as const) {
+      const label = document.createElement("label");
+      label.className = "option";
+      const radio = Object.assign(document.createElement("input"), { type: "radio", name: `pair-${position}`, value: choice, checked: choice === "unsure" });
+      radio.addEventListener("change", () => {
+        if (choice === "unsure") choices.delete(position);
+        else choices.set(position, choice);
+        refresh();
+        show();
+      });
+      label.append(radio, " " + name);
+      group.append(label);
+    }
+    pairs.append(group);
+  }
+}
+
+function updateBatch({ signOffsToAssign = [], knownPeople: people = [] }: SettingsCheck) {
+  // The same position may need different sign-offs after a match changes.
+  const next = new Map(signOffsToAssign.map((item) => [item.previewKey, item]));
+  let cleared = false;
+  for (const old of batchItems) {
+    const row = next.get(old.previewKey);
+    if (row && row.footnote === old.footnote && row.source === old.source &&
+        (row.label === "New") === (old.label === "New") &&
+        row.cc.open === old.cc.open && row.cc.round === old.cc.round &&
+        row.qc.open === old.qc.open && row.qc.round === old.qc.round) continue;
+    selectedKeys.delete(old.previewKey);
+    if (pendingAssignments.delete(old.previewKey)) cleared = true;
+  }
+  if (cleared) batchMessage.textContent = "Some rows changed and their assignments were cleared. Review the assignments below.";
+  batchItems = signOffsToAssign;
+  const extras = knownPeople.filter((name) => !people.some((one) => one.toLowerCase() === name.toLowerCase()));
+  knownPeople = [...people, ...extras].sort((a, b) => a.localeCompare(b, "en"));
+  renderBatch();
+}
+
 let latestCheck = 0;
 
 /** Shows gaps, overlaps and problems while the lead fills in the page. */
@@ -303,17 +370,24 @@ async function check() {
     if (files.draft !== lastPair.draft || files.subDoc !== lastPair.subDoc) {
       resetBatch();
       lastPair = { draft: files.draft, subDoc: files.subDoc };
+    } else if (!batchSection.hidden) {
+      // Returning from round 1 with the same files. Keep the choices and their matching assignments together.
+      assignmentCheck.replaceChildren();
+      return;
     }
   } else if (isNextRound.checked) {
     resetBatch();
     lastPair = {};
   }
   let found: Node[] = [];
-  let nextBatch: { items: SignOffItem[]; people: string[] } | undefined;
+  let nextBatch: SettingsCheck | undefined;
   try {
     if ("draft" in files) {
-      const settings = checkSettings(await readInput(files));
-      if (files.subDoc) nextBatch = { items: settings.signOffsToAssign ?? [], people: settings.knownPeople ?? [] };
+      const input = await readInput(files);
+      if (thisCheck !== latestCheck) return;
+      const settings = checkSettings(input);
+      if (settings.unsure) showPairs(settings.unsure, input);
+      if (files.subDoc) nextBatch = settings;
       else found = describe(settings);
     }
   } catch (error) {
@@ -323,10 +397,7 @@ async function check() {
   if (thisCheck !== latestCheck) return;
   assignmentCheck.replaceChildren(...found);
   if (nextBatch) {
-    batchItems = nextBatch.items;
-    const extras = knownPeople.filter((name) => !nextBatch.people.some((one) => one.toLowerCase() === name.toLowerCase()));
-    knownPeople = [...nextBatch.people, ...extras].sort((a, b) => a.localeCompare(b, "en"));
-    renderBatch();
+    updateBatch(nextBatch);
   } else if (isNextRound.checked) {
     batchSection.hidden = true;
   }
@@ -389,6 +460,7 @@ async function create(files: { draft: File; subDoc?: File }) {
   latestCheck++; // A check that is still running must not replace what this shows.
   try {
     const input = await readInput(files);
+    if (files.subDoc) input.choices = choices;
     const found = files.subDoc ? checkSettings(input).previousWarnings : [];
     if (found.length > 0) {
       if (!(await ask(found))) return show("Canceled. No sub doc was made.");
@@ -435,7 +507,7 @@ batchApply.addEventListener("click", () => applyBatch(false));
 batchClear.addEventListener("click", () => applyBatch(true));
 batchSelectAll.addEventListener("click", () => {
   selectedKeys.clear();
-  for (const item of batchItems) if (!item.hasDate) selectedKeys.add(item.key);
+  for (const item of batchItems) if (!item.hasDate) selectedKeys.add(item.previewKey);
   const hasDated = batchItems.some((item) => item.hasDate);
   batchMessage.textContent = hasDated ? "Selected all unworked rows. Dated unfinished rows must be selected individually." : "";
   renderBatch();
@@ -452,6 +524,7 @@ form.addEventListener("change", (event) => {
   showRound();
   settingsChanged();
 });
+review.addEventListener("change", (event) => event.stopPropagation());
 form.addEventListener("keydown", (event) => {
   if (event.key !== "Enter" || (event.target as HTMLInputElement).type !== "text") return;
   event.preventDefault(); // Otherwise the browser would create the sub doc while the lead is still filling in names.

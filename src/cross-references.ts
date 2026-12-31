@@ -150,7 +150,10 @@ function addSpan(found: Set<number>, { from, to }: { from: number; to: number })
 
 function rawMentionSpans(text: string): RawMentionSpan[] {
   return [...text.matchAll(ANY_NOTE), ...text.matchAll(SHORT_NOTE)].flatMap((match) => {
-    const [, isPlural, list] = match;
+    const [words, isPlural, list] = match;
+    // Only a bare pair at the end of a citation. Following words can point back to the article.
+    if (/^n\./i.test(words) && /\d+\s+n\.\s*\d+\s*(?:&|and)\s*$/i.test(text.slice(0, match.index)) &&
+        /^\s*\.?\s*$/u.test(text.slice(match.index + words.length))) return [];
     const listStart = match.index + match[0].length - list!.length;
     const parts = Array.from(list!.matchAll(/(\D*)(\d+)/g), (m) => {
       const [, gap, digits] = m;
