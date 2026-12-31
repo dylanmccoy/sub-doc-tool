@@ -1,4 +1,5 @@
 import { Assignments, type AssignmentInput } from "./assignments";
+import { applyBatchAssignments, listSignOffsToAssign, type BatchAssignment, type SignOffItem } from "./batch-assignments";
 import type { Previous } from "./carry-over";
 import type { OtherThread } from "./comment-places";
 import { readCustomFields } from "./custom-fields";
@@ -24,6 +25,8 @@ export interface CreateSubDocInput extends SubDocSettings {
   cc?: AssignmentInput[];
   /** Who does the quote check. */
   qc?: AssignmentInput[];
+  /** Batch assignments for unfinished or new sign-offs in a later round. */
+  batchAssignments?: BatchAssignment[];
 }
 
 export interface SettingsCheck {
@@ -39,6 +42,12 @@ export interface SettingsCheck {
    * createSubDoc. It is always empty in round 1.
    */
   previousWarnings: string[];
+  /** Round number that would be created. */
+  round?: number;
+  /** Sources and added rows with unfinished sign-offs in a later round. Undefined in round 1. */
+  signOffsToAssign?: SignOffItem[];
+  /** People who appear in sign-offs of the current sub doc, deduplicated and sorted. Undefined in round 1. */
+  knownPeople?: string[];
 }
 
 export interface CreateSubDocResult {
@@ -75,8 +84,8 @@ export function createSubDoc(input: CreateSubDocInput): CreateSubDocResult {
 
 /** Does the first half of createSubDoc, to show the lead what it would find while they fill in the settings. */
 export function checkSettings(input: CreateSubDocInput): SettingsCheck {
-  const { problems, assignmentWarnings, previousWarnings } = prepare(input);
-  return { problems, assignmentWarnings, previousWarnings };
+  const { problems, assignmentWarnings, previousWarnings, round, signOffsToAssign, knownPeople } = prepare(input);
+  return { problems, assignmentWarnings, previousWarnings, ...(round > 1 && { round, signOffsToAssign, knownPeople }) };
 }
 
 interface Prepared extends SettingsCheck {
@@ -90,14 +99,26 @@ interface Prepared extends SettingsCheck {
   newComments?: NewComment[];
 }
 
-function prepare({ draft, previousSubDoc, ...settings }: CreateSubDocInput): Prepared {
+function prepare({ draft, previousSubDoc, batchAssignments = [], ...settings }: CreateSubDocInput): Prepared {
   // The sub doc is read first, so that a mix-up of the two files is explained by its own message.
   const previous = previousSubDoc && readSubDoc(previousSubDoc);
   const read = readDraft(draft);
   const { footnotes, otherComments, warnings } = read;
   if (!previous) return { ...firstRound(footnotes, settings), otherComments, warnings, previousWarnings: [] };
   const next = nextRound(read, previous);
-  return { ...next, otherComments, settings: previous.record.settings, warnings: [...next.warnings, ...warnings], problems: [], assignmentWarnings: [] };
+  const { items: signOffsToAssign, people: knownPeople } = listSignOffsToAssign(next.entries, next.round);
+  const entries = applyBatchAssignments(next.entries, next.round, batchAssignments);
+  return {
+    ...next,
+    entries,
+    otherComments,
+    settings: previous.record.settings,
+    warnings: [...next.warnings, ...warnings],
+    problems: [],
+    assignmentWarnings: [],
+    signOffsToAssign,
+    knownPeople,
+  };
 }
 
 function firstRound(footnotes: Footnote[], { cc = [], qc = [], customFields = [], showFullSentence }: Omit<CreateSubDocInput, "draft">): Omit<Prepared, "warnings" | "otherComments" | "previousWarnings"> {
