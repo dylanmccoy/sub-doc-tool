@@ -3,6 +3,7 @@ import { applyBatchAssignments, listSignOffsToAssign } from "../src/batch-assign
 import { checkSettings, createSubDoc } from "../src/create-sub-doc";
 import { readSubDoc } from "../src/sub-doc-reader";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
+import { ROW } from "./support/edit-rows";
 import { editEntries } from "./support/edit-word";
 import { NOBODY, readBack, readIndexTable } from "./support/read-back";
 
@@ -81,10 +82,10 @@ test.describe("listing sources needing sign-offs for a later round", () => {
     expect(checked.round).toBe(2);
     expect(checked.knownPeople).toEqual(["Ana Lark", "Ben Moss"]);
     expect(
-      checked.signOffsToAssign!.map(({ footnote, label, citation, hasDate, cc, qc }) => ({
+      checked.signOffsToAssign!.map(({ footnote, label, source, hasDate, cc, qc }) => ({
         footnote,
         label,
-        citation,
+        source,
         hasDate,
         ccOpen: cc.open,
         qcOpen: qc.open,
@@ -93,7 +94,7 @@ test.describe("listing sources needing sign-offs for a later round", () => {
       {
         footnote: "FN 1",
         label: "Changed",
-        citation: `${SMITH.replace("47", "49")}.`,
+        source: `${SMITH.replace("47", "49")}.`,
         hasDate: false,
         ccOpen: true,
         qcOpen: true,
@@ -101,7 +102,7 @@ test.describe("listing sources needing sign-offs for a later round", () => {
       {
         footnote: "FN 3",
         label: "New",
-        citation: `${ROE}.`,
+        source: `${ROE}.`,
         hasDate: false,
         ccOpen: true,
         qcOpen: true,
@@ -126,7 +127,7 @@ test.describe("listing sources needing sign-offs for a later round", () => {
     const item = checked.signOffsToAssign![0]!;
     expect(item.footnote).toBe("FN 1");
     expect(item.label).toBe("Unchanged");
-    expect(item.citation).toBe(`${DOE}.`);
+    expect(item.source).toBe(`${DOE}.`);
     expect(item.hasDate).toBe(false);
     expect(item.cc).toMatchObject({ open: false, done: true, name: "Ana Lark", round: "1" });
     expect(item.qc).toMatchObject({ open: true, done: false, name: "Ben Moss", round: "1" });
@@ -175,7 +176,6 @@ test.describe("listing sources needing sign-offs for a later round", () => {
 
   test("includes unfinished sign-offs in rows people added below a source", () => {
     const first = round1([`Lamps glow. | See ${DOE}; ${SMITH}.`]);
-    const ROW = /<w:tr><w:trPr><w:cantSplit\/><\/w:trPr>.*?(?=<w:tr><w:trPr><w:cantSplit\/>|<\/w:tbl><w:p><w:pPr><w:pStyle w:val="Heading2"\/>|<\/w:tbl><w:sectPr)/gs;
     const withAdded = editEntries(first, (xml) => {
       const rows = [...xml.matchAll(ROW)].map(([row]) => row);
       const copy = rows[0]!.replace(/<w:bookmark(?:Start|End)[^>]*>/g, "");
@@ -186,6 +186,7 @@ test.describe("listing sources needing sign-offs for a later round", () => {
     const addedItem = checked.signOffsToAssign!.find(({ key }) => key.startsWith("added:"));
     expect(addedItem).toBeDefined();
     expect(addedItem!.footnote).toBe("FN 1");
+    expect(addedItem!.source).toContain(DOE);
     expect(addedItem!.cc.open).toBe(true);
     expect(addedItem!.qc.open).toBe(true);
 
@@ -517,6 +518,80 @@ test.describe("applying batch assignments in createSubDoc", () => {
     expect(updated[0]!.sources[0]!.signOffs).toEqual([
       { round: "?", job: "CC", name: "Di", date: "", backgrounds: { "0": "FFFF00" } },
       { round: "", job: "CC", name: "Ben", date: "" },
+    ]);
+  });
+
+  test("shows a newer finished sign-off instead of hiding it behind an earlier unworked one", () => {
+    const entry = {
+      id: "f1",
+      number: 1,
+      atl: "Lamps glow.",
+      fullSentence: "Lamps glow.",
+      btl: `${DOE}.`,
+      formats: { atl: [], fullSentence: [], btl: [] },
+      change: { label: "Unchanged" as const },
+      cc: [],
+      qc: [],
+      sources: [
+        {
+          id: "s1",
+          text: `${DOE}.`,
+          formats: [],
+          signOffs: [
+            { round: "1", job: "CC" as const, name: "Ana Lark", date: "" },
+            { round: "2", job: "CC" as const, name: "Cy Fenn", date: "Oct 6, 2026" },
+            { round: "2", job: "QC" as const, name: "Di Reed", date: "Oct 6, 2026" },
+          ],
+        },
+      ],
+    };
+    const { items } = listSignOffsToAssign([entry], 3);
+    expect(items).toHaveLength(1);
+    expect(items[0]!.cc).toMatchObject({
+      open: true,
+      name: "Ana Lark",
+      round: "1",
+      newerDone: { name: "Cy Fenn", round: "2", date: "Oct 6, 2026" },
+    });
+
+    // When QC is also open in round 2, the main row shows CC as Done in round 2 and QC as open.
+    entry.sources[0]!.signOffs[2]!.date = "";
+    const withOpenQc = listSignOffsToAssign([entry], 3).items;
+    expect(withOpenQc.find((one) => one.key === "s1")!.cc).toMatchObject({
+      open: false,
+      done: true,
+      name: "Cy Fenn",
+      round: "2",
+      finishedDate: "Oct 6, 2026",
+    });
+    expect(withOpenQc.find((one) => one.key === "s1:earlier:CC:1")!.cc).toMatchObject({
+      open: true,
+      name: "Ana Lark",
+      round: "1",
+      newerDone: { name: "Cy Fenn", round: "2", date: "Oct 6, 2026" },
+    });
+  });
+
+  test("merges duplicate programmatic assignment entries for the same key", () => {
+    const entry = {
+      id: "f1",
+      number: 1,
+      atl: "Lamps glow.",
+      fullSentence: "Lamps glow.",
+      btl: `${DOE}.`,
+      formats: { atl: [], fullSentence: [], btl: [] },
+      change: { label: "New" as const },
+      cc: [],
+      qc: [],
+      sources: [{ id: "s1", text: `${DOE}.`, formats: [] }],
+    };
+    const updated = applyBatchAssignments([entry], 2, [
+      { key: "s1", cc: "Ana Lark" },
+      { key: "s1", qc: "Ben Moss" },
+    ]);
+    expect(updated[0]!.sources[0]!.signOffs).toEqual([
+      { round: "2", job: "CC", name: "Ana Lark", date: "" },
+      { round: "2", job: "QC", name: "Ben Moss", date: "" },
     ]);
   });
 });

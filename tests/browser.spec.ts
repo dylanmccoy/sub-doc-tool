@@ -512,3 +512,57 @@ test("UI does not falsely claim a dated row will finish when left unassigned, an
   await expect(row).not.toContainText("will count as done");
   await expect(row).toContainText("Has date “Oct 6, 2026”");
 });
+
+test("UI reports per-job counts truthfully when selected rows have different open jobs, and supports assigning both and Select none", async ({ page }) => {
+  const doe = "Jane Doe, Lamps, 5 Inv. L. Rev. 4, 9 (1801)";
+  const roe = "Ruth Roe, Glass and Oil 88 (1850)";
+  const draft = Buffer.from(
+    buildDraft({
+      body: p(t("Lamps glow."), fn(1)) + p(t("Oils burn."), fn(2)),
+      footnotes: { 1: `${doe}.`, 2: `${roe}.` },
+    }),
+  );
+  const r1Raw = createSubDoc({
+    draft,
+    cc: [{ person: "Ana Lark", footnotes: "1-2" }],
+    qc: [{ person: "Ben Moss", footnotes: "1-2" }],
+  }).subDoc;
+  // FN 1: CC open, QC done. FN 2: CC done, QC open.
+  const r1 = Buffer.from(
+    editEntries(r1Raw, (xml) => {
+      let nth = -1;
+      return xml
+        .split(/(?=<w:tr><w:tc><w:tcPr><w:tcW w:w="1008")/)
+        .map((line) => {
+          if (!/<w:t xml:space="preserve">(?:CC|QC)<\/w:t>/.test(line.slice(0, 900))) return line;
+          nth++;
+          if (nth === 1 || nth === 2) {
+            const [before, nameControl, dateControl, ...others] = line.split(/(?=<w:sdt>)/);
+            const filledDate = dateControl!
+              .replace("<w:showingPlcHdr/>", "")
+              .replace("<w:date>", '<w:date w:fullDate="2026-10-06T00:00:00Z">')
+              .replace(/<w:sdtContent>.*?<\/w:sdtContent>/, () => `<w:sdtContent>${t("Oct 6, 2026")}</w:sdtContent>`);
+            return [before, nameControl, filledDate, ...others].join("");
+          }
+          return line;
+        })
+        .join("");
+    }),
+  );
+
+  await page.getByLabel("The next round").check();
+  await page.getByLabel("Current sub doc (.docx)").setInputFiles({ name: "round-1.docx", mimeType: "", buffer: r1 });
+  await page.getByLabel("Article draft").setInputFiles({ name: "draft-2.docx", mimeType: "", buffer: draft });
+
+  const batch = page.getByRole("region", { name: "Assign CC and QC" });
+  await batch.getByRole("button", { name: "Select all" }).click();
+  await batch.getByRole("button", { name: "Select none" }).click();
+  await expect(batch.locator("tbody input[type=checkbox]:checked")).toHaveCount(0);
+
+  await batch.getByRole("button", { name: "Select all" }).click();
+  await batch.getByLabel("Person").fill("Cy Fenn");
+  await batch.getByRole("button", { name: "Assign to selected" }).click();
+  await expect(batch.locator("#batch-message")).toHaveText(
+    "Assigned CC (1 row) and QC (1 row) to Cy Fenn. Finished or unavailable sign-offs were left unchanged.",
+  );
+});

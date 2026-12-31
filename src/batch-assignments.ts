@@ -6,7 +6,7 @@ import { currentSources } from "./record";
 import { isDone, JOBS, type SignOff } from "./sign-offs";
 import { tidyName } from "./typed-text";
 
-/** Status of CC or QC on one assignable row. */
+/** State of CC or QC on one assignable row. */
 export interface JobSlot {
   /** Whether this row has an unfinished sign-off for this job that can be changed here. */
   open: boolean;
@@ -24,6 +24,8 @@ export interface JobSlot {
   round?: string;
   /** The date of a finished sign-off, when shown for context. */
   finishedDate?: string;
+  /** When this slot is an earlier unfinished sign-off behind a newer finished one on the same job. */
+  newerDone?: { name: string; round: string; date: string };
 }
 
 /** One source or added row with unfinished sign-offs in a later round. */
@@ -34,7 +36,7 @@ export interface SignOffItem {
   footnote: string;
   label: Label;
   /** Source text (or description of an added row). */
-  citation: string;
+  source: string;
   /** The latest round represented among this item's open sign-offs. */
   round: string;
   /** True when this row is for an unfinished sign-off that already has a date entered. */
@@ -56,11 +58,30 @@ export interface BatchAssignment {
 const isUnworked = (one: SignOff) => !isDone(one) && one.date === "";
 const isDatedUnfinished = (one: SignOff) => !isDone(one) && one.date !== "";
 const roundNumber = ({ round }: SignOff) => Number(round) || 0;
+const datedKey = (baseKey: string, job: Job, round: string, idx: number) => `${baseKey}:dated:${job}:${round}:${idx}`;
+const CLOSED_SLOT: JobSlot = { open: false, done: false, name: "" };
+
+function openSlotFrom(rows: SignOff[], round: string): JobSlot {
+  const names = rows.map(({ name }) => name);
+  return {
+    open: true,
+    done: false,
+    name: names.length === 1 ? names[0]! : names.map((one) => one || "Unassigned").join("; "),
+    names,
+    round,
+  };
+}
 
 function latestRound(signOffs: SignOff[]): SignOff[] {
   if (signOffs.length === 0) return [];
   const target = [...signOffs].sort((a, b) => roundNumber(b) - roundNumber(a))[0]!.round;
   return signOffs.filter((one) => one.round === target);
+}
+
+function doneSummary(rows: SignOff[]): { name: string; round: string; date: string } {
+  const last = rows.at(-1)!;
+  const names = [...new Set(rows.map(({ name }) => name))];
+  return { name: names.join("; "), round: last.round, date: last.date };
 }
 
 function normalizeName(raw: string): string {
@@ -87,7 +108,7 @@ function collectPeople(entries: Entry[], round: number): string[] {
   return [...people.values()].sort((a, b) => a.localeCompare(b, "en"));
 }
 
-function addedCitation(row: AddedRow, allSources: Map<string, string>): string {
+function addedSource(row: AddedRow, allSources: Map<string, string>): string {
   for (const { sourceId } of row.shown) {
     const text = allSources.get(sourceId)?.trim();
     if (text) return `Added row: ${text}`;
@@ -99,38 +120,34 @@ function addedCitation(row: AddedRow, allSources: Map<string, string>): string {
 function describeJob(signOffs: SignOff[], job: Job): JobSlot {
   const own = signOffs.filter((one) => one.job === job);
   const unworked = latestRound(own.filter(isUnworked));
-  if (unworked.length > 0) {
-    const names = unworked.map(({ name }) => name);
-    return {
-      open: true,
-      done: false,
-      name: names.length === 1 ? names[0]! : names.map((one) => one || "Unassigned").join("; "),
-      names,
-      round: unworked[0]!.round,
-    };
-  }
   const done = latestRound(own.filter(isDone));
-  if (done.length > 0) {
-    const last = done.at(-1)!;
-    return { open: false, done: true, name: last.name, round: last.round, finishedDate: last.date };
+  if (done.length > 0 && (unworked.length === 0 || roundNumber(done[0]!) > roundNumber(unworked[0]!))) {
+    const summary = doneSummary(done);
+    return { open: false, done: true, name: summary.name, round: summary.round, finishedDate: summary.date };
   }
+  if (unworked.length > 0) return openSlotFrom(unworked, unworked[0]!.round);
   const dated = latestRound(own.filter(isDatedUnfinished));
   if (dated.length > 0) {
     const last = dated.at(-1)!;
     return { open: false, done: false, name: last.name, round: last.round, date: last.date };
   }
-  return { open: false, done: false, name: "" };
+  return CLOSED_SLOT;
 }
 
-function itemsFor(baseKey: string, footnote: string, label: Label, citation: string, signOffs: SignOff[]): SignOffItem[] {
+function itemsFor(baseKey: string, footnote: string, label: Label, source: string, signOffs: SignOff[]): SignOffItem[] {
   const items: SignOffItem[] = [];
   const cc = describeJob(signOffs, "CC");
   const qc = describeJob(signOffs, "QC");
+  const newerDoneFor = (job: Job, round: string) => {
+    const done = latestRound(signOffs.filter((one) => one.job === job && isDone(one)));
+    if (done.length === 0 || roundNumber(done[0]!) <= (Number(round) || 0)) return undefined;
+    return doneSummary(done);
+  };
   if (cc.open || qc.open) {
     const round = [cc, qc]
       .filter((slot) => slot.open && slot.round !== undefined)
       .sort((a, b) => (Number(b.round) || 0) - (Number(a.round) || 0))[0]?.round ?? "";
-    items.push({ key: baseKey, footnote, label, citation, round, hasDate: false, cc, qc });
+    items.push({ key: baseKey, footnote, label, source, round, hasDate: false, cc, qc });
   }
   const earlierGroups = new Map<string, { job: Job; round: string; rows: SignOff[] }>();
   for (const one of signOffs) {
@@ -142,25 +159,18 @@ function itemsFor(baseKey: string, footnote: string, label: Label, citation: str
     group.rows.push(one);
     earlierGroups.set(tag, group);
   }
-  const closedSlot: JobSlot = { open: false, done: false, name: "" };
   for (const [tag, { job, round, rows }] of earlierGroups) {
-    const names = rows.map(({ name }) => name);
-    const openSlot: JobSlot = {
-      open: true,
-      done: false,
-      name: names.length === 1 ? names[0]! : names.map((one) => one || "Unassigned").join("; "),
-      names,
-      round,
-    };
+    const newerDone = newerDoneFor(job, round);
+    const openSlot: JobSlot = { ...openSlotFrom(rows, round), ...(newerDone && { newerDone }) };
     items.push({
       key: `${baseKey}:earlier:${tag}`,
       footnote,
       label,
-      citation,
+      source,
       round,
       hasDate: false,
-      cc: job === "CC" ? openSlot : closedSlot,
-      qc: job === "QC" ? openSlot : closedSlot,
+      cc: job === "CC" ? openSlot : CLOSED_SLOT,
+      qc: job === "QC" ? openSlot : CLOSED_SLOT,
     });
   }
   const seen = new Map<string, number>();
@@ -169,6 +179,7 @@ function itemsFor(baseKey: string, footnote: string, label: Label, citation: str
     const tag = `${one.job}:${one.round}`;
     const idx = seen.get(tag) ?? 0;
     seen.set(tag, idx + 1);
+    const newerDone = newerDoneFor(one.job, one.round);
     const openSlot: JobSlot = {
       open: true,
       done: false,
@@ -176,16 +187,17 @@ function itemsFor(baseKey: string, footnote: string, label: Label, citation: str
       date: one.date,
       round: one.round,
       ...(one.name === "" && isDone({ ...one, name: "Anyone" }) && { wouldFinish: true }),
+      ...(newerDone && { newerDone }),
     };
     items.push({
-      key: `${baseKey}:dated:${tag}:${idx}`,
+      key: datedKey(baseKey, one.job, one.round, idx),
       footnote,
       label,
-      citation,
+      source,
       round: one.round,
       hasDate: true,
-      cc: one.job === "CC" ? openSlot : closedSlot,
-      qc: one.job === "QC" ? openSlot : closedSlot,
+      cc: one.job === "CC" ? openSlot : CLOSED_SLOT,
+      qc: one.job === "QC" ? openSlot : CLOSED_SLOT,
     });
   }
   return items;
@@ -208,10 +220,19 @@ export function listSignOffsToAssign(entries: Entry[], round: number): { items: 
     }
     const added = addedRowsOf({ added: entry.added, sources: current });
     added.forEach((row, index) => {
-      items.push(...itemsFor(`added:${entry.id}:${index}`, footnote, label, addedCitation(row, allSources), row.signOffs));
+      items.push(...itemsFor(`added:${entry.id}:${index}`, footnote, label, addedSource(row, allSources), row.signOffs));
     });
   }
   return { items, people: collectPeople(entries, round) };
+}
+
+function mergeAssignments(assignments: BatchAssignment[]): Map<string, BatchAssignment> {
+  const byKey = new Map<string, BatchAssignment>();
+  for (const one of assignments) {
+    const prev = byKey.get(one.key);
+    byKey.set(one.key, prev ? { key: one.key, cc: one.cc ?? prev.cc, qc: one.qc ?? prev.qc } : one);
+  }
+  return byKey;
 }
 
 function updateSignOffs(baseKey: string, signOffs: SignOff[], byKey: Map<string, BatchAssignment>): SignOff[] | undefined {
@@ -223,7 +244,7 @@ function updateSignOffs(baseKey: string, signOffs: SignOff[], byKey: Map<string,
     const tag = `${one.job}:${one.round}`;
     const idx = seen.get(tag) ?? 0;
     seen.set(tag, idx + 1);
-    const dated = byKey.get(`${baseKey}:dated:${tag}:${idx}`);
+    const dated = byKey.get(datedKey(baseKey, one.job, one.round, idx));
     if (!dated) return one;
     const requested = one.job === "CC" ? dated.cc : dated.qc;
     if (requested === undefined) return one;
@@ -283,7 +304,7 @@ function updateSignOffs(baseKey: string, signOffs: SignOff[], byKey: Map<string,
  */
 export function applyBatchAssignments(entries: Entry[], round: number, assignments: BatchAssignment[] = []): Entry[] {
   if (assignments.length === 0) return entries;
-  const byKey = new Map(assignments.map((one) => [one.key, one]));
+  const byKey = mergeAssignments(assignments);
   return entries.map((entry) => {
     if (isDeleted(entry)) return entry;
     let changed = false;

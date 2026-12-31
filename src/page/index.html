@@ -24,8 +24,8 @@
 <label for="sub-doc">Current sub doc (.docx)</label>
 <input id="sub-doc" type="file" accept=".docx,.docm">
 <p>It is never changed. The new sub doc takes its people, custom fields and settings from it.</p>
-<section id="batch-assignments" hidden aria-label="Assign CC and QC">
-<h2>Assign CC and QC</h2>
+<section id="batch-assignments" hidden aria-labelledby="batch-heading">
+<h2 id="batch-heading">Assign CC and QC</h2>
 <p id="batch-summary"></p>
 <div id="batch-body">
 <div class="batch-controls">
@@ -53,12 +53,12 @@
 <table id="batch-table">
 <thead>
 <tr>
-<th>Select</th>
-<th>FN</th>
-<th>Label</th>
-<th>Citation</th>
-<th>CC</th>
-<th>QC</th>
+<th scope="col">Select</th>
+<th scope="col">FN</th>
+<th scope="col">Label</th>
+<th scope="col">Source</th>
+<th scope="col">CC</th>
+<th scope="col">QC</th>
 </tr>
 </thead>
 <tbody id="batch-rows"></tbody>

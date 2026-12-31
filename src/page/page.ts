@@ -116,6 +116,9 @@ function resetBatch() {
   knownPeople = [];
   pendingAssignments.clear();
   selectedKeys.clear();
+  batchPerson.value = "";
+  batchCc.checked = true;
+  batchQc.checked = true;
   batchMessage.textContent = "";
   batchSection.hidden = true;
   batchRows.replaceChildren();
@@ -132,36 +135,45 @@ function addKnownPerson(name: string) {
   renderKnownPeople();
 }
 
+function appendOpenNotes(td: HTMLElement, slot: JobSlot, pending: string | undefined) {
+  if (slot.round) td.append(Object.assign(element("span", `Round ${slot.round}`), { className: "batch-note" }));
+  if (slot.date) {
+    const suffix = pending === undefined
+      ? slot.wouldFinish ? " — assigning a name marks it done" : ""
+      : slot.wouldFinish && pending !== "" ? " — will count as done" : "";
+    td.append(Object.assign(element("span", `Has date “${slot.date}”${suffix}`), { className: "batch-note" }));
+  }
+  if (slot.newerDone) {
+    const where = slot.newerDone.round ? `round ${slot.newerDone.round}` : "a later round";
+    td.append(Object.assign(element("span", `Newer ${where} finished: ${slot.newerDone.name} (${slot.newerDone.date})`), { className: "batch-note" }));
+  }
+}
+
 function renderSlot(slot: JobSlot, pending: string | undefined): HTMLElement {
   const td = document.createElement("td");
   if (pending !== undefined && slot.open) {
     td.append(element("strong", pending || "Unassigned"));
-    if (slot.round) td.append(Object.assign(element("span", `Round ${slot.round}`), { className: "batch-note" }));
-    if (slot.date) {
-      const note = slot.wouldFinish && pending !== "" ? `Has date “${slot.date}” — will count as done` : `Has date “${slot.date}”`;
-      td.append(Object.assign(element("span", note), { className: "batch-note" }));
-    }
+    appendOpenNotes(td, slot, pending);
     return td;
   }
   if (slot.open) {
-    const who = slot.names && slot.names.length > 1 ? slot.name : slot.name || "Unassigned";
-    td.append(element("span", who));
-    if (slot.round) td.append(Object.assign(element("span", `Round ${slot.round}`), { className: "batch-note" }));
-    if (slot.date) {
-      const note = slot.wouldFinish ? `Has date “${slot.date}” — assigning a name marks it done` : `Has date “${slot.date}”`;
-      td.append(Object.assign(element("span", note), { className: "batch-note" }));
-    }
+    td.append(element("span", slot.name || "Unassigned"));
+    appendOpenNotes(td, slot, undefined);
     return td;
   }
   if (slot.done) {
     td.className = "batch-done";
     td.append(element("span", `Done: ${slot.name}`));
-    if (slot.finishedDate) td.append(Object.assign(element("span", `${slot.finishedDate} (round ${slot.round})`), { className: "batch-note" }));
+    if (slot.finishedDate) {
+      const detail = slot.round ? `${slot.finishedDate} (round ${slot.round})` : slot.finishedDate;
+      td.append(Object.assign(element("span", detail), { className: "batch-note" }));
+    }
     return td;
   }
   if (slot.date) {
     td.append(element("span", slot.name || "Unassigned"));
-    td.append(Object.assign(element("span", `Round ${slot.round}, dated “${slot.date}” (separate row)`), { className: "batch-note" }));
+    const label = slot.round ? `Round ${slot.round}, dated “${slot.date}” (separate row)` : `Dated “${slot.date}” (separate row)`;
+    td.append(Object.assign(element("span", label), { className: "batch-note" }));
     return td;
   }
   td.textContent = "–";
@@ -188,10 +200,9 @@ function renderBatch() {
       const tr = document.createElement("tr");
       const checkTd = document.createElement("td");
       const checkbox = Object.assign(document.createElement("input"), { type: "checkbox", checked: selectedKeys.has(item.key) });
-      checkbox.setAttribute(
-        "aria-label",
-        `Select ${item.footnote}${item.hasDate ? ` (round ${item.round}, dated)` : ""}: ${item.citation.slice(0, 60)}`,
-      );
+      const openJobs = [...(item.cc.open ? ["CC"] : []), ...(item.qc.open ? ["QC"] : [])].join(" and ");
+      const details = [item.round ? `round ${item.round}` : "", item.hasDate ? "dated" : "", openJobs].filter(Boolean).join(", ");
+      checkbox.setAttribute("aria-label", `Select ${item.footnote}${details ? ` (${details})` : ""}: ${item.source.slice(0, 60)}`);
       checkbox.addEventListener("change", () => {
         if (checkbox.checked) selectedKeys.add(item.key);
         else selectedKeys.delete(item.key);
@@ -205,7 +216,7 @@ function renderBatch() {
       badge.style.backgroundColor = `#${LABEL_COLORS[item.label].background}`;
       labelTd.append(badge);
 
-      const citeTd = Object.assign(element("td", item.citation), { className: "batch-citation" });
+      const citeTd = Object.assign(element("td", item.source), { className: "batch-source" });
       if (item.hasDate) {
         citeTd.append(Object.assign(element("span", "Earlier unfinished sign-off with a date — select individually to change who is assigned."), { className: "batch-note" }));
       }
@@ -238,14 +249,14 @@ function applyBatch(clear: boolean) {
   }
   let updatedRows = 0;
   let skippedDone = 0;
-  const updatedJobs = new Set<Job>();
+  const counts: Record<Job, number> = { CC: 0, QC: 0 };
   for (const item of chosen) {
     const openJobs = jobs.filter((job) => (job === "CC" ? item.cc.open : item.qc.open));
     if (openJobs.length < jobs.length) skippedDone++;
     if (openJobs.length === 0) continue;
     const entry = pendingAssignments.get(item.key) ?? {};
     for (const job of openJobs) {
-      updatedJobs.add(job);
+      counts[job]++;
       if (job === "CC") entry.cc = name;
       else entry.qc = name;
     }
@@ -255,15 +266,19 @@ function applyBatch(clear: boolean) {
   if (name) addKnownPerson(name);
   selectedKeys.clear();
   renderBatch();
-  const jobLabel = (updatedJobs.size > 0 ? [...updatedJobs].sort() : jobs).join(" and ");
-  const rowWord = updatedRows === 1 ? "1 row" : `${updatedRows} rows`;
+  const rowWord = (n: number) => (n === 1 ? "1 row" : `${n} rows`);
+  const updatedJobs = (["CC", "QC"] as const).filter((job) => counts[job] > 0);
   const note = skippedDone > 0 ? " Finished or unavailable sign-offs were left unchanged." : "";
   if (updatedRows === 0) {
-    batchMessage.textContent = `No selected rows had an open ${jobLabel} sign-off to change.${note}`;
-  } else if (name) {
-    batchMessage.textContent = `Assigned ${jobLabel} to ${name} for ${rowWord}.${note}`;
+    batchMessage.textContent = `No selected rows had an open ${jobs.join(" and ")} sign-off to change.${note}`;
+  } else if (updatedJobs.length === 1 || (counts.CC === updatedRows && counts.QC === updatedRows)) {
+    const jobLabel = updatedJobs.join(" and ");
+    batchMessage.textContent = name
+      ? `Assigned ${jobLabel} to ${name} for ${rowWord(updatedRows)}.${note}`
+      : `Left ${jobLabel} unassigned for ${rowWord(updatedRows)}.${note}`;
   } else {
-    batchMessage.textContent = `Left ${jobLabel} unassigned for ${rowWord}.${note}`;
+    const jobLabel = updatedJobs.map((job) => `${job} (${rowWord(counts[job])})`).join(" and ");
+    batchMessage.textContent = name ? `Assigned ${jobLabel} to ${name}.${note}` : `Left ${jobLabel} unassigned.${note}`;
   }
 }
 
