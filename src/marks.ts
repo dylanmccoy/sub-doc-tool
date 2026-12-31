@@ -25,20 +25,26 @@ const isOn = (settings: Element, name: string) => {
 };
 
 /** The formatting of a run that the draft didn't have there. */
-function addedFormat(run: Element, { bold, italic, underline, strikethrough, doubleStrikethrough, color }: Format): Format {
+function addedFormat(run: Element, draft: Format): Format {
+  const { bold, italic, allCaps, smallCaps, underline, strikethrough, doubleStrikethrough, color, position } = draft;
   const settings = findW(run, "rPr");
   if (!settings) return {};
   const fill = attr(findW(settings, "shd") ?? settings, "fill");
   const ink = valOf(settings, "color")?.toUpperCase();
+  const align = valOf(settings, "vertAlign");
   const extra =
     (isOn(settings, "highlight") ? `<w:highlight w:val="${escape(valOf(settings, "highlight")!)}"/>` : "") +
     (fill && fill !== "auto" ? `<w:shd w:val="clear" w:color="auto" w:fill="${escape(fill)}"/>` : "");
   return {
-    ...(ink && ink !== "AUTO" && ink !== color && { color: ink }),
+    ...(isOn(settings, "color") && ink && ink !== "AUTO" && ink !== color && { color: ink }),
     ...(!bold && isOn(settings, "b") && { bold: true as const }),
     ...(!italic && isOn(settings, "i") && { italic: true as const }),
+    ...(!allCaps && isOn(settings, "caps") && { allCaps: true as const }),
+    ...(!smallCaps && isOn(settings, "smallCaps") && { smallCaps: true as const }),
     ...(!underline && isOn(settings, "u") && { underline: valOf(settings, "u") ?? "single" }),
     ...(!strikethrough && !doubleStrikethrough && isOn(settings, "strike") && { strikethrough: true as const }),
+    ...(!doubleStrikethrough && isOn(settings, "dstrike") && { doubleStrikethrough: true as const }),
+    ...(align !== position && (align === "superscript" || align === "subscript") && { position: align }),
     ...(extra && { marks: extra }),
   };
 }
