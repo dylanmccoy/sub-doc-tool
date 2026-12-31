@@ -74,10 +74,10 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
     restored.add(one.returned);
     return { ...one, previous: before.length + one.returned };
   });
-  const changedSources = new Set(compared.flatMap(({ needsNewSignOffs, previous, sources: matched }) => {
+  const changedSources = new Set(compared.flatMap(({ needsNewSignOffs, previous, combinedFrom, sources: matched }) => {
     if (previous === undefined) return [];
-    if (!matched) return divided[previous]!.map(({ source }) => source.id);
-    const oldSources = divided[previous]!;
+    const oldSources = (combinedFrom ?? [previous]).flatMap((b) => divided[b]!);
+    if (!matched) return oldSources.map(({ source }) => source.id);
     const isAllChanged = needsNewSignOffs.length > 0 && needsNewSignOffs.every(Boolean);
     const matchedFrom = new Set(matched.sources.flatMap(({ previous: from }) => (from === undefined ? [] : [from])));
     const changed = matched.sources.flatMap(({ previous: from }, i) => (from !== undefined && needsNewSignOffs[i] ? [oldSources[from]!.source.id] : []));
@@ -113,7 +113,7 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
    * For a BTL that changed, or that may mean another source now. A source that it still cites keeps its row. The others get new rows, and
    * the old rows without a source stay below if they have anything in them.
    */
-  const replace = (recorded: RecordedSource[], old: OldSource[], { btl, formats }: Footnote, { sources: now, removed, meant }: SourceMatches, needsNewSignOffs: boolean[]): EntrySource[] => {
+  const replace = (recorded: RecordedSource[], old: OldSource[], { btl, formats }: Footnote, { sources: now, removed, meant }: SourceMatches, needsNewSignOffs: boolean[], isCombined = false): EntrySource[] => {
     // Work that nobody has started is also for the new rows, if everyone who has it has it for the whole footnote. Finished work from an
     // earlier round stays with the source that it was for.
     const shared = JOBS.filter((job) => {
@@ -135,13 +135,15 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
     const isOnText = ({ on }: CommentPlace) => on !== undefined && on.field !== "BTL part" && on.field !== "Meant";
     const movedComments = now.length > 0 ? old.flatMap(({ content }, i) => (isKept.has(i) ? [] : content.comments.filter(isOnText))) : [];
     const toPlace = old
-      .flatMap(({ source: { id, text, formats }, signOffs, content, added }, i): (EntrySource & { content: RowContent })[] => {
+      .flatMap(({ source: { id, text, formats }, signOffs, content, added, fromNumber, localIndex, localCount }, i): (EntrySource & { content: RowContent })[] => {
         if (isKept.has(i)) return [];
+        const partNumber = isCombined && localIndex !== undefined ? localIndex + 1 : i + 1;
+        const partTotal = isCombined && localCount !== undefined ? localCount : old.length;
         return [{
           id,
           text,
           formats,
-          oldPart: oldPartName(i + 1, old.length, record.round),
+          oldPart: oldPartName(partNumber, partTotal, record.round, isCombined ? fromNumber : undefined),
           ...(removed.has(i) && { isRemoved: true as const }),
           ...(meant.has(i) && { meant: meant.get(i)! }),
           signOffs: signOffs.filter((one) => !shared.includes(one.job) || !lastAsked(signOffs, one.job).includes(one)),
@@ -163,7 +165,7 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
         const own = i === 0 ? movedComments.map((one) => ({ ...one, on: { ...one.on!, sourceId: id } })) : [];
         return { text, formats, id, signOffs, content: { ...NO_CONTENT, prompt, marks: wholeMarks, comments: own } };
       }
-      const { source, signOffs: own, content, added } = old[previous]!;
+      const { source, signOffs: own, content, added, fromNumber } = old[previous]!;
       // People can split a citation over rows. Only the rows whose own words changed have proof to check.
       const partOf = (row: RowContent) => row.parts.find(({ sourceId }) => sourceId === source.id);
       const isPart = (row: AddedRow) => partOf(row.content) !== undefined;
@@ -179,6 +181,7 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
         text,
         formats,
         id: source.id,
+        ...(isCombined && fromNumber !== undefined && { fromNote: fromNumber }),
         signOffs: askAgain(own, needsNew),
         content: {
           ...withNewPart(content),
@@ -203,6 +206,16 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
     const around = carryOver.aroundRows(footnote);
     return { ...around, added: carryRows(around.added, isChanged) };
   };
+  const carryAroundAll = (footnotes: RecordedFootnote[], isChanged: boolean) => {
+    if (footnotes.length === 1) return carryAround(footnotes[0]!, isChanged);
+    const arounds = footnotes.map((one) => carryOver.aroundRows(one));
+    return {
+      above: arounds.flatMap(({ above }) => above),
+      below: arounds.flatMap(({ below }) => below),
+      added: carryRows(arounds.flatMap(({ added }) => added), isChanged),
+      screenshotsAround: arounds.flatMap(({ screenshotsAround }) => screenshotsAround),
+    };
+  };
   const carryDeleted = (footnote: RecordedFootnote, change = footnote.change): Entry => ({
     ...footnote,
     ...carryAround(footnote, false),
@@ -214,7 +227,7 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
   });
 
   const current = footnotes.map((footnote, i): Entry => {
-    const { change, previous, citesAnother, sources: matches, needsNewSignOffs } = compared[i]!;
+    const { change, previous, combinedFrom, citesAnother, sources: matches, needsNewSignOffs } = compared[i]!;
     const people = { cc: [], qc: [] };
     if (previous === undefined) {
       const sources = footnote.sources.map((source) => ({ ...source, id: newIds.source(), ...(subDoc.isRecordLost && { content: { ...NO_CONTENT, prompt: LOST_PROOF } }) }));
@@ -226,6 +239,15 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
     }
     const old = all[previous]!;
     const isAnyChanged = needsNewSignOffs.some(Boolean);
+    if (combinedFrom && combinedFrom.length > 1) {
+      const oldFootnotes = combinedFrom.map((b) => all[b]!);
+      const oldRecorded = oldFootnotes.flatMap((one) => one.sources);
+      const oldSources: OldSource[] = combinedFrom.flatMap((b) =>
+        divided[b]!.map((one, localIndex) => ({ ...one, fromNumber: all[b]!.number, localIndex, localCount: divided[b]!.length })),
+      );
+      const sources = replace(oldRecorded, oldSources, footnote, matches!, needsNewSignOffs, true);
+      return { ...footnote, ...carryAroundAll(oldFootnotes, isAnyChanged), id: old.id, change, ...people, sources };
+    }
     const isSame = footnote.btl === old.btl && !citesAnother;
     const needByRow = new Map(divided[previous]!.map(({ rowContent }, k) => [rowContent, needsNewSignOffs[k]!]));
     const sources = isSame ? carryAll(old.sources, divideLike(currentSources(old.sources), footnote), needByRow) : replace(old.sources, divided[previous]!, footnote, matches!, needsNewSignOffs);
@@ -292,7 +314,7 @@ function marksInPart(marks: Mark[], parts: string[], i: number): Mark[] {
 }
 
 /** A source of the previous round, with what people put in its row. */
-type OldSource = Required<Pick<EntrySource, "signOffs" | "content" | "added">> & { source: RecordedSource; rowContent: RowContent };
+type OldSource = Required<Pick<EntrySource, "signOffs" | "content" | "added">> & { source: RecordedSource; rowContent: RowContent; fromNumber?: number; localIndex?: number; localCount?: number };
 
 const hasToBePlaced = (source: EntrySource) => source.oldPart !== undefined && !source.isRemoved && hasSourcing(source);
 /** Whether nobody has checked the proof since its citation changed. Someone who has can also delete the line that asks for it. */

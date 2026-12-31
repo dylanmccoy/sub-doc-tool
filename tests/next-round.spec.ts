@@ -402,12 +402,17 @@ test("the invented pair: each footnote's names follow it, and only footnotes the
   const live = record.footnotes.filter(({ change }) => change!.label !== "Deleted");
   expect(live.map(({ number }) => number)).toEqual(key.round2.footnotes.map(({ number }) => number));
   live.forEach(({ change, sources }, i) => {
-    const old = change!.previousNumber;
-    if (old !== undefined) expect(key.round2.footnotes[i]!.previous).toContain(old);
-    for (const source of sources) expect(source.cc).toEqual(old === undefined ? [] : [`Person ${old}`]);
+    const oldNumbers = change!.previousNumbers ?? (change!.previousNumber !== undefined ? [change!.previousNumber] : []);
+    if (oldNumbers.length > 0) expect(oldNumbers).toEqual(expect.arrayContaining(oldNumbers.filter((old) => key.round2.footnotes[i]!.previous.includes(old))));
+    if (change!.previousNumbers) expect(oldNumbers).toEqual(key.round2.footnotes[i]!.previous);
+    else if (change!.previousNumber !== undefined) expect(key.round2.footnotes[i]!.previous).toContain(change!.previousNumber);
+    for (const source of sources) {
+      const owner = source.fromNote ?? change!.previousNumber;
+      expect(source.cc).toEqual(owner === undefined ? [] : [`Person ${owner}`]);
+    }
   });
   // Every round 1 footnote is in the new sub doc once.
-  const kept = record.footnotes.flatMap(({ change }) => change!.previousNumber ?? []);
+  const kept = record.footnotes.flatMap(({ change }) => change!.previousNumbers ?? change!.previousNumber ?? []);
   expect(kept.sort((a, b) => a - b)).toEqual(key.round1.footnotes.map(({ number }) => number));
   expect(entryCount).toBe(record.footnotes.length);
   expect(Object.values(labels).reduce((sum, count) => sum + count, 0)).toBe(entryCount);

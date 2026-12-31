@@ -123,7 +123,14 @@ function allFootnotes(entries: Entry[], bookmarks: Bookmarks, round: number): st
       const people = (job: Job) => ({ content: namesIn(signOffs, job).map((name) => text(name || "Unassigned")).join("") });
       const number = line(linkedNumber(entry, bookmarks));
       const old = change?.previousNumber;
-      const oldNumber = old === undefined ? NONE : change?.label === "Unsure" ? `Maybe ${old}` : String(old);
+      const oldNumber =
+        change?.previousNumbers && change.previousNumbers.length > 1
+          ? change.previousNumbers.join(", ")
+          : old === undefined
+            ? NONE
+            : change?.label === "Unsure"
+              ? `Maybe ${old}`
+              : String(old);
       return [
         // A deleted footnote has only an old number, so that one is the link to its entry.
         { content: isDeleted(entry) ? text(NONE) : number },

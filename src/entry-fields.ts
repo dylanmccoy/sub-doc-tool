@@ -120,10 +120,13 @@ export const BACK_TO_INDEX = "Back to index";
 const nameOf = (footnote: Pick<RecordedFootnote, "number" | "change">) => `${isDeleted(footnote) ? "Old FN" : "FN"} ${footnote.number}`;
 
 /** The name of a part of a BTL that changed after a round. */
-export const oldPartName = (part: number, partCount: number, round: number) => `${OLD_PART} ${part} of ${partCount}, round ${round}`;
+export const oldPartName = (part: number, partCount: number, round: number, fromNumber?: number) =>
+  `${OLD_PART} ${part} of ${partCount}, round ${round}${fromNumber !== undefined ? ` (from old FN ${fromNumber})` : ""}`;
 export const OLD_PART = "Old BTL part";
 /** The name of the field with the full citation that an "Id." in an old part meant. */
 export const MEANT = "It cited";
+/** The name of the field showing which old footnote a combined source came from. */
+export const FROM_OLD_FN = "From old footnote";
 
 /** The name of the ATL in each of its rows. */
 export const atlName = (footnote: Pick<RecordedFootnote, "number" | "change">) => `${nameOf(footnote)} ATL`;
@@ -132,9 +135,14 @@ export const atlName = (footnote: Pick<RecordedFootnote, "number" | "change">) =
 export function headingParts(footnote: Pick<RecordedFootnote, "number" | "change">): [title: string, label?: string, reason?: string] {
   const { number, change } = footnote;
   if (!change) return [nameOf(footnote)];
-  const { previousNumber = number, label, reason } = change;
+  const { previousNumber = number, previousNumbers, label, reason } = change;
   // For an Unsure pair the reason already names the possible old footnote.
-  const was = label !== "Unsure" && previousNumber !== number ? ` (was ${previousNumber})` : "";
+  const was =
+    previousNumbers && previousNumbers.length > 1
+      ? ` (was ${previousNumbers.join(", ")})`
+      : label !== "Unsure" && previousNumber !== number
+        ? ` (was ${previousNumber})`
+        : "";
   return [nameOf(footnote) + was, label, reason];
 }
 
@@ -147,12 +155,12 @@ export function sourceName(footnote: Pick<RecordedFootnote, "change" | "number" 
   return length > 1 ? `${name} (BTL part ${at + 1} of ${length})` : name;
 }
 
-/** The name of the entry in a heading, such as "FN 4 (was 3)", also when someone changed its spaces. */
-export const nameInHeading = (heading: string) => /^(?:Old )?FN \d+(?: \(was \d+\))?(?=\s|$)/.exec(heading)?.[0] ?? heading.split(HEADING_GAP)[0]!;
+/** The name of the entry in a heading, such as "FN 4 (was 3)" or "FN 21 (was 20, 21)", also when someone changed its spaces. */
+export const nameInHeading = (heading: string) => /^(?:Old )?FN \d+(?: \(was \d+(?:, \d+)*\))?(?=\s|$)/.exec(heading)?.[0] ?? heading.split(HEADING_GAP)[0]!;
 
 export interface ToolField {
   /** What kind of field it is, in every round and row. */
-  key: "ATL" | "BTL" | "Previous ATL" | "Previous BTL" | "Full sentence" | "Meant" | "BTL part";
+  key: "ATL" | "BTL" | "Previous ATL" | "Previous BTL" | "Full sentence" | "Meant" | "From" | "BTL part";
   name: string;
   content: FormattedText;
   /** The style of its paragraphs, if it isn't the normal one. */
@@ -160,7 +168,7 @@ export interface ToolField {
 }
 
 /** The fields above the sign-offs, which come from the draft. The last one is the part of the BTL that cites the source, or did. */
-export function toolFields(footnote: Omit<RecordedFootnote, "id" | "sources" | "added">, sources: (FormattedText & Pick<RecordedSource, "oldPart" | "meant">)[], index: number, { showFullSentence, customFields }: SubDocRecord["settings"]): ToolField[] {
+export function toolFields(footnote: Omit<RecordedFootnote, "id" | "sources" | "added">, sources: (FormattedText & Pick<RecordedSource, "oldPart" | "meant" | "fromNote">)[], index: number, { showFullSentence, customFields }: SubDocRecord["settings"]): ToolField[] {
   const { atl, fullSentence, btl, formats } = footnote;
   const { previousAtl, previousBtl } = footnote.change ?? {};
   // A custom field from an older file can already have this name.
@@ -169,7 +177,7 @@ export function toolFields(footnote: Omit<RecordedFootnote, "id" | "sources" | "
     while (customFields.some((custom) => custom.toLowerCase() === name.toLowerCase())) name += " (draft)";
     return { key, name, content, style };
   };
-  const { oldPart, meant } = sources[index]!;
+  const { oldPart, meant, fromNote } = sources[index]!;
   const partCount = currentSources(sources).length;
   const orWhyNot = (content: FormattedText) => (content.text ? content : { text: "(This footnote has no visible text.)", formats: [] });
   return [
@@ -182,6 +190,7 @@ export function toolFields(footnote: Omit<RecordedFootnote, "id" | "sources" | "
       ? [{ key: "Full sentence" as const, name: "Full sentence", content: { text: fullSentence, formats: formats.fullSentence } }]
       : []),
     ...(oldPart && meant ? [{ key: "Meant" as const, name: MEANT, content: { text: meant, formats: [] } }] : []),
+    ...(fromNote !== undefined && !oldPart ? [{ key: "From" as const, name: FROM_OLD_FN, content: { text: `Old FN ${fromNote}`, formats: [] } }] : []),
     // A part can hold several sources, when it isn't certain where one ends, or none. So its name doesn't count sources.
     { key: "BTL part", name: oldPart ?? `BTL part ${index + 1} of ${partCount}`, content: orWhyNot(trim(sources[index]!)), style: "BTLPart" },
   ];

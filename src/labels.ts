@@ -8,6 +8,8 @@ export interface Change {
   label: Label;
   /** Its number in the previous round. */
   previousNumber?: number;
+  /** All old numbers when footnotes were combined into this one. */
+  previousNumbers?: number[];
   /** What changed, in a few words. */
   reason?: string;
   /** Only the fields that differ from the previous draft. Never includes an earlier comparison. */

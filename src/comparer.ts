@@ -3,11 +3,11 @@ import type { Footnote } from "./draft-reader";
 import { sameFormat, sameFormats, slice, withoutColors, type FormattedText, type FormatSpan } from "./formatted-text";
 import { DELETED_TITLE, type Change } from "./labels";
 import { numberless, stillCites } from "./likeness";
-import { matchFootnotes, returningFootnotes } from "./matcher";
+import { citeParts, matchFootnotes, returningFootnotes, type Split } from "./matcher";
 import { meanSame, Meanings } from "./meaning";
 import { hasPlaceholder } from "./placeholders";
 import { matchSources, needsFullCitation, type SourceMatches } from "./source-matcher";
-import { citesItself, PREVIOUS_SOURCE, refersToEarlier } from "./sources";
+import { citesItself, PREVIOUS_SOURCE, refersToEarlier, splitAtSemicolons } from "./sources";
 
 /** The lead's choices for this comparison only, by position in the new draft. */
 export type UnsureChoices = ReadonlyMap<number, "same" | "new">;
@@ -16,8 +16,10 @@ export interface Comparison {
   /** One for each footnote of the new draft, in order. */
   footnotes: {
     change: Change;
-    /** Its place in the previous round, if it was there. */
+    /** Its place in the previous round, if it was there. For combined footnotes, the first one. */
     previous?: number;
+    /** All places in the previous round, in order, when two or more footnotes were combined into this one. */
+    combinedFrom?: number[];
     /** Its place among earlier deletions, if it returned. */
     returned?: number;
     /** Whether its BTL has the same words as before but may mean another source now, so that its sourcing may be for the old one. */
@@ -40,7 +42,12 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
   for (const n of returns.keys()) if (needsFullCitation(now[n]!)) returns.delete(n);
   // An edit can reproduce a deletion exactly. Leave the archived work separate and
   // offer the active candidate only as a guess.
-  const { matches, possible, candidates, citesAnother } = matchFootnotes(before, now);
+  const { matches, possible, candidates, citesAnother, splits, combinations } = matchFootnotes(before, now);
+  const splitOffOf = new Map<number, Split>();
+  for (const split of splits.values()) {
+    for (const n of split.now) if (n !== split.kept) splitOffOf.set(n, split);
+  }
+  const combinedBefore = new Set([...combinations.values()].flatMap((combo) => combo.before));
   const disputed = new Set<number>();
   for (const n of candidates) if (returns.delete(n)) disputed.add(n);
   for (const [b, n] of matches) {
@@ -59,6 +66,16 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
   const [previousOf, possiblePreviousOf] = [swap(matches), swap(possible)];
   const [meant, means] = [new Meanings(before), new Meanings(now)];
   const changes = new Differences(before, now, matches, previousOf, citesAnother, meant, means);
+  const listFns = (numbers: number[], prefix = "FN ") =>
+    numbers.length === 2
+      ? `${prefix}${numbers[0]} and ${prefix}${numbers[1]}`
+      : `${numbers.slice(0, -1).map((num) => `${prefix}${num}`).join(", ")}, and ${prefix}${numbers.at(-1)}`;
+  const clearSplitRemoved = (split: Split, oldSources: FormattedText[], matched: SourceMatches): SourceMatches => {
+    if (matched.removed.size === 0) return matched;
+    const moved = new Set(split.now.filter((i) => i !== split.kept).flatMap((i) => citeParts(now[i]!.btl)));
+    const removed = new Set([...matched.removed].filter((i) => !splitAtSemicolons(oldSources[i]!.text).some((part) => citeParts(part).some((p) => moved.has(p)))));
+    return removed.size === matched.removed.size ? matched : { ...matched, removed };
+  };
   const sourcesOf = (b: number, n: number): SourceMatches => {
     const [old, footnote] = [before[b]!, now[n]!];
     if (old.btl === footnote.btl && !citesAnother.has(n)) return { sources: divideLike(old.sources, footnote).map((source, previous) => ({ ...source, previous, isEdited: false })), removed: new Set(), meant: new Map() };
@@ -67,7 +84,9 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
       if (renumbered) return { sources: renumbered.map((source, previous) => ({ ...source, previous, isEdited: false })), removed: new Set(), meant: new Map() };
     }
     const sources = old.btl === footnote.btl ? divideLike(old.sources, footnote) : footnote.sources;
-    return matchSources({ footnotes: before, meanings: meant, place: b, sources: old.sources }, { footnotes: now, meanings: means, place: n, sources });
+    const matched = matchSources({ footnotes: before, meanings: meant, place: b, sources: old.sources }, { footnotes: now, meanings: means, place: n, sources });
+    const split = splits.get(b);
+    return split && split.kept === n ? clearSplitRemoved(split, old.sources, matched) : matched;
   };
   const [then, current] = [`round ${previousRound}`, `round ${previousRound + 1}`];
 
@@ -84,24 +103,54 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
         const reason = `Returned from “${DELETED_TITLE}” (old footnote ${old.number}). Check the earlier sourcing and get new CC and QC sign-offs`;
         return { returned, change: { label: "New", reason }, needsNewSignOffs: old.sources.map(() => true) };
       }
+      const combo = combinations.get(n);
+      if (combo) {
+        const oldNumbers = combo.before.map((b) => before[b]!.number);
+        const olds = combo.before.map((b) => ({ footnotes: before, meanings: meant, place: b, sources: before[b]!.sources }));
+        const sources = matchSources(olds, { footnotes: now, meanings: means, place: n, sources: ownSources });
+        const ownerOf = combo.before.flatMap((b) => before[b]!.sources.map(() => b));
+        const localSources = combo.before.flatMap((b) => before[b]!.sources);
+        const needsNewSignOffs = sources.sources.map((source) =>
+          source.previous === undefined ? true : changes.needsNewSignOffsForCombined(ownerOf[source.previous]!, n, source, localSources[source.previous]!, hasColorHistory),
+        );
+        const extraReasons = changes.combinedReasons(combo.before, n, hasColorHistory);
+        const reason = [`Combined from ${listFns(oldNumbers, "old FN ")}`, ...extraReasons].join(". ");
+        const change: Change = { label: "Changed", previousNumber: oldNumbers[0], previousNumbers: oldNumbers, reason };
+        return { previous: combo.before[0], combinedFrom: combo.before, change, sources, needsNewSignOffs };
+      }
       const previous = previousOf.get(n) ?? possiblePreviousOf.get(n);
       if (previous !== undefined) {
         const sources = sourcesOf(previous, n);
         const old = before[previous]!;
+        const split = splits.get(previous);
+        const splitNumbers = split ? split.now.map((i) => now[i]!.number) : undefined;
         const change: Change = possiblePreviousOf.has(n) ? {
           label: "Unsure",
           previousNumber: old.number,
           reason: (disputed.has(n)
             ? `May be an edit or a returning footnote. Check old FN ${old.number} here and earlier work under “${DELETED_TITLE}”.`
-            : `This may be old FN ${old.number} rewritten or a new footnote.`) +
+            : splitNumbers
+              ? `This may be old FN ${old.number} split into ${listFns(splitNumbers)}, or a new footnote.`
+              : `This may be old FN ${old.number} rewritten or a new footnote.`) +
             ` Keep any old sourcing that still applies and delete the rest. Round ${previousRound} still has it.`,
           previousAtl: { text: old.atl, formats: old.formats.atl },
           previousBtl: { text: old.btl, formats: old.formats.btl },
-        } : changes.describe(previous, n, hasColorHistory, sources);
+        } : changes.describe(previous, n, hasColorHistory, sources, splitNumbers);
         const needsNewSignOffs = changes.needsNewSignOffs(previous, n, change, sources, hasColorHistory);
         return { previous, change, sources, needsNewSignOffs, ...(citesAnother.has(n) && { citesAnother: true }) };
       }
       const needsNewSignOffs = ownSources.map(() => true);
+      const splitOff = splitOffOf.get(n);
+      if (splitOff) {
+        const oldNumber = before[splitOff.before]!.number;
+        const keptNumber = now[splitOff.kept]!.number;
+        const reason = choices?.get(splitOff.kept) === "new"
+          ? `May have been split off old FN ${oldNumber} (now under “${DELETED_TITLE}”). Check there for earlier sourcing`
+          : matches.has(splitOff.before)
+            ? `Split off old FN ${oldNumber} (now FN ${keptNumber}). Check FN ${keptNumber} for earlier sourcing`
+            : `May have been split off old FN ${oldNumber} (see FN ${keptNumber}). Check FN ${keptNumber} for earlier sourcing`;
+        return { change: { label: "New", reason }, needsNewSignOffs };
+      }
       if (disputed.has(n)) {
         const isNew = choices?.get(n) === "new";
         const reason = (isNew ? "Starting fresh." : "May be an edit or a returning footnote.") +
@@ -116,7 +165,7 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
       return { change: { label: "New", reason }, needsNewSignOffs };
     }),
     deleted: before.flatMap(({ number, btl }, previous) => {
-      if (matches.has(previous) || possible.has(previous)) return [];
+      if (matches.has(previous) || possible.has(previous) || combinedBefore.has(previous)) return [];
       const reason = {
         none: `Deleted or edited in ${current}, where no footnote has the same text`,
         matched: `Deleted in ${current}. Each footnote there with the same text matches another one`,
@@ -402,7 +451,40 @@ class Differences {
     });
   }
 
-  describe(b: number, n: number, hasColorHistory: boolean, matched?: SourceMatches): Change {
+  needsNewSignOffsForCombined(oldB: number, n: number, source: SourceMatches["sources"][number], oldSource: FormattedText, hasColorHistory: boolean): boolean {
+    if (source.previous === undefined || source.isEdited) return true;
+    const [before, now] = [this.before[oldB]!, this.now[n]!];
+    const sentenceBefore = new Set(mentionedFootnotes(before.fullSentence));
+    const sentenceNotes = mentionedFootnotes(now.fullSentence).filter((number) => sentenceBefore.has(number) && !this.isSameNote(number));
+    const sentenceNeighbor = mentionedNeighbors(now.fullSentence).some((steps) => !this.isSameNeighbor(oldB, n, steps));
+    if (
+      now.fullSentence !== before.fullSentence ||
+      now.atl !== before.atl ||
+      this.unknownColor(now, hasColorHistory) ||
+      sentenceNotes.length > 0 ||
+      sentenceNeighbor ||
+      hasPlaceholder(now.fullSentence) ||
+      hasPlaceholder(source.text)
+    ) return true;
+    const [oldText, newText] = [cleanSource(oldSource.text), cleanSource(source.text)];
+    const btlRefs = this.changedRefSpans(oldText, newText);
+    const btlNeighbor = mentionedNeighbors(source.text).some((steps) => !this.isSameNeighbor(oldB, n, steps));
+    return btlRefs.length > 0 || btlNeighbor || (PREVIOUS_SOURCE.test(source.text) && !this.isSameNeighbor(oldB, n, -1));
+  }
+
+  combinedReasons(oldBs: number[], n: number, hasColorHistory: boolean): string[] {
+    const now = this.now[n]!;
+    const sentenceChanged = oldBs.some((b) => now.fullSentence !== this.before[b]!.fullSentence);
+    const atlChanged = !sentenceChanged && oldBs.some((b) => now.atl !== this.before[b]!.atl);
+    return [
+      this.unknownColor(now, hasColorHistory) && "The earlier sub doc didn't record text colors. Check them in the earlier draft",
+      sentenceChanged && "The sentence changed",
+      atlChanged && "The ATL covers a different part of the sentence",
+      hasPlaceholder(`${now.btl}\n${now.fullSentence}`) && "It has a symbol, equation, picture or other content that the tool can't compare",
+    ].filter((reason): reason is string => reason !== false);
+  }
+
+  describe(b: number, n: number, hasColorHistory: boolean, matched?: SourceMatches, splitNumbers?: number[]): Change {
     const [before, now] = [this.before[b]!, this.now[n]!];
     const { btlRefs, sentenceNotes, neighbor, previousSource, meansDiffer } = this.mayCiteAnother[n]!;
     const unknownColor = this.unknownColor(now, hasColorHistory);
@@ -412,7 +494,13 @@ class Differences {
       ? [...new Set(btlRefs.flatMap(({ number }) => (matched.sources.some((source) => !this.isValidRenumberedSource(b, source) && mentionedFootnotes(source.text).includes(number)) ? [number] : [])))]
       : [...new Set(btlRefs.map(({ number }) => number))];
     const notes = [...new Set([...btlNotes, ...sentenceNotes])];
+    const splitText = splitNumbers
+      ? splitNumbers.length === 2
+        ? `Split into FN ${splitNumbers[0]} and FN ${splitNumbers[1]}`
+        : `Split into ${splitNumbers.slice(0, -1).map((num) => `FN ${num}`).join(", ")}, and FN ${splitNumbers.at(-1)}`
+      : false;
     const reasons = [
+      splitText,
       !isSameWording && "The BTL changed",
       unknownColor && "The earlier sub doc didn't record text colors. Check them in the earlier draft",
       now.fullSentence !== before.fullSentence && "The sentence changed",

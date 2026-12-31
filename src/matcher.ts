@@ -1,9 +1,9 @@
 import { mentionedFootnotes, mentionedNeighbors } from "./cross-references";
 import type { Footnote } from "./draft-reader";
-import { btlLikeness, citesSame, sentenceLikeness, stillCites, tellingLikeness, withoutPages, wordCount, wordsOnlyIn } from "./likeness";
+import { btlLikeness, citesSame, numberless, sentenceLikeness, stillCites, tellingLikeness, withoutPages, wordCount, wordsOnlyIn } from "./likeness";
 import { hasPlaceholder } from "./placeholders";
 import { meanSame, Meanings } from "./meaning";
-import { citesItself, FIRST_SIGNAL, PREVIOUS_SOURCE, refersToEarlier } from "./sources";
+import { citesItself, FIRST_SIGNAL, PREVIOUS_SOURCE, refersToEarlier, splitAtSemicolons } from "./sources";
 
 type Key = (footnote: Footnote) => string;
 const BTL: Key = ({ btl }) => btl;
@@ -28,6 +28,41 @@ const citationsIn = (btl: string) =>
     // A semicolon inside brackets isn't between two citations, as in "(on file; last visited May 2, 2024)".
     .filter((part) => /^[\p{Lu}\d][^()]*(?:\([^()]*\)[^()]*)*$/u.test(part) && wordCount(part) >= 4 && !SAYS_SOMETHING.test(part.replace(/\([^()]*\)/g, "")) && standsAlone(part));
 
+export const citeParts = (btl: string): string[] =>
+  splitAtSemicolons(btl)
+    .map((part) => numberless(part).trim().replace(/[.;\s]+$/, "").replace(/\s+/g, " ").toLowerCase())
+    .filter(Boolean);
+
+function sameMultiset(a: string[], b: string[]): boolean {
+  if (a.length !== b.length || a.length === 0) return false;
+  const counts = new Map<string, number>();
+  for (const part of a) counts.set(part, (counts.get(part) ?? 0) + 1);
+  for (const part of b) {
+    const left = counts.get(part) ?? 0;
+    if (left === 0) return false;
+    counts.set(part, left - 1);
+  }
+  return true;
+}
+
+export interface Split {
+  /** Place of the old footnote in `before`. */
+  before: number;
+  /** Places of the new footnotes in `now`, in article order. */
+  now: number[];
+  /** Which place in `now` gets the old sourcing (the closest match, or the best guess when unclear). */
+  kept: number;
+  /** Whether it is clear which new footnote is the closest match. When false, `kept` is marked Unsure. */
+  isClear: boolean;
+}
+
+export interface Combination {
+  /** Places of the old footnotes in `before`, in article order. */
+  before: number[];
+  /** Place of the new footnote in `now`. */
+  now: number;
+}
+
 export interface Matches {
   /** The place in the new round of each place in the previous one, for the footnotes that are certainly the same. */
   matches: Map<number, number>;
@@ -37,6 +72,10 @@ export interface Matches {
   candidates: Set<number>;
   /** The matches, by their place in the new round, whose BTL has the same words but may mean another source now, such as "Id." */
   citesAnother: Set<number>;
+  /** Old footnotes that were split into two or more new ones, keyed by place in `before`. */
+  splits: Map<number, Split>;
+  /** New footnotes formed by combining two or more old ones, keyed by place in `now`. */
+  combinations: Map<number, Combination>;
 }
 
 const wordsIn = ({ atl, fullSentence }: Footnote) => `${atl} ${fullSentence}`;
@@ -91,6 +130,13 @@ class Matcher {
   /** The place in the new round of each place in the previous one. */
   private readonly found = new Map<number, number>();
   private readonly taken = new Set<number>();
+  private readonly splits = new Map<number, Split>();
+  private readonly combinations = new Map<number, Combination>();
+  /** Old footnotes reserved for a combination or unclear split so findPossible skips them. */
+  private readonly reservedBefore = new Set<number>();
+  /** New footnotes reserved for a split so findPossible skips them. */
+  private readonly reservedNow = new Set<number>();
+  private readonly splitPossible = new Map<number, number>();
 
   private readonly likenesses = new Map<string, Likeness>();
 
@@ -98,18 +144,29 @@ class Matcher {
 
   run(): Matches {
     // The surest comes first. Each match can make others sure, so it starts over after any that finds something.
-    const rules = [
+    const exactRules = [
       () => this.matchUnique(EVERYTHING, (b) => hasWords(this.before[b]!.fullSentence) || standsAlone(this.before[b]!.btl)),
       () => this.matchByPosition(),
       () => this.matchUnique(BTL_AND_SENTENCE, (b, n) => hasWords(this.before[b]!.fullSentence) && !this.hasExactRival(b, n)),
       () => this.matchUnique(BTL, (b, n) => standsAlone(this.before[b]!.btl) && !this.isRepeated(this.before[b]!) && this.hasSupport(b, n) && !this.hasRival(b, n)),
-      () => this.matchEdited(),
     ];
+    const rules = [...exactRules, () => this.matchEdited()];
+    while (exactRules.some((rule) => rule()));
+    // Detect exact contiguous combinations and splits before fuzzy 1-to-1 edit matching
+    // grabs the larger part (e.g. a 5-source footnote split into 4 + 1, or 2 + 1 combined into 3).
+    this.matchCombinations();
+    this.matchSplits();
     while (rules.some((rule) => rule()));
     const [meant, means] = [new Meanings(this.before), new Meanings(this.now)];
     const { possible, candidates } = this.findPossible();
+    for (const [b, n] of this.splitPossible) {
+      possible.set(b, n);
+      candidates.add(n);
+    }
+    for (const split of this.splits.values()) for (const n of split.now) candidates.add(n);
+    for (const n of this.combinations.keys()) candidates.add(n);
     const citesAnother = [...this.found, ...possible].flatMap(([b, n]) => (this.before[b]!.btl === this.now[n]!.btl && !meanSame(meant.of(b), means.of(n)) ? [n] : []));
-    return { matches: this.found, possible, candidates, citesAnother: new Set(citesAnother) };
+    return { matches: this.found, possible, candidates, citesAnother: new Set(citesAnother), splits: this.splits, combinations: this.combinations };
   }
 
   private match(before: number, now: number): void {
@@ -117,8 +174,106 @@ class Matcher {
     this.taken.add(now);
   }
 
-  private freeBefore = () => this.before.flatMap((_, b) => (this.found.has(b) ? [] : [b]));
-  private freeNow = () => this.now.flatMap((_, n) => (this.taken.has(n) ? [] : [n]));
+  private freeBefore = () => this.before.flatMap((_, b) => (this.found.has(b) || this.reservedBefore.has(b) ? [] : [b]));
+  private freeNow = () => this.now.flatMap((_, n) => (this.taken.has(n) || this.reservedNow.has(n) ? [] : [n]));
+
+  private canGroupNotes(notes: Footnote[], fullSentence: string): boolean {
+    if (!hasWords(fullSentence) || hasPlaceholder(fullSentence)) return false;
+    return notes.every((note) => {
+      if (note.fullSentence !== fullSentence || hasPlaceholder(note.btl)) return false;
+      const parts = citeParts(note.btl);
+      return parts.length > 0 && parts.some(standsAlone);
+    });
+  }
+
+  private matchCombinations(): void {
+    const freeB = new Set(this.freeBefore());
+    const freeN = this.freeNow();
+    const found: { bs: number[]; n: number; key: string }[] = [];
+    for (const n of freeN) {
+      const target = this.now[n]!;
+      if (!hasWords(target.fullSentence) || hasPlaceholder(target.fullSentence) || hasPlaceholder(target.btl)) continue;
+      const targetParts = citeParts(target.btl);
+      if (targetParts.length < 2) continue;
+      const key = JSON.stringify([target.fullSentence, [...targetParts].sort()]);
+      for (let start = 0; start < this.before.length; start++) {
+        if (!freeB.has(start) || this.before[start]!.fullSentence !== target.fullSentence) continue;
+        const parts: string[] = [];
+        const bs: number[] = [];
+        for (let end = start; end < this.before.length && freeB.has(end); end++) {
+          const note = this.before[end]!;
+          if (note.fullSentence !== target.fullSentence) break;
+          const own = citeParts(note.btl);
+          if (own.length === 0) break;
+          bs.push(end);
+          parts.push(...own);
+          if (parts.length > targetParts.length) break;
+          if (bs.length >= 2 && parts.length === targetParts.length && sameMultiset(parts, targetParts) && this.canGroupNotes(bs.map((b) => this.before[b]!), target.fullSentence)) {
+            found.push({ bs: [...bs], n, key });
+          }
+        }
+      }
+    }
+    const nowKeys = freeN.map((n) => JSON.stringify([this.now[n]!.fullSentence, [...citeParts(this.now[n]!.btl)].sort()]));
+    const unique = found.filter(({ bs, n, key }) =>
+      nowKeys.filter((other) => other === key).length === 1 &&
+      found.every((other) => (other.n === n && other.bs.join() === bs.join()) || (other.n !== n && !other.bs.some((b) => bs.includes(b)))));
+    for (const { bs, n } of unique) {
+      this.match(bs[0]!, n);
+      for (const b of bs.slice(1)) this.reservedBefore.add(b);
+      this.combinations.set(n, { before: bs, now: n });
+    }
+  }
+
+  private matchSplits(): void {
+    const freeB = this.freeBefore();
+    const freeN = new Set(this.freeNow());
+    const found: { b: number; ns: number[]; key: string }[] = [];
+    for (const b of freeB) {
+      const source = this.before[b]!;
+      if (!hasWords(source.fullSentence) || hasPlaceholder(source.fullSentence) || hasPlaceholder(source.btl)) continue;
+      const sourceParts = citeParts(source.btl);
+      if (sourceParts.length < 2) continue;
+      const key = JSON.stringify([source.fullSentence, [...sourceParts].sort()]);
+      for (let start = 0; start < this.now.length; start++) {
+        if (!freeN.has(start) || this.now[start]!.fullSentence !== source.fullSentence) continue;
+        const parts: string[] = [];
+        const ns: number[] = [];
+        for (let end = start; end < this.now.length && freeN.has(end); end++) {
+          const note = this.now[end]!;
+          if (note.fullSentence !== source.fullSentence) break;
+          const own = citeParts(note.btl);
+          if (own.length === 0) break;
+          ns.push(end);
+          parts.push(...own);
+          if (parts.length > sourceParts.length) break;
+          if (ns.length >= 2 && parts.length === sourceParts.length && sameMultiset(parts, sourceParts) && this.canGroupNotes(ns.map((n) => this.now[n]!), source.fullSentence)) {
+            found.push({ b, ns: [...ns], key });
+          }
+        }
+      }
+    }
+    const beforeKeys = freeB.map((b) => JSON.stringify([this.before[b]!.fullSentence, [...citeParts(this.before[b]!.btl)].sort()]));
+    const unique = found.filter(({ b, ns, key }) =>
+      beforeKeys.filter((other) => other === key).length === 1 &&
+      found.every((other) => (other.b === b && other.ns.join() === ns.join()) || (other.b !== b && !other.ns.some((n) => ns.includes(n)))));
+    for (const { b, ns } of unique) {
+      const ranked = ns
+        .map((n) => ({ n, parts: citeParts(this.now[n]!.btl).length, words: wordCount(this.now[n]!.btl), sum: this.likeness(b, n).sum }))
+        .sort((a, other) => other.parts - a.parts || other.words - a.words || other.sum - a.sum || a.n - other.n);
+      const isClear = ranked[0]!.parts > ranked[1]!.parts;
+      const kept = ranked[0]!.n;
+      this.splits.set(b, { before: b, now: ns, kept, isClear });
+      for (const n of ns) if (n !== kept) this.reservedNow.add(n);
+      if (isClear) {
+        this.match(b, kept);
+      } else {
+        this.reservedBefore.add(b);
+        this.reservedNow.add(kept);
+        this.splitPossible.set(b, kept);
+      }
+    }
+  }
 
   /** Whether either round has several footnotes with this text, matched or not. */
   private isRepeated = ({ btl }: Footnote) => [this.before, this.now].some((round) => round.filter((one) => one.btl === btl).length > 1);

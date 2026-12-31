@@ -784,26 +784,32 @@ const invented = {
 function checkAgainst({ before, now, key }: typeof invented) {
   const { footnotes, deleted } = compare(before, now, 1);
   const missed: number[] = [];
-  footnotes.forEach(({ previous, change }, i) => {
+  footnotes.forEach(({ previous, combinedFrom, change }, i) => {
     const answer = key.round2.footnotes[i]!;
     const at = `footnote ${answer.number}, ${change.label}: ${answer.change}`;
     const split = answer.splitFrom !== undefined || key.round2.footnotes.some(({ splitFrom }) => splitFrom === answer.previous[0] && splitFrom !== undefined);
     if (change.label === "Unsure" && !split && answer.previous.length < 2) expect(answer.orUnsure?.previous ?? [], at).toContain(change.previousNumber);
-    if (previous !== undefined) expect(change.label === "Unsure" && answer.orUnsure ? answer.orUnsure.previous : answer.previous, at).toContain(before[previous]!.number);
+    if (combinedFrom) {
+      expect(combinedFrom.map((b) => before[b]!.number), at).toEqual(answer.previous);
+    } else if (previous !== undefined) {
+      expect(change.label === "Unsure" && answer.orUnsure ? answer.orUnsure.previous : answer.previous, at).toContain(before[previous]!.number);
+    }
     // Changed is the more cautious label. The others say that nothing has to be checked again.
     if (["Unchanged", "Renumbered", "Minor"].includes(change.label)) expect(change.label, at).toBe(answer.label);
-    // One that was split or combined belongs to a later ticket.
+    if (answer.previous.length > 1 && !combinedFrom) missed.push(answer.number);
     const isOneToOne = answer.previous.length === 1 && !split;
     if (isOneToOne && !answer.orUnsure && previous === undefined) missed.push(answer.number);
+    if (split && answer.splitFrom === undefined && !answer.orUnsure && previous === undefined) missed.push(answer.number);
+    if (answer.splitFrom !== undefined && !answer.orUnsure) expect(change.reason, at).toContain(`old FN ${answer.splitFrom}`);
   });
   const found = deleted.map(({ previous }) => before[previous]!.number);
   expect(found).toEqual(expect.arrayContaining(key.deleted.map(({ number }) => number)));
-  const matched = footnotes.flatMap(({ previous }) => (previous === undefined ? [] : [before[previous]!.number]));
+  const matched = footnotes.flatMap(({ previous, combinedFrom }) => (combinedFrom ? combinedFrom : previous === undefined ? [] : [previous])).map((b) => before[b]!.number);
   expect([...matched, ...found].sort((a, b) => a - b)).toEqual(before.map(({ number }) => number));
   return missed;
 }
 
-test("no match or label is wrong in the invented pair, and every footnote that wasn't split or combined is found", () => {
+test("no match or label is wrong in the invented pair, and every footnote including splits and combinations is found", () => {
   expect(checkAgainst(invented)).toEqual([]);
 });
 
@@ -816,7 +822,7 @@ function checkSources({ before, now, key }: typeof invented) {
 }
 
 test("no source of the invented pair gets the proof of another one", () => {
-  expect(checkSources(invented)).toEqual({ all: 20, matched: 7, removed: 0, toPlace: 13, couldBePlaced: 7 });
+  expect(checkSources(invented)).toEqual({ all: 20, matched: 9, removed: 0, toPlace: 11, couldBePlaced: 5 });
 });
 
 test.describe("the full-length pair, made from the local article", () => {
