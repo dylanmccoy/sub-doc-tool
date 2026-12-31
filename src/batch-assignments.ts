@@ -219,14 +219,21 @@ export function listSignOffsToAssign(entries: Entry[], round: number): { items: 
     const footnote = headingParts(entry)[0];
     const label: Label = entry.change?.label ?? "New";
     const current = currentSources(entry.sources);
-    for (const [index, source] of current.entries()) {
-      items.push(...itemsFor(source.id, `${position}:${index}`, footnote, label, source.text.trim(), signOffsOf(entry, source, round)));
+    // A manual split can shift later row numbers without changing their text positions.
+    let start = 0;
+    for (const source of current) {
+      const end = start + source.text.length;
+      items.push(...itemsFor(source.id, `${position}:${start}:${end}`, footnote, label, source.text.trim(), signOffsOf(entry, source, round)));
+      start = end;
     }
-    const added = addedRowsOf({ added: entry.added, sources: current });
-    added.forEach((row, index) => {
-      const key = `added:${entry.id}:${index}`;
-      items.push(...itemsFor(key, key, footnote, label, addedSource(row, allSources), row.signOffs));
-    });
+    let addedIndex = 0;
+    for (const parent of [entry, ...current]) {
+      parent.added?.forEach((row, index) => {
+        const key = `added:${entry.id}:${addedIndex++}`;
+        const previewKey = `added:${parent.id}:${index}`;
+        items.push(...itemsFor(key, previewKey, footnote, label, addedSource(row, allSources), row.signOffs));
+      });
+    }
   }
   return { items, people: collectPeople(entries, round) };
 }

@@ -9,6 +9,7 @@ import { version } from "../package.json";
 import { createSubDoc } from "../src/create-sub-doc";
 import { readSubDoc } from "../src/sub-doc-reader";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
+import { editRow } from "./support/edit-rows";
 import { editEntries } from "./support/edit-word";
 import { NOBODY, readBack, readIndexTable, whoDoes } from "./support/read-back";
 import { findDamage, readPictures, readWords } from "./support/sourcing";
@@ -159,10 +160,33 @@ test("changing a match keeps an assignment on the second of two identical citati
       .map((words, i) => p(t(words), fn(i + 1))).join(""),
     footnotes: old ? { 1: doe, 2: moss } : { 1: moss, 2: doe, 3: "See Hale, Ice 88 (1807). See Hale, Ice 88 (1807)." },
   });
+  await assignSecondCitation(page, createSubDoc({ draft: draft(true) }).subDoc, draft(false), "New footnote");
+});
+
+test("confirming a match keeps assignments when a manual split changes the preceding rows", async ({ page }) => {
+  const prefix = "For a comparison see supra note 1";
+  const btl = `${prefix}; ${prefix}. See Hale, Ice 88 (1807). See Hale, Ice 88 (1807).`;
+  const lamps = "Jane Doe, Lamps 5 (1801).";
+  const wicks = "Carl Moss, Wicks 7 (1805).";
+  const draft = (old: boolean) => buildDraft({
+    body: (old ? ["Lamps light the streets.", "Wicks smoke indoors.", "Most oils burn in shops."]
+      : ["Wicks smoke indoors.", "Lamps light the streets.", "Many oils burn in stores."])
+      .map((words, i) => p(t(words), fn(i + 1))).join(""),
+    footnotes: old ? { 1: lamps, 2: wicks, 3: btl } : { 1: wicks, 2: lamps, 3: btl.replaceAll("note 1", "note 2") },
+  });
+  const previous = editRow(createSubDoc({ draft: draft(true) }).subDoc, 2, (row) => {
+    const half = (words: string) => row.replace(/(BTL part 1 of 3.*?xml:space="preserve"> {2}<\/w:t><\/w:r>).*?<\/w:p>/s,
+      (_, start) => start + t(words) + "</w:p>");
+    return half(prefix + ";") + half(prefix + ".").replace(/<w:bookmark(?:Start|End)[^>]*>/g, "");
+  });
+  await assignSecondCitation(page, previous, draft(false), "Same footnote");
+});
+
+async function assignSecondCitation(page: Page, previous: Uint8Array, draft: Uint8Array, choice: string) {
   const file = (buffer: Uint8Array) => ({ name: "draft.docx", mimeType: "", buffer: Buffer.from(buffer) });
   await page.getByLabel("The next round").check();
-  await page.getByLabel("Current sub doc (.docx)").setInputFiles(file(createSubDoc({ draft: draft(true) }).subDoc));
-  await page.getByLabel("Article draft").setInputFiles(file(draft(false)));
+  await page.getByLabel("Current sub doc (.docx)").setInputFiles(file(previous));
+  await page.getByLabel("Article draft").setInputFiles(file(draft));
   const batch = page.getByRole("region", { name: "Assign CC and QC" });
   const rows = batch.locator("tbody tr").filter({ hasText: "Hale, Ice" });
   await expect(rows).toHaveCount(2);
@@ -170,14 +194,14 @@ test("changing a match keeps an assignment on the second of two identical citati
   await batch.getByLabel("Person").fill("Cy Fenn");
   await batch.getByRole("button", { name: "Assign to selected" }).click();
   await page.getByText("Review 1 Unsure entry").click();
-  await page.getByLabel("New footnote").check();
+  await page.getByLabel(choice).check();
   await expect(rows.first()).not.toContainText("Cy Fenn");
   await expect(rows.nth(1)).toContainText("Cy Fenn");
   const download = page.waitForEvent("download");
   await createButton(page).click();
   const entries = readBack(readFileSync(await (await download).path()));
-  expect(entries[2]!.sources.map(({ signOffs }) => signOffs.map(({ who }) => who))).toEqual([[NOBODY, NOBODY], ["Cy Fenn", "Cy Fenn"]]);
-});
+  expect(entries[2]!.sources.slice(-2).map(({ signOffs }) => signOffs.map(({ who }) => who))).toEqual([[NOBODY, NOBODY], ["Cy Fenn", "Cy Fenn"]]);
+}
 
 test("the next round is made from the current sub doc and a new draft, after a reminder that everyone should stop editing", async ({ page }) => {
   const reminder = page.getByText("Before you start, ask everyone to stop editing the current sub doc.");
