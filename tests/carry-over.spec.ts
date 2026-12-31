@@ -291,9 +291,15 @@ for (const file of files) {
       const sorted = (subDoc: Uint8Array) => readPictures(subDoc).map((one) => JSON.stringify(one)).sort();
       expect(sorted(after), `the pictures in round ${round}`).toEqual(sorted(before));
       const words = readWords(after).join("\n");
+      // Only the first copy of a guessed number is in the index. Someone's note could say the same thing.
+      const previous = readWords(before);
+      for (const row of readIndexTable(before, "All footnotes")) {
+        const old = row[1]![0]!;
+        if (old.startsWith("Maybe ") && previous.includes(old)) previous.splice(previous.indexOf(old), 1);
+      }
       // The index has a new label and reason for each footnote in every round.
       const labels = new Set(readSubDoc(before).record.footnotes.flatMap(({ change }) => [change?.label, change?.reason]));
-      const missing = readWords(before).map((line) => line.replace(/^– |^pick a date /, "")).filter((line) => !TOOLS_OWN.test(line) && !labels.has(line as never) && !words.includes(line));
+      const missing = previous.map((line) => line.replace(/^– |^pick a date /, "")).filter((line) => !TOOLS_OWN.test(line) && !labels.has(line as never) && !words.includes(line));
       expect(missing, `the words that round ${round} lost`).toEqual([]);
       expect(findDamage(after), `the damage in round ${round}`).toEqual([]);
       before = after;
