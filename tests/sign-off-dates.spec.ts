@@ -58,3 +58,38 @@ for (const strike of ["strike", "dstrike"]) {
     });
   }
 }
+
+for (const [label, promptRuns, strikeMode] of [
+  ["direct strike beside a prompt run", '<w:r><w:rPr><w:rStyle w:val="PlaceholderText"/></w:rPr><w:t xml:space="preserve">pick a date</w:t></w:r>', "run"],
+  ["character style strike beside Word's cleared prompt", '<w:r><w:t xml:space="preserve">Click or tap to enter a date. </w:t></w:r>', "style"],
+  ["character style strike beside a split prompt", '<w:r><w:t xml:space="preserve">pick </w:t></w:r><w:r><w:t xml:space="preserve">a date </w:t></w:r>', "style"],
+] as const) {
+  test(`a date crossed out with ${label} leaves the cite check open`, () => {
+    const date = "Oct 6, 2026";
+    const formatting = strikeMode === "style" ? '<w:rStyle w:val="Crossed"/>' : "<w:strike/>";
+    const dated = withDate(`${promptRuns}${t(date).replace("<w:r>", `<w:r><w:rPr>${formatting}</w:rPr>`)}`);
+    const previousSubDoc =
+      strikeMode === "style"
+        ? editPart(dated, "word/styles.xml", (xml) =>
+            xml.replace("</w:styles>", '<w:style w:type="character" w:styleId="Crossed"><w:rPr><w:strike/></w:rPr></w:style></w:styles>'),
+          )
+        : dated;
+    const input = { draft, previousSubDoc };
+    expect(checkSettings(input).previousWarnings).toContainEqual(expect.stringContaining("the date is crossed out"));
+    const { subDoc } = createSubDoc(input);
+    expect(readBack(subDoc)[0]!.sources[0]!.signOffs[0]).toMatchObject({ round: "1", who: person, job: "CC", date: `${date} (struck out)` });
+    expect(ccNeedsAttention(subDoc)).toBe(true);
+  });
+}
+
+test("a partially crossed-out date beside a prompt still reads as not fully struck out", () => {
+  const prompt = '<w:r><w:rPr><w:rStyle w:val="PlaceholderText"/></w:rPr><w:t xml:space="preserve">pick a date</w:t></w:r>';
+  const struckPart = t("Oct 6").replace("<w:r>", "<w:r><w:rPr><w:strike/></w:rPr>");
+  const plainPart = t(", 2026");
+  const input = { draft, previousSubDoc: withDate(`${prompt}${struckPart}${plainPart}`) };
+  expect(checkSettings(input).previousWarnings).toEqual([]);
+  const { subDoc } = createSubDoc(input);
+  expect(readBack(subDoc)[0]!.sources[0]!.signOffs[0]).toMatchObject({ round: "1", who: person, job: "CC", date: "Oct 6, 2026" });
+  expect(ccNeedsAttention(subDoc)).toBe(false);
+});
+

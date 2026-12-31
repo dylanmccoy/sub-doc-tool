@@ -888,15 +888,59 @@ function isMarked(table: Element, row: Element): boolean {
   return false;
 }
 
-/** Whether someone put a line through all the words, such as to take back a sign-off. */
+/** Whether someone put a line through all the words, such as to take back a sign-off. Leftover prompt words ignored by cellText don't count. */
 function isStruckOut(cell: Element, styles: Styles): boolean {
-  const runs = ownParts(cell).filter((el) => isW(el, "r") && wordsOf(el).trim());
-  return runs.length > 0 && runs.every((run) => {
+  let text = "";
+  const struck: boolean[] = [];
+  let lastParagraph: Element | undefined;
+  for (const run of ownParts(cell).filter((el) => isW(el, "r"))) {
+    const words = wordsOf(run);
+    if (!words) continue;
     const paragraph = closest(run, "p");
-    if (!paragraph) return false;
-    const { format } = styles.read(run, paragraph);
-    return format.strikethrough || format.doubleStrikethrough;
-  });
+    if (lastParagraph && paragraph !== lastParagraph) {
+      text += " ";
+      struck.push(false);
+    }
+    lastParagraph = paragraph;
+    const format = paragraph ? styles.read(run, paragraph).format : {};
+    const isStruck = Boolean(format.strikethrough || format.doubleStrikethrough);
+    text += words;
+    for (let i = 0; i < words.length; i++) struck.push(isStruck);
+  }
+  let clean = "";
+  let cleanFlags: boolean[] = [];
+  let inSpace = false;
+  for (let i = 0; i < text.length; i++) {
+    if (/\s/.test(text[i]!)) {
+      if (clean.length > 0 && !inSpace) {
+        clean += " ";
+        cleanFlags.push(struck[i]!);
+      }
+      inSpace = true;
+    } else {
+      clean += text[i]!;
+      cleanFlags.push(struck[i]!);
+      inSpace = false;
+    }
+  }
+  while (clean.endsWith(" ")) {
+    clean = clean.slice(0, -1);
+    cleanFlags.pop();
+  }
+  for (const prompt of ALL_PROMPTS) {
+    const at = clean.indexOf(prompt);
+    if (at >= 0) {
+      clean = clean.slice(0, at) + clean.slice(at + prompt.length);
+      cleanFlags = [...cleanFlags.slice(0, at), ...cleanFlags.slice(at + prompt.length)];
+    }
+  }
+  let hasText = false;
+  for (let i = 0; i < clean.length; i++) {
+    if (!clean[i]!.trim()) continue;
+    if (!cleanFlags[i]) return false;
+    hasText = true;
+  }
+  return hasText;
 }
 
 export interface ToolLine {
