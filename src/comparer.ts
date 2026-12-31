@@ -1,10 +1,10 @@
-import { mentionedFootnotes, mentionedNeighbors } from "./cross-references";
+import { crossReferenceRanges, findCrossReferences, mentionedFootnotes, mentionedNeighbors, unlinkedMentionedFootnotes } from "./cross-references";
 import type { Footnote } from "./draft-reader";
-import { sameFormats, slice, withoutColors, type FormattedText } from "./formatted-text";
+import { sameFormat, sameFormats, slice, withoutColors, type FormattedText, type FormatSpan } from "./formatted-text";
 import { DELETED_TITLE, type Change } from "./labels";
-import { stillCites } from "./likeness";
+import { numberless, stillCites } from "./likeness";
 import { matchFootnotes } from "./matcher";
-import { Meanings } from "./meaning";
+import { meanSame, Meanings } from "./meaning";
 import { hasPlaceholder } from "./placeholders";
 import { matchSources, type SourceMatches } from "./source-matcher";
 import { citesItself, PREVIOUS_SOURCE, refersToEarlier } from "./sources";
@@ -36,11 +36,15 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
   const { matches, possible, citesAnother } = matchFootnotes(before, now);
   const swap = (pairs: Map<number, number>) => new Map([...pairs].map(([b, n]) => [n, b]));
   const [previousOf, possiblePreviousOf] = [swap(matches), swap(possible)];
-  const changes = new Differences(before, now, matches, previousOf, citesAnother);
   const [meant, means] = [new Meanings(before), new Meanings(now)];
+  const changes = new Differences(before, now, matches, previousOf, citesAnother, meant, means);
   const sourcesOf = (b: number, n: number): SourceMatches => {
     const [old, footnote] = [before[b]!, now[n]!];
     if (old.btl === footnote.btl && !citesAnother.has(n)) return { sources: divideLike(old.sources, footnote).map((source, previous) => ({ ...source, previous, isEdited: false })), removed: new Set(), meant: new Map() };
+    if (changes.isOnlyRenumberedRefs(b, n)) {
+      const renumbered = divideLikeNumberless(old.sources, old.btl, footnote);
+      if (renumbered) return { sources: renumbered.map((source, previous) => ({ ...source, previous, isEdited: false })), removed: new Set(), meant: new Map() };
+    }
     const sources = old.btl === footnote.btl ? divideLike(old.sources, footnote) : footnote.sources;
     return matchSources({ footnotes: before, meanings: meant, place: b, sources: old.sources }, { footnotes: now, meanings: means, place: n, sources });
   };
@@ -55,8 +59,8 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
     footnotes: now.map(({ btl, sources: ownSources }, n) => {
       const previous = previousOf.get(n);
       if (previous !== undefined) {
-        const change = changes.describe(previous, n, hasColorHistory);
         const sources = sourcesOf(previous, n);
+        const change = changes.describe(previous, n, hasColorHistory, sources);
         const needsNewSignOffs = changes.needsNewSignOffs(previous, n, change, sources, hasColorHistory);
         return { previous, change, sources, needsNewSignOffs, ...(citesAnother.has(n) && { citesAnother: true }) };
       }
@@ -96,6 +100,78 @@ export function divideLike(sources: FormattedText[], { btl, formats }: Pick<Foot
   return sources.map(({ text }) => slice({ text: btl, formats: formats.btl }, at, (at += text.length)));
 }
 
+/** Cuts a BTL whose only changes are cross-reference numbers along the previous round's source boundaries. */
+function divideLikeNumberless(sources: FormattedText[], oldBtl: string, { btl, formats }: Pick<Footnote, "btl" | "formats">): FormattedText[] | undefined {
+  const [oldRefs, newRefs] = [findCrossReferences(oldBtl), findCrossReferences(btl)];
+  if (oldRefs.length !== newRefs.length) return undefined;
+  const mapOffset = (offset: number): number | undefined => {
+    let delta = 0;
+    for (let i = 0; i < oldRefs.length; i++) {
+      const [before, now] = [oldRefs[i]!, newRefs[i]!];
+      if (before.start < offset && offset < before.end) return undefined;
+      if (before.end <= offset) delta += (now.end - now.start) - (before.end - before.start);
+    }
+    return offset + delta;
+  };
+  let at = 0;
+  const result: FormattedText[] = [];
+  for (const { text } of sources) {
+    const start = mapOffset(at);
+    const end = mapOffset((at += text.length));
+    if (start === undefined || end === undefined) return undefined;
+    result.push(slice({ text: btl, formats: formats.btl }, start, end));
+  }
+  return result;
+}
+
+/** Replaces each cross-reference number's characters with a single "#" for comparing formatting across digit-length changes. */
+function normalizeRefFormats(text: string, spans: FormatSpan[]): FormatSpan[] | undefined {
+  const refs = findCrossReferences(text);
+  const at = new Array(text.length).fill({});
+  for (const { start, end, format } of spans) at.fill(format, start, end);
+  const normalized: FormatSpan[] = [];
+  let cursor = 0;
+  let outLength = 0;
+  const pushChar = (format: FormatSpan["format"]) => {
+    if (Object.keys(format).length > 0) {
+      const last = normalized.at(-1);
+      if (last?.end === outLength && sameFormat(last.format, format)) last.end++;
+      else normalized.push({ start: outLength, end: outLength + 1, format });
+    }
+    outLength++;
+  };
+  for (const { start, end } of refs) {
+    for (let i = cursor; i < start; i++) pushChar(at[i]!);
+    const span = text.slice(start, end);
+    const firstDigit = span.search(/\d/);
+    let i = start;
+    while (i < end) {
+      if (i >= start + firstDigit && /\d/.test(text[i]!)) {
+        const format = at[i]!;
+        while (i < end && /\d/.test(text[i]!)) {
+          if (!sameFormat(at[i]!, format)) return undefined;
+          i++;
+        }
+        pushChar(format);
+      } else {
+        pushChar(at[i++]!);
+      }
+    }
+    cursor = end;
+  }
+  for (let i = cursor; i < text.length; i++) pushChar(at[i]!);
+  return normalized;
+}
+
+const cleanSource = (text: string) => text.trim().replace(/[.;\s]+$/, "");
+
+interface ChangedRef {
+  number: number;
+  start: number;
+  end: number;
+  unlinked?: true;
+}
+
 /** Works out what changed about footnotes that are in both rounds. */
 class Differences {
   /** For each footnote, what may be a different source now, although the words for it are the same. */
@@ -106,7 +182,9 @@ class Differences {
     sentenceNotes: number[];
     sentenceNeighbor: boolean;
     btlNotes: number[];
+    btlRefs: ChangedRef[];
     btlNeighbor: boolean;
+    meansDiffer: boolean;
   }[] = [];
 
   constructor(
@@ -114,19 +192,20 @@ class Differences {
     private readonly now: Footnote[],
     private readonly matches: Map<number, number>,
     previousOf: Map<number, number>,
-    private readonly citesAnother: Set<number>,
+    citesAnother: Set<number>,
+    meant: Meanings,
+    means: Meanings,
   ) {
     /** Whether an "Id." right after the footnote before this one may refer to a different source now. */
     let mayDiffer = false;
     now.forEach((footnote, n) => {
       const b = previousOf.get(n);
-      const textOf = ({ btl, fullSentence }: Footnote) => `${btl}\n${fullSentence}`;
-      const isEdited = b !== undefined && before[b]!.btl !== footnote.btl;
-      // A number that is new in the text is part of what was edited.
-      const notesBefore = b === undefined ? undefined : new Set(mentionedFootnotes(textOf(before[b]!)));
-      const changedNotes = (part: string) => mentionedFootnotes(part).filter((number) => (notesBefore?.has(number) ?? true) && !this.isSameNote(number));
-      const btlNotes = changedNotes(footnote.btl);
-      const sentenceNotes = changedNotes(footnote.fullSentence);
+      const isSameWording = b !== undefined && numberless(before[b]!.btl) === numberless(footnote.btl);
+      const isEdited = b !== undefined && !isSameWording;
+      const btlRefs = b === undefined ? this.changedRefSpans(undefined, footnote.btl) : this.changedRefSpans(before[b]!.btl, footnote.btl);
+      const btlNotes = [...new Set(btlRefs.map(({ number }) => number))];
+      const sentenceBefore = b === undefined ? undefined : new Set(mentionedFootnotes(before[b]!.fullSentence));
+      const sentenceNotes = mentionedFootnotes(footnote.fullSentence).filter((number) => (sentenceBefore?.has(number) ?? true) && !this.isSameNote(number));
       const notes = [...new Set([...btlNotes, ...sentenceNotes])];
       const btlNeighbor = mentionedNeighbors(footnote.btl).some((steps) => b === undefined || !this.isSameNeighbor(b, n, steps));
       const sentenceNeighbor = mentionedNeighbors(footnote.fullSentence).some((steps) => b === undefined || !this.isSameNeighbor(b, n, steps));
@@ -134,10 +213,70 @@ class Differences {
       const followsAnother = mayDiffer || b === undefined || !this.isSameNeighbor(b, n, -1);
       const namesNone = !footnote.sources.some(({ text }) => citesItself(text));
       const refersBack = refersToEarlier(footnote.sources);
-      this.mayCiteAnother.push({ notes, neighbor, previousSource: refersBack && followsAnother, sentenceNotes, sentenceNeighbor, btlNotes, btlNeighbor });
+      const meansDiffer = citesAnother.has(n) || (isSameWording && before[b]!.btl !== footnote.btl && !meanSame(meant.of(b), means.of(n)));
+      this.mayCiteAnother.push({ notes, neighbor, previousSource: refersBack && followsAnother, sentenceNotes, sentenceNeighbor, btlNotes, btlRefs, btlNeighbor, meansDiffer });
       // An "Id." after a footnote that names no source refers to one before that footnote.
-      mayDiffer = b === undefined || isEdited || notes.length > 0 || neighbor || (followsAnother && (refersBack || namesNone)) || (namesNone && hasPlaceholder(footnote.btl));
+      mayDiffer = b === undefined || isEdited || notes.length > 0 || neighbor || meansDiffer || (followsAnother && (refersBack || namesNone)) || (namesNone && hasPlaceholder(footnote.btl));
     });
+  }
+
+  /** Whether the only BTL difference is cross-reference numbers that still point to the same footnotes. */
+  isOnlyRenumberedRefs(b: number, n: number): boolean {
+    const [before, now] = [this.before[b]!, this.now[n]!];
+    const info = this.mayCiteAnother[n]!;
+    return (
+      before.btl !== now.btl &&
+      numberless(before.btl) === numberless(now.btl) &&
+      !hasPlaceholder(now.btl) &&
+      info.btlRefs.length === 0 &&
+      !info.btlNeighbor &&
+      !info.previousSource &&
+      !info.meansDiffer
+    );
+  }
+
+  /** The single place of a footnote number in a round, or `undefined` if missing or duplicated. */
+  private findUnique(round: Footnote[], number: number): number | undefined {
+    const [first, duplicate] = round.flatMap((one, i) => (one.number === number ? [i] : []));
+    return duplicate === undefined ? first : undefined;
+  }
+
+  /** Whether an old footnote number and a new footnote number point to the same footnote, still citing its sources. */
+  private isSameRefPair(oldNumber: number, newNumber: number): boolean {
+    if (oldNumber === newNumber) return this.isSameNote(oldNumber);
+    const [b, n] = [this.findUnique(this.before, oldNumber), this.findUnique(this.now, newNumber)];
+    return b !== undefined && n !== undefined && this.isSameTarget(b, n);
+  }
+
+  /** Cross-reference numbers in `nowText` that may point to a different footnote than in `beforeText`, with their spans when aligned. */
+  private changedRefSpans(beforeText: string | undefined, nowText: string): ChangedRef[] {
+    if (beforeText !== undefined && numberless(beforeText) === numberless(nowText)) {
+      const [oldRanges, newRanges] = [crossReferenceRanges(beforeText), crossReferenceRanges(nowText)];
+      if (oldRanges.length === newRanges.length) {
+        const changed: ChangedRef[] = [];
+        for (let i = 0; i < newRanges.length; i++) {
+          const [oldRange, newRange] = [oldRanges[i]!, newRanges[i]!];
+          if (oldRange.isTooLarge || newRange.isTooLarge || oldRange.numbers.length !== newRange.numbers.length) {
+            for (const number of newRange.numbers) changed.push({ number, start: newRange.start, end: newRange.end });
+            continue;
+          }
+          for (let k = 0; k < newRange.numbers.length; k++) {
+            if (!this.isSameRefPair(oldRange.numbers[k]!, newRange.numbers[k]!)) {
+              changed.push({ number: newRange.numbers[k]!, start: newRange.start, end: newRange.end });
+            }
+          }
+        }
+        // Any reference outside crossReferenceRanges (such as "fn. 1", "supra, note 1", or a trailing list item) kept the same wording and number.
+        for (const number of unlinkedMentionedFootnotes(nowText)) {
+          if (!this.isSameNote(number)) changed.push({ number, start: 0, end: 0, unlinked: true });
+        }
+        return changed;
+      }
+    }
+    const notesBefore = beforeText === undefined ? undefined : new Set(mentionedFootnotes(beforeText));
+    return mentionedFootnotes(nowText)
+      .filter((number) => (notesBefore?.has(number) ?? true) && !this.isSameNote(number))
+      .map((number) => ({ number, start: 0, end: 0, unlinked: true }));
   }
 
   /** Whether two footnotes are the same one, and it still has the source that a reference to it can mean. */
@@ -157,10 +296,10 @@ class Differences {
 
   /** Whether a number belongs to the same footnote in both rounds, or to none. */
   private isSameNote(number: number): boolean {
-    const [b, ...moreBefore] = this.before.flatMap((one, i) => (one.number === number ? [i] : []));
-    const [n, ...moreNow] = this.now.flatMap((one, i) => (one.number === number ? [i] : []));
-    if (moreBefore.length + moreNow.length > 0) return false;
-    return b === undefined ? n === undefined : n !== undefined && this.isSameTarget(b, n);
+    const [hasBefore, hasNow] = [this.before.some((one) => one.number === number), this.now.some((one) => one.number === number)];
+    if (!hasBefore && !hasNow) return true;
+    const [b, n] = [this.findUnique(this.before, number), this.findUnique(this.now, number)];
+    return b !== undefined && n !== undefined && this.isSameTarget(b, n);
   }
 
   /** Whether the footnote so many steps from a matched one is the same in both rounds, or there is none in either. */
@@ -173,11 +312,20 @@ class Differences {
     return !hasColorHistory && Object.values(now.formats).some((spans) => spans.some(({ format }) => format.color));
   }
 
+  /** Whether a matched, unedited source only changed cross-reference numbers pointing to the same footnotes. */
+  private isValidRenumberedSource(b: number, source: SourceMatches["sources"][number]): boolean {
+    if (source.previous === undefined || source.isEdited) return false;
+    const oldSource = this.before[b]!.sources[source.previous];
+    if (!oldSource) return false;
+    const [oldText, newText] = [cleanSource(oldSource.text), cleanSource(source.text)];
+    return numberless(oldText) === numberless(newText) && this.changedRefSpans(oldText, newText).length === 0;
+  }
+
   needsNewSignOffs(b: number, n: number, change: Change, { sources }: SourceMatches, hasColorHistory: boolean): boolean[] {
     if (change.label === "Unsure") return sources.map(() => true);
     if (change.label !== "Changed") return sources.map(() => false);
     const [before, now] = [this.before[b]!, this.now[n]!];
-    const { sentenceNotes, sentenceNeighbor, btlNotes, btlNeighbor, previousSource } = this.mayCiteAnother[n]!;
+    const { sentenceNotes, sentenceNeighbor, btlRefs, btlNeighbor, previousSource } = this.mayCiteAnother[n]!;
     const wholeChanged =
       now.fullSentence !== before.fullSentence ||
       now.atl !== before.atl ||
@@ -186,9 +334,13 @@ class Differences {
       sentenceNeighbor ||
       hasPlaceholder(now.fullSentence);
     if (wholeChanged) return sources.map(() => true);
+    const sameWording = numberless(before.btl) === numberless(now.btl);
     let seenSource = false;
     let seenPlaceholder = false;
+    let at = 0;
     return sources.map((source) => {
+      const start = at;
+      const end = (at += source.text.length);
       const hasUnknown = hasPlaceholder(source.text);
       const refersBefore = PREVIOUS_SOURCE.test(source.text) && ((previousSource && !seenSource) || seenPlaceholder);
       if (citesItself(source.text)) {
@@ -197,23 +349,36 @@ class Differences {
       } else if (hasUnknown) {
         seenPlaceholder = true;
       }
+      const hasBadRef = !sameWording && this.isValidRenumberedSource(b, source)
+        ? false
+        : btlRefs.some((ref) =>
+            ref.unlinked
+              ? (sameWording ? unlinkedMentionedFootnotes(source.text) : mentionedFootnotes(source.text)).includes(ref.number)
+              : ref.start < end && ref.end > start,
+          );
       return (
         source.previous === undefined ||
         source.isEdited === true ||
         hasUnknown ||
-        btlNotes.some((number) => mentionedFootnotes(source.text).includes(number)) ||
+        hasBadRef ||
         (btlNeighbor && mentionedNeighbors(source.text).some((steps) => !this.isSameNeighbor(b, n, steps))) ||
         refersBefore
       );
     });
   }
 
-  describe(b: number, n: number, hasColorHistory: boolean): Change {
+  describe(b: number, n: number, hasColorHistory: boolean, matched?: SourceMatches): Change {
     const [before, now] = [this.before[b]!, this.now[n]!];
-    const { notes, neighbor, previousSource } = this.mayCiteAnother[n]!;
+    const { btlRefs, sentenceNotes, neighbor, previousSource, meansDiffer } = this.mayCiteAnother[n]!;
     const unknownColor = this.unknownColor(now, hasColorHistory);
+    const isSameWording = numberless(before.btl) === numberless(now.btl);
+    const refsChanged = isSameWording && before.btl !== now.btl;
+    const btlNotes = !isSameWording && matched
+      ? [...new Set(btlRefs.flatMap(({ number }) => (matched.sources.some((source) => !this.isValidRenumberedSource(b, source) && mentionedFootnotes(source.text).includes(number)) ? [number] : [])))]
+      : [...new Set(btlRefs.map(({ number }) => number))];
+    const notes = [...new Set([...btlNotes, ...sentenceNotes])];
     const reasons = [
-      now.btl !== before.btl && "The BTL changed",
+      !isSameWording && "The BTL changed",
       unknownColor && "The earlier sub doc didn't record text colors. Check them in the earlier draft",
       now.fullSentence !== before.fullSentence && "The sentence changed",
       now.fullSentence === before.fullSentence && now.atl !== before.atl && "The ATL covers a different part of the sentence",
@@ -221,19 +386,39 @@ class Differences {
       notes.length > 1 && `Notes ${notes.join(", ")} may be different footnotes now, or cite something else`,
       neighbor && "It mentions the footnotes before or after it, which may be different ones now, or cite something else",
       previousSource && "“Id.” may refer to a different source now",
-      this.citesAnother.has(n) && notes.length === 0 && !neighbor && !previousSource && "The footnote it refers to may cite something else now",
+      meansDiffer && notes.length === 0 && !neighbor && !previousSource && "The footnote it refers to may cite something else now",
       hasPlaceholder(`${now.btl}\n${now.fullSentence}`) && "It has a symbol, equation, picture or other content that the tool can't compare",
     ].filter((reason) => reason !== false);
     const previousNumber = before.number;
-    const differs = (key: "atl" | "btl" | "fullSentence") => before[key] !== now[key] ||
-      !sameFormats(before.formats[key], unknownColor ? withoutColors({ text: now[key], formats: now.formats[key] }).formats : now.formats[key]);
+    const formatOf = (text: string, spans: FormatSpan[]) => (unknownColor ? withoutColors({ text, formats: spans }).formats : spans);
+    const formatDiffers = (key: "atl" | "btl" | "fullSentence") => {
+      const [oldFmt, newFmt] = [formatOf(before[key], before.formats[key]), formatOf(now[key], now.formats[key])];
+      if (key === "btl" && refsChanged) {
+        const [a, b] = [normalizeRefFormats(before.btl, oldFmt), normalizeRefFormats(now.btl, newFmt)];
+        return !a || !b || !sameFormats(a, b);
+      }
+      return !sameFormats(oldFmt, newFmt);
+    };
+    const differs = (key: "atl" | "btl" | "fullSentence") => before[key] !== now[key] || formatDiffers(key);
     const previousText = {
       ...(differs("atl") && { previousAtl: { text: before.atl, formats: before.formats.atl } }),
       ...(differs("btl") && { previousBtl: { text: before.btl, formats: before.formats.btl } }),
     };
     if (reasons.length > 0) return { label: "Changed", previousNumber, reason: reasons.join(". "), ...previousText };
     if (previousText.previousAtl || previousText.previousBtl || differs("fullSentence")) {
-      const reason = now.number === previousNumber ? "Only formatting changed" : "Formatting and number changed";
+      const formatChanged = formatDiffers("atl") || formatDiffers("btl") || formatDiffers("fullSentence");
+      const numberChanged = now.number !== previousNumber;
+      const reason = refsChanged
+        ? formatChanged
+          ? numberChanged
+            ? "Cross-reference numbers, formatting and number changed"
+            : "Cross-reference numbers and formatting changed"
+          : numberChanged
+            ? "Cross-reference numbers and footnote number changed"
+            : "Only cross-reference numbers changed"
+        : numberChanged
+          ? "Formatting and number changed"
+          : "Only formatting changed";
       return { label: "Minor", previousNumber, reason, ...previousText };
     }
     if (now.number !== before.number) return { label: "Renumbered", previousNumber, reason: "Only the number changed" };

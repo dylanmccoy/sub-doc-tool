@@ -11,23 +11,23 @@ export interface CrossReference {
  * mean a note in the source itself, as in "Lamp, supra, note 3". Group 1 is the word for "note".
  */
 const NOTE =
-  /(?:(?<![\p{L}\p{N}])(?:[Ss]upra|SUPRA|[Ii]nfra|INFRA)\s+(?:text\s+(?:(?:and|&)\s+)?(?:accompanying|surrounding|following|preceding|at)\s+)?((?:[Ff]oot)?[Nn]otes?|f?nn?\.?)\s*|\((nn?)\s+)(?=\d)/gu;
+  /(?:(?<![\p{L}\p{N}])(?:[Ss]upra|SUPRA|[Ii]nfra|INFRA)\s+(?:text\s+(?:(?:and|&)\s+)?(?:accompanying|surrounding|following|preceding|at)\s+)?((?:[Ff]oot)?[Nn]otes?|(?:FOOT)?NOTES?|f?nn?\.?|F?NN?\.?)\s*|\((nn?)\s+)(?=\d)/gu;
 const IS_PLURAL = /^(?:(?:foot)?notes|f?nn\.?)$/i;
 /** The end of a number: not "3a", "4.5" or "1,200". */
 const END = String.raw`(?![\p{L}\p{N}]|\.\d|,\d{3}(?!\d))`;
 const NUMBER = new RegExp(String.raw`(\d+)${END}`, "uy");
 /** The rest of a range. A longer dash isn't one: "notes 12–14—3 of which were reversed". Group 1 is there for a dash. */
-const RANGE_END = new RegExp(String.raw`(?:([-\u2010-\u2013\u2212])|\s+(?:to|through)\s+)(\d+)${END}`, "uy");
+const RANGE_END = new RegExp(String.raw`(?:\s*([-\u2010-\u2013\u2212])\s*|\s+(?:to|through)\s+)(\d+)${END}`, "uy");
 /** The last of a list, but not a volume, as in "notes 3 and 5 Lamp Code § 7". */
 const LAST = new RegExp(String.raw`\s+(?:and|or|&)\s+(\d+)${END}(?!\s+[\p{Lu}§])`, "uy");
 /**
  * One more number where the list could be finished and the sentence go on, as in "notes 3–4, 12 lamps" or "notes 3–4 and 12 lamps". So what
- * follows has to show that it's a note. Group 1 is there when the list says that this is the last one.
+ * follows has to show that it's a note. Explicit "and"/"or"/"&" also allows "in" or "on" (as in "notes 1, 2, and 3 on lamps").
  */
-const ONE_MORE = new RegExp(
-  String.raw`(?:,\s*|(?=\s+(?:and|or|&)\s))(\s*(?:and|or|&)\s+)?(\d+)${END}(?=$|[.,;:?!)\]”"’'\u2010-\u2015-]|\s+(?:[(\[&]|(?:and|or|to|through|at|for|with)\s))`,
-  "uy",
-);
+const AFTER_MORE = String.raw`(?=$|[.,;:?!)\]”"’'\u2010-\u2015-]|\s+(?:[(\[&\u2014]|passim\b|(?:and|or|to|through|at|for|with)\s))`;
+const AFTER_LIST_END = String.raw`(?=$|[.,;:?!)\]”"’'\u2010-\u2015-]|\s+(?:[(\[&\u2014]|passim\b|(?:and|or|to|through|at|for|with|in|on)\s))`;
+const ONE_MORE = new RegExp(String.raw`,\s*(\d+)${END}${AFTER_MORE}`, "uy");
+const ONE_MORE_LAST = new RegExp(String.raw`(?:,\s*|(?=\s+(?:and|or|&)\s))(\s*(?:and|or|&)\s+)(\d+)${END}${AFTER_LIST_END}`, "uy");
 /** A quotation refers to the footnotes of what it quotes. */
 const QUOTATION = /“[^”]*”|(?<![^\s([—–])"(?=\S)[^"]*"/gu;
 
@@ -62,16 +62,25 @@ function readNumbers(text: string, start: number, at: number, isPlural: boolean)
   const found: CrossReference[] = [{ start, end: first.end, footnote: Number(first.digits) }];
   // A list needs an "and" before its last number, so until then a number after "and" is a note.
   let isFinished: boolean = false;
-  while (isPlural) {
+  while (true) {
     const { end: from, footnote: previous } = found.at(-1)!;
     const range = read(RANGE_END, from);
+    // Singular "note" can still introduce a single range such as "note 1–3", but not a list.
+    if (!isPlural) {
+      if (range) {
+        const footnote = range.group1 ? endOfRange(previous, range.digits) : Number(range.digits);
+        if (footnote > previous) found.push({ start: range.end - range.digits.length, end: range.end, footnote });
+      }
+      break;
+    }
     const last: FoundNumber | null = range || isFinished ? null : read(LAST, from);
-    const next: FoundNumber | null = range ?? last ?? read(ONE_MORE, from);
+    const ending: FoundNumber | null = range || last ? null : read(ONE_MORE_LAST, from);
+    const next: FoundNumber | null = range ?? last ?? ending ?? read(ONE_MORE, from);
     if (!next) break;
     const footnote = range?.group1 ? endOfRange(previous, next.digits) : Number(next.digits);
     if (range && footnote <= previous) break;
     found.push({ start: next.end - next.digits.length, end: next.end, footnote });
-    isFinished ||= range !== null || last !== null || next.group1 !== undefined;
+    isFinished ||= range !== null || last !== null || ending !== null;
   }
   return found;
 }
@@ -104,20 +113,94 @@ const TO = /^\s*(?:to|through|[-\u2010-\u2015\u2212])\s*$/;
  */
 export function mentionedFootnotes(text: string): number[] {
   const found = new Set<number>();
-  const addAll = (numbers: { footnote: number; isEndOfRange: boolean }[]) =>
-    numbers.forEach(({ footnote, isEndOfRange }, i) => {
-      const from = isEndOfRange ? numbers[i - 1]!.footnote : footnote;
-      const to = isEndOfRange && footnote < from ? endOfRange(from, String(footnote)) : footnote;
-      for (let number = Math.min(from, to); number <= to && to - from < 1000; number++) found.add(number);
-    });
   const certain = findCrossReferences(text);
-  addAll(certain.map(({ start, footnote }, i) => ({ footnote, isEndOfRange: i > 0 && TO.test(text.slice(certain[i - 1]!.end, start)) })));
-  for (const [, isPlural, list] of [...text.matchAll(ANY_NOTE), ...text.matchAll(SHORT_NOTE)]) {
-    // After "note", a comma leads to a page, as in "note 3, 5".
-    const numbers = Array.from(list!.matchAll(/(\D*)(\d+)/g), ([, gap, digits]) => ({ footnote: Number(digits), isEndOfRange: TO.test(gap!) }));
-    addAll(isPlural ? numbers : numbers.slice(0, numbers[1]?.isEndOfRange ? 2 : 1));
+  certain.forEach(({ start, footnote }, i) => {
+    const previous = i > 0 && TO.test(text.slice(certain[i - 1]!.end, start)) ? certain[i - 1]! : undefined;
+    addSpan(found, { from: previous ? previous.footnote : footnote, to: footnote });
+  });
+  for (const mention of rawMentionSpans(text)) addSpan(found, mention);
+  return [...found].sort((a, b) => a - b);
+}
+
+/**
+ * Footnote numbers matched by the broader note patterns whose spans were not already covered by `crossReferenceRanges`.
+ * Catches both unlinked forms (like "fn. 3" or "supra, note 3") and trailing items where `findCrossReferences` stopped early.
+ */
+export function unlinkedMentionedFootnotes(text: string): number[] {
+  const found = new Set<number>();
+  const covered = crossReferenceRanges(text);
+  for (const mention of rawMentionSpans(text)) {
+    if (!covered.some((range) => range.start <= mention.start && mention.end <= range.end)) {
+      addSpan(found, mention);
+    }
   }
   return [...found].sort((a, b) => a - b);
+}
+
+interface RawMentionSpan {
+  start: number;
+  end: number;
+  from: number;
+  to: number;
+}
+
+function addSpan(found: Set<number>, { from, to }: { from: number; to: number }): void {
+  for (let number = Math.min(from, to); number <= to && to - from < 1000; number++) found.add(number);
+}
+
+function rawMentionSpans(text: string): RawMentionSpan[] {
+  return [...text.matchAll(ANY_NOTE), ...text.matchAll(SHORT_NOTE)].flatMap((match) => {
+    const [, isPlural, list] = match;
+    const listStart = match.index + match[0].length - list!.length;
+    const parts = Array.from(list!.matchAll(/(\D*)(\d+)/g), (m) => {
+      const [, gap, digits] = m;
+      const end = listStart + m.index + m[0].length;
+      return { footnote: Number(digits), isEndOfRange: TO.test(gap!), start: end - digits!.length, end };
+    });
+    // After "note", a comma leads to a page, as in "note 3, 5".
+    const kept = isPlural ? parts : parts.slice(0, parts[1]?.isEndOfRange ? 2 : 1);
+    return kept.map((entry, i) => {
+      const previous = entry.isEndOfRange ? kept[i - 1] : undefined;
+      const from = previous ? previous.footnote : entry.footnote;
+      const to = previous && entry.footnote < from ? endOfRange(from, String(entry.footnote)) : entry.footnote;
+      return { start: previous ? previous.start : entry.start, end: entry.end, from, to };
+    });
+  });
+}
+
+/** A single cross-reference or contiguous range of cross-references in a text. */
+export interface CrossReferenceRange {
+  start: number;
+  end: number;
+  /** Every footnote number covered by this reference or range, in order. */
+  numbers: number[];
+  /** Set when a range is too large to expand safely. */
+  isTooLarge?: boolean;
+}
+
+/**
+ * Groups the references from findCrossReferences into individual footnotes and expanded ranges, preserving their offsets.
+ * For example, "supra notes 1, 13–15" yields [1] and [13, 14, 15].
+ */
+export function crossReferenceRanges(text: string): CrossReferenceRange[] {
+  const ranges: CrossReferenceRange[] = [];
+  const refs = findCrossReferences(text);
+  refs.forEach((ref, i) => {
+    const previous = refs[i - 1];
+    if (previous && TO.test(text.slice(previous.end, ref.start))) {
+      const last = ranges.at(-1)!;
+      const from = last.numbers.at(-1)!;
+      last.end = ref.end;
+      if (ref.footnote > from && ref.footnote - from < 1000 && !last.isTooLarge) {
+        for (let n = from + 1; n <= ref.footnote; n++) last.numbers.push(n);
+      } else {
+        last.isTooLarge = true;
+      }
+      return;
+    }
+    ranges.push({ start: ref.start, end: ref.end, numbers: [ref.footnote] });
+  });
+  return ranges;
 }
 
 /**

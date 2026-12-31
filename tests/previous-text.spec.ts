@@ -236,8 +236,8 @@ test("the index gives every entry a reason and matches the key for wording and f
   for (const number of [23, 24, 25]) expect(rows[number - 1]![4]).toEqual(["Formatting and number changed"]);
   expect(rows.length).toBe(readSubDoc(second).record.footnotes.length);
   for (const row of rows) expect(row[4]?.join(" ").trim()).toBeTruthy();
-  // Uncertain identity, splits and combinations, then renumbered references and the Id. following them.
-  const deferred = new Set([11, 17, 19, 21, 22, 32, 33, 36, 37]);
+  // Uncertain identity, splits and combinations, plus FN 36 (volumes) whose target FN 14->13 lost a source and FN 37 (Id. after it).
+  const deferred = new Set([11, 17, 19, 21, 22, 36, 37]);
   for (const { number, label, change } of key.round2.footnotes) {
     if (!deferred.has(number)) expect(rows[number - 1]![2], change).toEqual([label]);
   }
