@@ -1,5 +1,5 @@
 import type { Element } from "@xmldom/xmldom";
-import type { Format, FormattedText, FormatSpan } from "./formatted-text";
+import { pieces, slice, type Format, type FormattedText, type FormatSpan } from "./formatted-text";
 import type { ToolLine } from "./sub-doc-reader";
 import type { ToolField } from "./entry-fields";
 import { escape } from "./markup";
@@ -36,13 +36,13 @@ function addedFormat(run: Element, draft: Format): Format {
     (isOn(settings, "highlight") ? `<w:highlight w:val="${escape(valOf(settings, "highlight")!)}"/>` : "") +
     (fill && fill !== "auto" ? `<w:shd w:val="clear" w:color="auto" w:fill="${escape(fill)}"/>` : "");
   return {
-    ...(isOn(settings, "color") && ink && ink !== "AUTO" && ink !== color && { color: ink }),
+    ...(ink && ink !== "AUTO" && ink !== color && { color: ink }),
     ...(!bold && isOn(settings, "b") && { bold: true as const }),
     ...(!italic && isOn(settings, "i") && { italic: true as const }),
     ...(!allCaps && isOn(settings, "caps") && { allCaps: true as const }),
     ...(!smallCaps && isOn(settings, "smallCaps") && { smallCaps: true as const }),
     ...(!underline && isOn(settings, "u") && { underline: valOf(settings, "u") ?? "single" }),
-    ...(!strikethrough && !doubleStrikethrough && isOn(settings, "strike") && { strikethrough: true as const }),
+    ...(!strikethrough && isOn(settings, "strike") && { strikethrough: true as const }),
     ...(!doubleStrikethrough && isOn(settings, "dstrike") && { doubleStrikethrough: true as const }),
     ...(align !== position && (align === "superscript" || align === "subscript") && { position: align }),
     ...(extra && { marks: extra }),
@@ -65,9 +65,16 @@ export function readMarks(paragraph: Element, { field, content }: Pick<ToolLine,
     at += text.length;
     const words = content.text.slice(start, start + typed.length);
     if (!words.trim() || words.toLowerCase() !== typed.toLowerCase()) continue;
-    const drafts = content.formats.find((span) => span.start <= start && start < span.end)?.format ?? {};
-    const format = addedFormat(run, drafts);
-    if (Object.keys(format).length > 0) marks.push({ field, start, words, ...restOfWords(content.text, start, start + words.length), format });
+    // Word can save one run across several spans of draft formatting.
+    let from = start;
+    for (const { text: part, format: draft } of pieces(slice(content, start, start + words.length))) {
+      const to = from + part.length;
+      const format = addedFormat(run, draft);
+      if (part.trim() && Object.keys(format).length > 0) {
+        marks.push({ field, start: from, words: part, ...restOfWords(content.text, from, to), format });
+      }
+      from = to;
+    }
   }
   return marks;
 }
@@ -122,7 +129,16 @@ function overlay(spans: FormatSpan[], added: FormatSpan): FormatSpan[] {
     const start = edges[i]!;
     const covers = (span: FormatSpan) => span.start <= start && end <= span.end;
     const under = spans.find(covers)?.format;
-    const format = { ...under, ...(covers(added) && { ...added.format, marks: (under?.marks ?? "") + (added.format.marks ?? "") || undefined }) };
+    const mark = covers(added) ? added.format : {};
+    const format = {
+      ...under,
+      ...mark,
+      ...(mark.allCaps && { smallCaps: undefined }),
+      ...(mark.smallCaps && { allCaps: undefined }),
+      ...(mark.doubleStrikethrough && { strikethrough: undefined }),
+      ...(mark.strikethrough && { doubleStrikethrough: undefined }),
+      marks: (under?.marks ?? "") + (mark.marks ?? "") || undefined,
+    };
     return Object.values(format).some(Boolean) ? [{ start, end, format }] : [];
   });
 }

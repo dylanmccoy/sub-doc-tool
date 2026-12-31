@@ -17,3 +17,32 @@ for (const [field, text] of [["ATL", "Lights glow."], ["BTL", "Lamp Act § 5."]]
     });
   }
 }
+
+const formatted = (property: string, text: string) => t(text).replace("<w:r>", `<w:r><w:rPr>${property}</w:rPr>`);
+
+test("a reviewer mark can extend across a boundary in draft formatting", () => {
+  const property = "<w:smallCaps/>";
+  const draftRuns = formatted(property, "Lights ") + t("glow.");
+  const draft = buildDraft({ body: p(draftRuns, fn(1)), footnotes: { 1: "Lamp Act § 5." } });
+  const before = createSubDoc({ draft }).subDoc;
+  const previousSubDoc = editEntries(before, (xml) => xml.replace(draftRuns, formatted(property, "Lights glow.")));
+
+  const { subDoc } = createSubDoc({ draft, previousSubDoc });
+  expect(strFromU8(unzipSync(subDoc)["word/document.xml"]!)).toContain(formatted(property, "glow."));
+});
+
+for (const [original, reviewer] of [["strike", "dstrike"], ["dstrike", "strike"], ["smallCaps", "caps"], ["caps", "smallCaps"]]) {
+  test(`reviewer ${reviewer} replaces draft ${original} on unchanged words`, () => {
+    const text = "Lights glow.";
+    const draftRun = formatted(`<w:${original}/>`, text);
+    const reviewerRun = formatted(`<w:${reviewer}/>`, text);
+    const draft = buildDraft({ body: p(draftRun, fn(1)), footnotes: { 1: "Lamp Act § 5." } });
+    const before = createSubDoc({ draft }).subDoc;
+    let previousSubDoc = editEntries(before, (xml) => xml.replace(draftRun, reviewerRun));
+
+    for (const round of [2, 3]) {
+      previousSubDoc = createSubDoc({ draft, previousSubDoc }).subDoc;
+      expect(strFromU8(unzipSync(previousSubDoc)["word/document.xml"]!), `round ${round}`).toContain(reviewerRun);
+    }
+  });
+}
