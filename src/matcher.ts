@@ -15,7 +15,7 @@ const hasWords = (text: string) => /\p{L}/u.test(text);
 export const POINTS_BACK =
   /(?<!\p{L})(?:(?:op|loc)\.?\s+cit|same\s+(?:source|act|statute|case|article|book|author|section|page|opinion|work)|(?:ante|post|above|below),?\s+(?:at|pp?\.|\d))(?!\p{L})|^(?:see\s+)?(?:at|pp?\.)\s+\d/iu;
 /** "Id." and "See Doe, supra note 5" can be the text of any footnote. A full citation nearly always has a number. */
-const independent = (btl: string, usesPrevious = PREVIOUS_SOURCE.test(btl)) => !POINTS_BACK.test(btl) && mentionedNeighbors(btl).length === 0 && !usesPrevious && !/\b(?:supra|infra)\b/i.test(btl) && mentionedFootnotes(btl).length === 0;
+const independent = (btl: string, usesPrevious = PREVIOUS_SOURCE.test(btl)) => !POINTS_BACK.test(btl) && mentionedNeighbors(btl, 1).length === 0 && !usesPrevious && !/\b(?:supra|infra)\b/i.test(btl) && mentionedFootnotes(btl).length === 0;
 const standsAlone = (btl: string) => /\d/.test(btl) && independent(btl);
 
 /** Any longer word in lowercase can mean that a text isn't a citation, as in "The rule took effect in May 1999". */
@@ -483,7 +483,7 @@ class Matcher {
       return placeNow !== undefined && notesNow.includes(this.now[placeNow]!.number) && this.stillNames(place, placeNow);
     };
     const isSameNeighbor = (steps: number) => (this.before[b + steps] ? this.stillNames(b + steps, n + steps) : !this.now[n + steps]);
-    return mentionedFootnotes(before.btl).every(isSameNote) && mentionedNeighbors(before.btl).every(isSameNeighbor) && (!refersToEarlier(before.sources) || this.followsSame(b, n));
+    return mentionedFootnotes(before.btl).every(isSameNote) && mentionedNeighbors(before.btl, Math.max(this.before.length, this.now.length)).every(isSameNeighbor) && (!refersToEarlier(before.sources) || this.followsSame(b, n));
   }
 
   /** Whether two footnotes match, and the new one still has every source of the old one. */

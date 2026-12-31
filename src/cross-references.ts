@@ -102,9 +102,15 @@ const SHORT_NOTE = new RegExp(
   String.raw`(?<![\p{L}\p{N}])(?:(?<!(?<!\d|(?<!\p{L})f?n[ns]?\.?\s*)\d+[\s,]*(?:(?:&|and)\s*)?)|(?=f?n[ns]?\.?\s*${NUMBERS}\s+(?:above|below|supra|infra)))f?n([ns])?\.?\s*(${NUMBERS})`,
   "giu",
 );
-/** "the preceding note", "the next two footnotes" or "the note above". Groups 2 and 3 are there for more than one. */
-const NEIGHBOR =
-  /(?<!\p{L})(?:(preceding|previous|prior|foregoing|last|next|following|subsequent|succeeding|(?:above|below)(?!\s+(?:foot)?notes?\s*\d))\s+(?:\p{L}+\s+)?(?:foot)?note(s)?|(?:foot)?note(s)?\s+(?:(?:immediately|just|directly|right)\s+)?(above|below|(?:before|after)\s+this))(?!\p{L})/giu;
+const UNITS = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
+const TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
+const COMPOUND_COUNT = String.raw`(?:${TENS.join("|")})[-\s]+(?:${UNITS.slice(1, 10).join("|")})`;
+
+/** "the preceding note", "the next two footnotes" or "the note above". */
+const NEIGHBOR = new RegExp(
+  String.raw`(?<!\p{L})(?:(preceding|previous|prior|foregoing|last|next|following|subsequent|succeeding|(?:above|below)(?!\s+(?:foot)?notes?\s*\d))\s+(?:(${COMPOUND_COUNT}|\d+|\p{L}+)\s+)?(?:foot)?note(s)?|(?:foot)?note(s)?\s+(?:(?:immediately|just|directly|right)\s+)?(above|below|(?:before|after)\s+this))(?!\p{L})`,
+  "giu",
+);
 const TO = /^\s*(?:to|through|[-\u2010-\u2015\u2212])\s*$/;
 
 /**
@@ -206,13 +212,24 @@ export function crossReferenceRanges(text: string): CrossReferenceRange[] {
   return ranges;
 }
 
+function explicitCount(text: string | undefined): number | undefined {
+  if (text === undefined) return undefined;
+  if (/^\d+$/.test(text)) return Number(text);
+  const [first, unit] = text.toLowerCase().split(/[-\s]+/);
+  const tens = TENS.indexOf(first!);
+  if (tens !== -1) return (tens + 2) * 10 + (unit ? UNITS.indexOf(unit) : 0);
+  const units = UNITS.indexOf(first!);
+  return units === -1 ? undefined : units;
+}
+
 /**
- * Where the footnotes are that a text mentions by their place, in steps from its own: -1 for "the preceding note". For more
- * than one, as in "the next two notes", it is the nearest five, since the text doesn't always say how many.
+ * Offsets of relative footnote references. A plural without a recognized count means the nearest five.
+ * Callers bound the offsets by the positions they can observe, even when the text names a huge number.
  */
-export function mentionedNeighbors(text: string): number[] {
-  return Array.from(text.matchAll(NEIGHBOR)).flatMap(([, place, isPlural, isPluralBeside, beside]) => {
-    const direction = /^(?:next|following|subsequent|succeeding|below|after\s+this)$/i.test(place ?? beside!) ? 1 : -1;
-    return (isPlural || isPluralBeside ? [1, 2, 3, 4, 5] : [1]).map((steps) => steps * direction);
+export function mentionedNeighbors(text: string, limit: number, forwardLimit = limit): number[] {
+  return Array.from(text.matchAll(NEIGHBOR)).flatMap(([, place, count, isPlural, isPluralBeside, beside]) => {
+    const forward = /^(?:next|following|subsequent|succeeding|below|after\s+this)$/i.test(place ?? beside!);
+    const length = Math.min(forward ? forwardLimit : limit, explicitCount(count) ?? (isPlural || isPluralBeside ? 5 : 1));
+    return Array.from({ length }, (_, i) => (forward ? i + 1 : -i - 1));
   });
 }
