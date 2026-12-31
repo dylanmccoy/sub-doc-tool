@@ -28,33 +28,146 @@ const AFTER_MORE = String.raw`(?=$|[.,;:?!)\]”"’'\u2010-\u2015-]|\s+(?:[(\[&
 const AFTER_LIST_END = String.raw`(?=$|[.,;:?!)\]”"’'\u2010-\u2015-]|\s+(?:[(\[&\u2014]|passim\b|(?:and|or|to|through|at|for|with|in|on)\s))`;
 const ONE_MORE = new RegExp(String.raw`,\s*(\d+)${END}${AFTER_MORE}`, "uy");
 const ONE_MORE_LAST = new RegExp(String.raw`(?:,\s*|(?=\s+(?:and|or|&)\s))(\s*(?:and|or|&)\s+)(\d+)${END}${AFTER_LIST_END}`, "uy");
-const QUOTE_START = String.raw`(?<![^\s([{:—–«„“‘])`;
+const QUOTE_START_BEFORE = /[\s([{:—–«„“‘]/;
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+const DECADE_APOSTROPHE = /^\d{2}s\b/;
+const POSSESSIVE_AFTER = /^\s+[\p{L}\p{N}]/u;
 
-function singleQuotation(open: string, close: string): string {
-  const word = String.raw`[\p{L}\p{N}]`;
-  const withinWord = `(?<=${word})${close}(?=${word})`;
-  const content = `(?:[^${open}${close}]|${withinWord})*`;
-  const end = `${close}(?!${word})`;
-  // Prefer a clear closing mark after a possible plural possessive, as in ‘The lamps’ clocks’.
-  const possessive = String.raw`(?<=[sS])${close}(?=\s+\p{Ll})`;
-  return String.raw`${QUOTE_START}${open}(?=\S)(?!\d{2}s\b)${content}(?:(?:${possessive}${content})*(?!${possessive})${end}|${end})`;
+interface TextSpan {
+  start: number;
+  end: number;
+}
+
+const isQuoteStart = (text: string, index: number): boolean =>
+  index === 0 || QUOTE_START_BEFORE.test(text[index - 1]!);
+
+const isWordChar = (char: string | undefined): boolean =>
+  char !== undefined && WORD_CHAR.test(char);
+
+const isS = (char: string | undefined): boolean =>
+  char === "s" || char === "S";
+
+interface SingleQuoteResult {
+  close: number;
+  /** When no strong close exists up to `stopAt`, later `s`-ending quotes before it can stop immediately. */
+  noStrongUntil: number;
+}
+
+/**
+ * Finds the end of a single-quoted span starting at `openIndex`.
+ * Keeps scanning past apostrophes and possible plural possessives only when a clear
+ * non-`s` closing mark follows before a new quotation starts, so a genuine reference
+ * between an `s`-ending quote and a later possessive is never swallowed.
+ */
+function findSingleQuoteEnd(
+  text: string,
+  openIndex: number,
+  open: "‘" | "'",
+  close: "’" | "'",
+  noStrongCloseUntil: number,
+): SingleQuoteResult {
+  const next = text[openIndex + 1];
+  if (!isQuoteStart(text, openIndex) || !next || /\s/.test(next)) return { close: -1, noStrongUntil: -1 };
+  if (open === "'" && DECADE_APOSTROPHE.test(text.slice(openIndex + 1))) return { close: -1, noStrongUntil: -1 };
+
+  let firstClose = -1;
+  let stopAt = text.length;
+  for (let j = openIndex + 1; j < text.length; j++) {
+    const ch = text[j]!;
+    if (open === "‘" && ch === "‘") {
+      stopAt = j;
+      break;
+    }
+    if (ch !== close) continue;
+
+    const prev = text[j - 1];
+    const after = text[j + 1];
+    // Within-word apostrophe, e.g. don't, O'Connor, d'état.
+    if (isWordChar(prev) && isWordChar(after)) continue;
+    // Leading apostrophe inside curly quotes (’em, ’90s) or decade apostrophe inside straight quotes ('90s).
+    if (isQuoteStart(text, j) && after && !/\s/.test(after)) {
+      if (open === "‘" && isWordChar(after)) continue;
+      if (open === "'" && DECADE_APOSTROPHE.test(text.slice(j + 1))) continue;
+      if (open === "'") {
+        if (firstClose !== -1) {
+          stopAt = j;
+          break;
+        }
+        continue;
+      }
+    }
+    if (isWordChar(after)) continue;
+
+    // Possible plural possessive before another word/number (e.g. ‘The Judges’ Rules, supra note 1.’).
+    if (isS(prev) && POSSESSIVE_AFTER.test(text.slice(j + 1))) {
+      if (firstClose === -1) firstClose = j;
+      if (j < noStrongCloseUntil) return { close: firstClose, noStrongUntil: -1 };
+      continue;
+    }
+
+    // Wait past a second `s`-ending mark (e.g. `workers’.`) after an earlier possible possessive,
+    // so `‘lamps’ rule; supra note 1; and the workers’.` closes at `lamps’`.
+    if (isS(prev) && firstClose !== -1) {
+      if (j < noStrongCloseUntil) return { close: firstClose, noStrongUntil: -1 };
+      continue;
+    }
+
+    return { close: j, noStrongUntil: -1 };
+  }
+  return { close: firstClose, noStrongUntil: firstClose === -1 ? -1 : stopAt };
+}
+
+/** Finds the end of a German low-high quotation („…“), allowing nested English double quotes (“…”). */
+function findLowHighQuoteEnd(text: string, openIndex: number): number {
+  for (let j = openIndex + 1; j < text.length; j++) {
+    if (text[j] !== "“") continue;
+    if (isQuoteStart(text, j) && text[j + 1] && !/\s/.test(text[j + 1]!)) {
+      const innerClose = text.indexOf("”", j + 1);
+      if (innerClose !== -1 && text.slice(j + 1, innerClose).indexOf("“") === -1) {
+        j = innerClose;
+        continue;
+      }
+    }
+    return j;
+  }
+  return -1;
 }
 
 /** A quotation refers to the footnotes of what it quotes. */
-const QUOTATION = new RegExp(
-  [
-    String.raw`„(?:[^“]|${QUOTE_START}“(?=[\p{L}\p{N}])[^”]*”)*“`,
-    `“[^”]*”`,
-    `«[^»]*»`,
-    String.raw`${QUOTE_START}"(?=\S)[^"]*"`,
-    singleQuotation("‘", "’"),
-    singleQuotation("'", "'"),
-  ].join("|"),
-  "gu",
-);
+function findQuotationSpans(text: string): TextSpan[] {
+  const spans: TextSpan[] = [];
+  const noStrongCloseUntil: Record<"‘" | "'", number> = { "‘": -1, "'": -1 };
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    let close = -1;
+    if (ch === "„") {
+      close = findLowHighQuoteEnd(text, i);
+    } else if (ch === "“") {
+      close = text.indexOf("”", i + 1);
+    } else if (ch === "«") {
+      close = text.indexOf("»", i + 1);
+    } else if (ch === '"') {
+      if (isQuoteStart(text, i) && text[i + 1] && !/\s/.test(text[i + 1]!)) {
+        close = text.indexOf('"', i + 1);
+      }
+    } else if (ch === "‘" || ch === "'") {
+      const result = findSingleQuoteEnd(text, i, ch, ch === "‘" ? "’" : "'", noStrongCloseUntil[ch]);
+      close = result.close;
+      if (result.noStrongUntil > noStrongCloseUntil[ch]) {
+        noStrongCloseUntil[ch] = result.noStrongUntil;
+      }
+    }
+    if (close !== -1) {
+      spans.push({ start: i, end: close + 1 });
+      i = close;
+    }
+  }
+  return spans;
+}
 
 function matchesOutsideQuotations(text: string, ...patterns: RegExp[]): RegExpExecArray[] {
-  const quotations = Array.from(text.matchAll(QUOTATION), ({ index, 0: quotation }) => ({ start: index, end: index + quotation.length }));
+  const quotations = findQuotationSpans(text);
   return patterns.flatMap((pattern) =>
     Array.from(text.matchAll(pattern)).filter(({ index }) => !quotations.some(({ start, end }) => start < index && index < end)),
   );

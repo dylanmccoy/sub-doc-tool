@@ -92,6 +92,76 @@ const quotationCases = [
     linked: "Oil Act § 7 ('Lamps'); see supra [note 1 → FN 1] (using the word 'wicks').",
     label: "Changed",
   },
+  {
+    name: "a curly s-ending quote followed by a genuine reference and a trailing possessive",
+    btl: "See the ‘lamps’ rule; supra note 1; and the workers’.",
+    linked: "See the ‘lamps’ rule; supra [note 1 → FN 1]; and the workers’.",
+    label: "Changed",
+  },
+  {
+    name: "a straight s-ending quote followed by a genuine reference and a trailing possessive phrase",
+    btl: "See the 'lamps' rule; supra note 1; and the workers' Act.",
+    linked: "See the 'lamps' rule; supra [note 1 → FN 1]; and the workers' Act.",
+    label: "Changed",
+  },
+  {
+    name: "a curly s-ending quote followed by a genuine reference and a new curly quote",
+    btl: "See the ‘lamps’ rule; supra note 1; and ‘the wicks’.",
+    linked: "See the ‘lamps’ rule; supra [note 1 → FN 1]; and ‘the wicks’.",
+    label: "Changed",
+  },
+  {
+    name: "a straight s-ending quote followed by a genuine reference and a new straight quote",
+    btl: "See the 'lamps' rule; supra note 1; and 'the wicks'.",
+    linked: "See the 'lamps' rule; supra [note 1 → FN 1]; and 'the wicks'.",
+    label: "Changed",
+  },
+  {
+    name: "a straight s-ending quote followed by a genuine reference and a second straight quote containing a possessive",
+    btl: "See the 'lamps' rule; supra note 1; and 'The Judges' Rules, supra note 1.'.",
+    linked: "See the 'lamps' rule; supra [note 1 → FN 1]; and 'The Judges' Rules, supra note 1.'.",
+    label: "Changed",
+  },
+  {
+    name: "a decade apostrophe inside straight single quotes",
+    btl: "Oil Act § 7 ('In the '90s, see supra note 1.').",
+    label: "Unchanged",
+  },
+  {
+    name: "a leading elision apostrophe inside curly single quotes",
+    btl: "Oil Act § 7 (‘See ’em, supra note 1.’).",
+    label: "Unchanged",
+  },
+  {
+    name: "a leading elision apostrophe inside straight single quotes",
+    btl: "Oil Act § 7 ('See 'em, supra note 1.').",
+    label: "Unchanged",
+  },
+  {
+    name: "a plural possessive before a capitalized word inside curly single quotes",
+    btl: "Oil Act § 7 (‘The Judges’ Rules, supra note 1.’).",
+    label: "Unchanged",
+  },
+  {
+    name: "a plural possessive before a capitalized word inside straight single quotes",
+    btl: "Oil Act § 7 ('Workers' Comp. Act, supra note 1.').",
+    label: "Unchanged",
+  },
+  {
+    name: "a plural possessive before a digit inside curly single quotes",
+    btl: "Oil Act § 7 (‘The lamps’ 2 rules, supra note 1.’).",
+    label: "Unchanged",
+  },
+  {
+    name: "a nested double quote starting with punctuation inside low-high quotes",
+    btl: "Oil Act § 7 (quoting „See “(a)” supra note 1.“).",
+    label: "Unchanged",
+  },
+  {
+    name: "a nested double quote starting with single quotes inside low-high quotes",
+    btl: "Oil Act § 7 (quoting „See “‘lamps’” and supra note 1.“).",
+    label: "Unchanged",
+  },
 ];
 
 for (const { name, btl, linked, label } of quotationCases) {
