@@ -758,7 +758,7 @@ class BodyReader {
       round: round!,
       job: job!.toUpperCase() as Job,
       name: name!,
-      date: updates ? `${date} ${UPDATED}` : date && isStruckOut(cells[3]!) ? `${date} ${STRUCK_OUT}` : date!,
+      date: updates ? `${date} ${UPDATED}` : date && isStruckOut(cells[3]!, this.styles) ? `${date} ${STRUCK_OUT}` : date!,
       // Word can keep the date of a sign-off that someone cleared.
       ...(date && storedDate && { storedDate: storedDate.slice(0, 10) }),
       ...(backgrounds.length > 0 && { backgrounds: Object.fromEntries(backgrounds) }),
@@ -889,10 +889,14 @@ function isMarked(table: Element, row: Element): boolean {
 }
 
 /** Whether someone put a line through all the words, such as to take back a sign-off. */
-function isStruckOut(cell: Element): boolean {
-  const runs = ownParts(cell).filter((el) => isW(el, "r")).filter((run) => run.textContent?.trim());
-  const isOn = (el: Element | undefined) => el !== undefined && !/^(?:0|false|off)$/.test(attr(el, "val") ?? "");
-  return runs.length > 0 && runs.every((run) => ["strike", "dstrike"].some((name) => isOn(findW(findW(run, "rPr"), name))));
+function isStruckOut(cell: Element, styles: Styles): boolean {
+  const runs = ownParts(cell).filter((el) => isW(el, "r") && wordsOf(el).trim());
+  return runs.length > 0 && runs.every((run) => {
+    const paragraph = closest(run, "p");
+    if (!paragraph) return false;
+    const { format } = styles.read(run, paragraph);
+    return format.strikethrough || format.doubleStrikethrough;
+  });
 }
 
 export interface ToolLine {

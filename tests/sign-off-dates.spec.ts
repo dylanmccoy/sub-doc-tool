@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { checkSettings, createSubDoc } from "../src/create-sub-doc";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
-import { editEntries } from "./support/edit-word";
+import { editEntries, editPart } from "./support/edit-word";
 import { readBack, readIndexTable } from "./support/read-back";
 
 const person = "A";
@@ -36,4 +36,25 @@ for (const [date, valid] of [
     expect(signOff).toMatchObject({ round: "1", who: person, job: "CC", date });
     expect(ccNeedsAttention(subDoc)).toBe(!valid);
   });
+}
+
+for (const strike of ["strike", "dstrike"]) {
+  for (const placement of ["run", "character style"]) {
+    test(`a date crossed out by ${strike} on a ${placement} leaves the cite check open`, () => {
+      const date = "Oct 6, 2026";
+      const inStyle = placement === "character style";
+      const formatting = inStyle ? '<w:rStyle w:val="Crossed"/>' : `<w:${strike}/>`;
+      const dated = withDate(t(date).replace("<w:r>", `<w:r><w:rPr>${formatting}</w:rPr>`));
+      const previousSubDoc = inStyle
+        ? editPart(dated, "word/styles.xml", (xml) =>
+            xml.replace("</w:styles>", `<w:style w:type="character" w:styleId="Crossed"><w:rPr><w:${strike}/></w:rPr></w:style></w:styles>`),
+          )
+        : dated;
+      const input = { draft, previousSubDoc };
+      expect(checkSettings(input).previousWarnings).toContainEqual(expect.stringContaining("the date is crossed out"));
+      const { subDoc } = createSubDoc(input);
+      expect(readBack(subDoc)[0]!.sources[0]!.signOffs[0]).toMatchObject({ round: "1", who: person, job: "CC", date: `${date} (struck out)` });
+      expect(ccNeedsAttention(subDoc)).toBe(true);
+    });
+  }
 }
