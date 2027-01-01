@@ -28,6 +28,11 @@ function align(a: Token[], b: Token[], match: (left: Token, right: Token) => voi
   }
 }
 
+/** Aligned text and offsets in two drafts, using the same bounded comparison as the Word shading. */
+export function alignWords(before: string, now: string, match: (left: Token, right: Token) => void) {
+  align(tokens(before), tokens(now), match);
+}
+
 function formatsOf({ text, formats }: FormattedText) {
   const at = new Array<Format>(text.length).fill({});
   for (const { start, end, format } of formats) at.fill(format, start, end);

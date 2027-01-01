@@ -314,6 +314,7 @@ const footnoteRecord = (entry: Entry): RecordedFootnote => {
     number,
     atl,
     fullSentence,
+    links: entry.links,
     btl,
     formats,
     ...(change && { change }),

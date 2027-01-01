@@ -45,7 +45,7 @@ export interface Place {
 export type Step = Place &
   (
     /** With the ID of the link it is in. A symbol's text only stands for it. */
-    | { kind: "text"; text: string; link?: string; symbol?: FontSymbol }
+    | { kind: "text"; text: string; link?: string; fieldUrl?: string; symbol?: FontSymbol }
     /** Something that the sub doc leaves out: hidden text, or an endnote mark or a floating picture, which have no text. */
     | { kind: "unshown"; text: string }
     | { kind: "mark"; id: string; custom: boolean }
@@ -199,6 +199,15 @@ export const isGone = (el: Element) => isDeletion(el) || isDeletedFromTable(el) 
 
 const EDITS: Record<string, Edit> = { ins: "inserted", del: "deleted", moveFrom: "movedAway", moveTo: "movedHere" };
 
+/** Word can store a link as a field instead of a relationship. */
+function hyperlinkField(code: string): string | undefined {
+  const match = /^\s*HYPERLINK\s+(?:"([^"]+)"|([^\\\s"]+))/i.exec(code);
+  if (!/^\s*HYPERLINK\s/i.test(code)) return;
+  const target = match?.[1] ?? match?.[2];
+  const fragment = /\s\\l\s+(?:"([^"]+)"|([^\s"]+))/i.exec(code.slice(match?.[0].length ?? 0));
+  return fragment ? (target ?? "") + "#" + (fragment[1] ?? fragment[2]) : target;
+}
+
 /** Reads one paragraph, which can be stored as several that were joined. The last one gives its style and section. */
 function readParagraph(joined: Element[], styles: Styles, picture: string, moves: Map<Element, Move>, between: Map<Element, Step[]>, within: Omit<Place, "at"> = { isGone: false }, inFootnote = false): Paragraph {
   const last = joined.at(-1)!;
@@ -213,15 +222,16 @@ function readParagraph(joined: Element[], styles: Styles, picture: string, moves
     // A deleted section break takes its settings with it.
     sectPr: isEndDeleted(last) ? undefined : findW(findW(last, "pPr"), "sectPr"),
   };
-  // One item per open field: true until its result starts, because the instruction isn't shown.
-  const inInstruction: boolean[] = [];
+  // A field's instruction can span runs. Only its result is shown.
+  const fields: { code: string; showing: boolean; outerUrl?: string }[] = [];
+  let fieldUrl: string | undefined;
   // The tracked change and the link that what is being read is in.
   let around = within;
   let link: string | undefined;
   const place = (): Place => ({ at: result.text.length, ...around });
   const show = (text: string, format?: Format, symbol?: FontSymbol) => {
-    if (inInstruction.includes(true) || text === "") return;
-    result.steps.push({ kind: "text", text, ...place(), ...(link && { link }), ...(symbol && { symbol }) });
+    if (fields.some((field) => !field.showing) || text === "") return;
+    result.steps.push({ kind: "text", text, ...place(), ...(link && { link }), ...(fieldUrl && { fieldUrl }), ...(symbol && { symbol }) });
     if (!around.isGone) append(result, text, format);
   };
 
@@ -234,20 +244,32 @@ function readParagraph(joined: Element[], styles: Styles, picture: string, moves
     if (isW(el, "r")) return readRun(el);
     if (isW(el, "pPr")) return;
     if (isCommentAnchor(el)) return void result.steps.push(anchorStep(el, place()));
-    const outside = { around, link };
+    const outside = { around, link, fieldUrl };
     const edit = el.namespaceURI === W ? EDITS[name] : undefined;
     // What is deleted is read too, because a field can start or end there and an article comment can be on it.
     if (edit) around = { isGone: around.isGone || isDeletion(el), edit: around.isGone && !isDeletion(el) ? around.edit : edit, move: moves.get(el) ?? around.move, ...((around.wasInserted || name === "ins") && { wasInserted: true }) };
-    if (isW(el, "hyperlink")) link = linkId(el) ?? link;
+    if (isW(el, "fldSimple")) fieldUrl = hyperlinkField(attr(el, "instr") ?? "") ?? fieldUrl;
+    if (isW(el, "hyperlink")) {
+      link = linkId(el) ?? link;
+      const anchor = attr(el, "anchor");
+      if (!link && anchor) fieldUrl = "#" + anchor;
+    }
     childElements(el).forEach(visit);
     ({ around, link } = outside);
+    if (isW(el, "fldSimple") || isW(el, "hyperlink")) fieldUrl = outside.fieldUrl;
   };
 
   const readFieldPart = (el: Element) => {
     const type = attr(el, "fldCharType");
-    if (type === "begin") inInstruction.push(true);
-    else if (type === "separate" && inInstruction.length > 0) inInstruction[inInstruction.length - 1] = false;
-    else if (type === "end") inInstruction.pop();
+    const field = fields.at(-1);
+    if (type === "begin") fields.push({ code: "", showing: false, outerUrl: fieldUrl });
+    else if (type === "separate" && field) {
+      field.showing = true;
+      fieldUrl = hyperlinkField(field.code) ?? field.outerUrl;
+    } else if (type === "end" && field) {
+      fields.pop();
+      fieldUrl = field.outerUrl;
+    }
   };
 
   const readRun = (run: Element) => {
@@ -268,6 +290,8 @@ function readParagraph(joined: Element[], styles: Styles, picture: string, moves
         const mark = { id: attr(el, "id") ?? "", custom: typedMarkFollows };
         result.steps.push({ kind: "mark", ...mark, ...place() });
         if (!around.isGone) result.marks.push({ offset: result.text.length, ...mark });
+      } else if (name === "instrText" && fields.length && !around.isGone) {
+        fields.at(-1)!.code += el.textContent ?? "";
       } else if (name === "fldChar") {
         readFieldPart(el);
       } else if (isCommentAnchor(el)) {

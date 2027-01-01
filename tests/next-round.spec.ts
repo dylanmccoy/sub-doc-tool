@@ -427,6 +427,7 @@ test("a sub doc that people edited in desktop Word can start a new round", () =>
     expect.stringMatching(/^Screenshots .* missing or were replaced: FN 3 \(BTL part 3 of 3\)\. /),
     expect.stringMatching(/^Someone changed the ATL, BTL .*: FN 3, FN 6\. /),
     expect.stringMatching(/^These .* no longer in their sources' rows\. FN 6 \(BTL part 1 of 2\): CC of .* and QC of .*, FN 6 \(BTL part 2 of 2\): CC of .* and QC of /),
+    expect.stringContaining("didn't record link destinations"),
     "The BTL of these footnotes changed or may mean another source now, so someone has to move their earlier sourcing to the right source: FN 3 (was 4), FN 5 (was 2).",
   ]);
   const [first] = readBack(subDoc, { hasSourcing: true }).find(({ heading }) => heading.startsWith("FN 6 (was 1)"))!.sources;

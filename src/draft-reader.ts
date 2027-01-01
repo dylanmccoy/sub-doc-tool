@@ -1,4 +1,5 @@
 import type { Document, Element } from "@xmldom/xmldom";
+import { linksIn, type DraftLink } from "./draft-links";
 import { readThreads } from "./article-comments";
 import { placeComments, type CitedParagraph, type NoteText, type OtherThread, type PlacedThread } from "./comment-places";
 import { OTHER_COMMENTS } from "./entry-fields";
@@ -18,6 +19,8 @@ export interface Footnote {
   fullSentence: string;
   /** The text of the footnote, with a line break between paragraphs. */
   btl: string;
+  /** Resolved destinations. Older sub docs did not record these. */
+  links?: { atl: DraftLink[]; btl: DraftLink[] };
   /** Where each of those texts is formatted. */
   formats: Record<"atl" | "fullSentence" | "btl", FormatSpan[]>;
   /** The BTL cut into the sources it cites. There is always at least one. Put back together, they are exactly the BTL. */
@@ -35,6 +38,8 @@ export interface Draft {
 
 export function readDraft(bytes: Uint8Array): Draft {
   const file = WordFile.open(bytes);
+  const bodyLinks = file.webLinks();
+  const noteLinks = file.webLinks("footnotes");
   const notesPart = file.related("footnotes");
   const notes = new Map((notesPart ? elements(notesPart, "footnote") : []).map((el) => [attr(el, "id"), el]));
   const settings = file.related("settings");
@@ -62,22 +67,25 @@ export function readDraft(bytes: Uint8Array): Draft {
       cited.push({ paragraph, cited: attached.map(({ atl, fullSentence }) => ({ footnote: count++, atl, sentence: fullSentence })) });
       return inParagraph.map(({ id }, i) => {
         const { atl, fullSentence } = attached[i]!;
-        return { id, atl: slice(onOneLine, atl.start, atl.end), fullSentence: slice(onOneLine, fullSentence.start, fullSentence.end) };
+        return { id, atlLinks: linksIn([paragraph], bodyLinks, atl.start, atl.end), atl: slice(onOneLine, atl.start, atl.end), fullSentence: slice(onOneLine, fullSentence.start, fullSentence.end) };
       });
     });
     if (numbered.length === 0) continue;
 
     const firstNumber = findFirstNumber(sectPr, settings, footnotes.length);
-    numbered.forEach(({ id, atl, fullSentence }, i) => {
+    numbered.forEach(({ id, atl, atlLinks, fullSentence }, i) => {
       const stored = notes.get(id);
       if (!stored) throw damaged();
       const note = readParagraphs(stored, styles);
       lookForWarnings(note);
       noteParagraphs.set(id, { id, kind: "footnote", paragraphs: note, footnote: footnotes.length });
-      const btl = trim(joinLines(note));
+      const lines = joinLines(note);
+      const btl = trim(lines);
+      const start = lines.text.length - lines.text.trimStart().length;
       footnotes.push({
         number: firstNumber + i,
         atl: atl.text,
+        links: { atl: atlLinks, btl: linksIn(note, noteLinks, start, start + btl.text.length) },
         fullSentence: fullSentence.text,
         btl: btl.text,
         formats: { atl: atl.formats, fullSentence: fullSentence.formats, btl: btl.formats },

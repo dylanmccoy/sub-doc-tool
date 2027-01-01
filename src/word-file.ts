@@ -105,8 +105,8 @@ export class WordFile {
   }
 
   /** The addresses that a part, such as "comments", links to on the web, by ID. */
-  webLinks(kind: string): Map<string, string> {
-    const [path] = this.targets(this.documentPath, kind);
+  webLinks(kind?: string): Map<string, string> {
+    const path = kind ? this.targets(this.documentPath, kind)[0] : this.documentPath;
     return new Map(path === undefined ? [] : this.links(path).flatMap(({ id, target, isExternal }) => (isExternal ? [[id, target]] : [])));
   }
 

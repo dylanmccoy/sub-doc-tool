@@ -147,6 +147,12 @@ class Matcher {
     // The surest comes first. Each match can make others sure, so it starts over after any that finds something.
     const exactRules = [
       () => this.matchUnique(EVERYTHING, (b) => hasWords(this.before[b]!.fullSentence) || standsAlone(this.before[b]!.btl)),
+      // When the wording repeats, an exact destination can distinguish otherwise
+      // identical notes before their position breaks the tie.
+      () => this.matchUnique((one) => JSON.stringify([EVERYTHING(one), one.links]), (b) => {
+        const note = this.before[b]!;
+        return !!note.links?.btl.length && independent(note.btl) && hasWords(note.fullSentence);
+      }),
       () => this.matchByPosition(),
       () => this.matchUnique(BTL_AND_SENTENCE, (b, n) => hasWords(this.before[b]!.fullSentence) && !this.hasExactRival(b, n)),
       () => this.matchUnique(BTL, (b, n) => standsAlone(this.before[b]!.btl) && !this.isRepeated(this.before[b]!) && this.hasSupport(b, n) && !this.hasRival(b, n)),
