@@ -71,8 +71,11 @@ function startsSource(stretches: Stretch[], i: number): boolean {
   const cited = afterSignals(before.outline);
   const next = withoutSignal(stretch);
   // The first source often has no signal, and the next one's signal shows that both are cited: "Doe, Lamps 4 (1802). See also ...".
-  const isFirstBeforeSignal = before.follows === "sentence" && next !== stretch.outline;
-  if (!isCitation(cited, supportFor(before, cited) ?? (isFirstBeforeSignal ? "sentence" : undefined))) return false;
+  const beforeSignal = before.follows === "sentence" && next !== stretch.outline;
+  // Require a pinpoint page to distinguish a second citation from a bare cross-reference.
+  const beforePinpoint = stretch.follows === "semicolon" && /^.+,\s+supra\s+note\s+\d+,\s+at\s+\d/u.test(next);
+  const context = beforePinpoint ? "signal" : beforeSignal ? "sentence" : undefined;
+  if (!isCitation(cited, supportFor(before, cited) ?? context)) return false;
   if (stretch.follows === "semicolon") return !stretch.compares && isCitation(next, supportFor(stretch, next)) && !canShareTitle(cited, stretches.slice(i));
   // "Accord" can also be the subject of a sentence.
   return next !== stretch.outline && (isCitation(next, "signal") || (NAMES_A_SOURCE.test(next) && !/^(?:accord|contra)/i.test(stretch.outline)));
@@ -164,11 +167,14 @@ function findEnclosed(text: string): { enclosed: Span[]; unclosedFrom: number } 
   }
   unclosed.push(...open.map(({ start }) => start));
 
+  const brackets = enclosed.slice();
   for (const marks of QUOTES) {
     let start: number | undefined;
     let end: number | undefined;
     let isEndCertain = false;
     for (const { 0: character, index } of text.matchAll(marks)) {
+      // A missing closing quote in one explanatory parenthesis mustn't swallow the next citation.
+      if (brackets.some(({ start, end }) => start < index && index < end)) continue;
       const next = text.slice(index + 1);
       const canOpen = character === "“" || character === "„" || (character !== "”" && /(?:^|[\s([“‘"'—–/])$/.test(text.slice(0, index)) && /^\S/.test(next));
       if (canOpen) {
@@ -231,6 +237,8 @@ const DIVISION = "(?:§+|¶+|(?<!\\p{L})(?:ss?|arts?|amends?|chs?|pts?|secs?|tit
 
 /** The forms that name a law, a case or a document by its number. A title can hold these: "Oils Under Lamp Act § 5; Final Rule". */
 const NUMBERED = [
+  // A code section with a compound number and no section sign.
+  "^[^,]*\\bCode\\s+\\d+\\.\\d+[-–]\\d+",
   // "42 U.S.C. § 5" or "Lamp Act, 42 U.S.C. § 5"
   `^(?:[^,]*${ACT}[^,]*,\\s+)?${CODE}`,
   // "Lamp Act § 5", "Lamp Act of 1802, ch. 4, § 5" or "U.S. Const. art. I"
