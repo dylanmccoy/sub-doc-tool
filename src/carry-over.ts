@@ -29,6 +29,8 @@ export interface Previous {
   unplacedScreenshots: string[];
   /** The footnote whose entry each of people's own bookmarks is in, by its name in small letters. */
   bookmarked: Map<string, string>;
+  /** Only bookmarks on identified entry headings may be redirected to a new heading. */
+  headingTargets: Map<Element, string>;
   comments: SubDocComments;
 }
 
@@ -90,10 +92,13 @@ export class CarryOver {
 
   constructor(private readonly subDoc: SubDoc) {
     const { record, stored } = subDoc;
-    this.previous = { file: stored.file, toolVersion: record.toolVersion, footnoteIds: record.footnotes.map(({ id }) => id), unplaced: [], unplacedScreenshots: [], bookmarked: new Map(), comments: stored.comments };
+    this.previous = { file: stored.file, toolVersion: record.toolVersion, footnoteIds: record.footnotes.map(({ id }) => id), unplaced: [], unplacedScreenshots: [], bookmarked: new Map(), headingTargets: new Map(), comments: stored.comments };
     if (subDoc.isRecordLost) {
       this.keepEverything();
       return;
+    }
+    for (const [heading, { footnoteId }] of stored.starts) {
+      if (footnoteId) for (const mark of elements(heading, "bookmarkStart")) this.previous.headingTargets.set(mark, footnoteId);
     }
     this.findOwnRows();
     for (const [id, one] of this.own) this.ownContent.set(id, this.take(one, true));

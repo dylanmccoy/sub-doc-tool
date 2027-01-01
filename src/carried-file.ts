@@ -6,7 +6,7 @@ import type { Previous } from "./carry-over";
 import type { WrittenComments } from "./comment-writer";
 import { readHeadingBookmark, readMarkerName } from "./markers";
 import { escape } from "./markup";
-import { pointReferences } from "./word-references";
+import { pointReferences, referenceTargets } from "./word-references";
 import { recordsColors } from "./record";
 import { commentMarks, readCommentedWords } from "./sub-doc-comments";
 import { attr, childElements, elements, findW, isW, RELATIONSHIPS, valOf, W, type Link } from "./word-file";
@@ -47,7 +47,7 @@ export class CarriedFile {
   private readonly toolNamespaces: [prefix: string, uri: string][];
   private drawingId = 0;
 
-  constructor(private readonly previous: Previous, private readonly bookmarks: Bookmarks, private readonly newId: () => number, toolStyles: string, rootTag: string, private readonly comments: Pick<WrittenComments, "startedOn">) {
+  constructor(private readonly previous: Previous, private readonly bookmarks: Bookmarks, private readonly newId: () => number, toolStyles: string, private readonly rootTag: string, private readonly comments: Pick<WrittenComments, "startedOn">) {
     const { file } = previous;
     this.hasColorHistory = recordsColors(previous);
     for (const link of file.linksOf()) this.links.set(link.id, link);
@@ -135,6 +135,14 @@ export class CarriedFile {
    * and the new heading doesn't have it.
    */
   withLinks(body: string): string {
+    // Only now do we know which of people's own bookmarks survived the round.
+    if (/<(?:\w+:)?(?:fldSimple|instrText)\b/.test(body)) {
+      const xml = this.rootTag + this.declarations + ">" + body + "</w:document>";
+      const root = new DOMParser().parseFromString(xml, "text/xml").documentElement!;
+      pointReferences(root, referenceTargets(this.previous, this.bookmarks, root));
+      const result = this.serializer.serializeToString(root);
+      body = result.slice(result.indexOf(">") + 1, result.lastIndexOf("</w:document>"));
+    }
     const names = new Set(Array.from(body.matchAll(/<w:bookmarkStart [^>]*w:name="([^"]*)"/g), ([, name]) => name!.toLowerCase()));
     return body.replace(/(<w:hyperlink [^>]*w:anchor=")([^"]*)"/g, (all, start: string, anchor: string) => {
       const name = names.has(anchor.toLowerCase()) ? undefined : this.bookmarks.nameFor(this.previous.bookmarked.get(anchor.toLowerCase()) ?? "");
@@ -178,7 +186,7 @@ export class CarriedFile {
       if (id === "CurrentText" || id === "PreviousText") style.parentNode!.removeChild(style);
     }
     this.renameBookmarks(holder);
-    pointReferences(holder, (name) => this.bookmarks.nameFor(this.previous.bookmarked.get(name) ?? ""));
+
     for (const sdt of elements(holder, "sdt")) {
       const settings = findW(sdt, "sdtPr");
       if (settings && readMarkerName(valOf(settings, "tag"))) {
@@ -230,7 +238,10 @@ export class CarriedFile {
       ends.delete(attr(start, "id"));
       const isTools = name === INDEX || name === "_GoBack" || ENTRY_BOOKMARK.test(name) || readMarkerName(name) || readHeadingBookmark(name);
       if (isTools || !end) for (const el of [start, end]) el?.parentNode!.removeChild(el);
-      else for (const el of [start, end]) el.setAttributeNS(W, "w:id", String(this.bookmarks.newId()));
+      else {
+        const id = String(this.bookmarks.newId());
+        for (const el of [start, end]) el.setAttributeNS(W, "w:id", id);
+      }
     }
     for (const end of ends.values()) end.parentNode!.removeChild(end);
     for (const link of elements(holder, "hyperlink")) {

@@ -790,8 +790,37 @@ test.describe("Word references in Notes", () => {
       `<w:r><w:instrText>${code.slice(0, 3)}</w:instrText></w:r><w:r><w:instrText>${code.slice(3)}</w:instrText></w:r>` +
       '<w:r><w:fldChar w:fldCharType="separate"/></w:r>' + result + '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
 
+  test("a reference to words in another note keeps its own bookmark", () => {
+    const marked = '<w:bookmarkStart w:id="981" w:name="Own"/>' + t("a source") + '<w:bookmarkEnd w:id="981"/>';
+    const before = editRow(editRow(round1(WAX, OILS), 1, type("Notes", marked)), 0, type("Notes", field(true, "REF Own", t("a source"))));
+    const file = next(before, OILS, WAX).subDoc;
+    expect(xmlOf(file)).toContain('w:instr="REF Own"');
+    expect(findDamage(file)).toEqual([]);
+  });
+
+  test("a bookmark shared by two headings is too uncertain to carry as a reference", () => {
+    const before = editEntries(heading(round1(WAX, OILS)), (xml) =>
+      xml.replace(/(<w:r><w:t[^>]*>FN 1<\/w:t><\/w:r>)/, '<w:bookmarkStart w:id="901" w:name="_REF98765"/>$1<w:bookmarkEnd w:id="901"/>'));
+    const file = next(editRow(before, 0, type("Notes", field(false, 'ref &quot;_Ref98765&quot;', t("2")))), OILS, WAX).subDoc;
+    expect(sourcesOf(file, "FN 2")[0]!.fields.Notes).toEqual([expect.stringContaining("2 [Check ref _Ref98765")]);
+  });
+
   for (const kind of ["REF", "PAGEREF"]) for (const simple of [true, false]) {
     const form = simple ? "simple" : "complex";
+    for (const name of ["Entry_3", "_Ref98765"]) {
+      test(`${form} ${kind} warns beside missing ${name}, with or without a result`, () => {
+        const code = `${kind} ${name} \\h`;
+        const result = `<w:hyperlink w:anchor="${name}">${t("cached")}</w:hyperlink>`;
+        const notes = field(simple, code, result) + t(" then ") + field(simple, code, "");
+        const before = editRow(round1(WAX, OILS), 0, type("Notes", notes));
+        const file = next(before, WAX, OILS, ICE).subDoc;
+        const xml = xmlOf(file);
+        expect(xml).not.toMatch(/<w:(?:fldSimple|fldChar|instrText)|<w:hyperlink [^>]*><w:r><w:t[^>]*>cached/);
+        const warning = `[Check ${kind} ${name}. Could not find its bookmark.]`;
+        expect(sourcesOf(file, "FN 1")[0]!.fields.Notes).toEqual([`cached ${warning} then  ${warning}`]);
+        expect(findDamage(file)).toEqual([]);
+      });
+    }
     for (const name of ["Entry_2", "_Ref98765"]) {
       test(`${form} ${kind} to ${name} follows the heading`, () => {
         const code = (target: string) => ` ${kind} ${target} \\h `;
