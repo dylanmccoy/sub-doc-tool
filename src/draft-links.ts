@@ -1,3 +1,4 @@
+import { alignWords } from "./differences";
 import type { Paragraph } from "./paragraphs";
 import type { Span } from "./sentences";
 
@@ -39,6 +40,54 @@ function missing(links: DraftLink[], other: DraftLink[]): DraftLink[] {
   });
 }
 
+/** Identify the same passage on both sides of a wording edit. Aligned words
+ * can belong to only one link on each side. The surrounding boundaries also
+ * identify a link whose entire label was rewritten, including a whole ATL. */
+function alignedLinks(before: DraftLink[], now: DraftLink[], [oldText, text]: [string, string]) {
+  const pairs = new Map<DraftLink, DraftLink>();
+  const byStart = new Map(now.map((link) => [link.start, link]));
+  if (oldText === text) {
+    for (const link of before) {
+      const other = byStart.get(link.start);
+      if (other?.end === link.end) pairs.set(link, other);
+    }
+    return pairs;
+  }
+  const following = new Map([[0, 0]]);
+  const preceding = new Map([[oldText.length, text.length]]);
+  const forward = new Map<DraftLink, DraftLink | undefined>();
+  const backward = new Map<DraftLink, DraftLink | undefined>();
+  const suggest = (from: DraftLink, to: DraftLink, candidates: typeof forward) =>
+    candidates.set(from, candidates.has(from) && candidates.get(from) !== to ? undefined : to);
+  alignWords(oldText, text, (left, right) => {
+    const size = left.word.length;
+    following.set(left.index + size, right.index + size);
+    preceding.set(left.index, right.index);
+    if (!left.word.trim()) return;
+    for (const link of before) {
+      const start = Math.max(left.index, link.start);
+      const end = Math.min(left.index + size, link.end);
+      if (start >= end) continue;
+      const shift = right.index - left.index;
+      for (const other of now) {
+        if (other.start >= end + shift || other.end <= start + shift) continue;
+        suggest(link, other, forward);
+        suggest(other, link, backward);
+      }
+    }
+  });
+  for (const link of before) {
+    const start = following.get(link.start);
+    const bounded = start === undefined ? undefined : byStart.get(start);
+    if (bounded && bounded.end === preceding.get(link.end)) pairs.set(link, bounded);
+    else {
+      const other = forward.get(link);
+      if (other && backward.get(other) === link) pairs.set(link, other);
+    }
+  }
+  return pairs;
+}
+
 interface LinkEdit {
   old?: string;
   url?: string;
@@ -49,33 +98,11 @@ interface LinkEdit {
 export function linkEdits(before: DraftLink[], now: DraftLink[], words?: [string, string]): LinkEdit[] {
   if (!before.length && !now.length) return [];
   if (words) {
-    const [was, current] = words;
-    // An edit between two stable boundaries can shift offsets. Keep links
-    // outside that edit, and links surrounding it (including a whole ATL).
-    if (before[0]?.start === 0 && before[0].end === was.length && now[0]?.start === 0 && now[0].end === current.length) {
-      return before[0].url === now[0].url ? [] : [{ old: before[0].url, url: now[0].url }];
-    }
-    const limit = Math.min(was.length, current.length);
-    let prefix = 0, suffix = 0;
-    while (prefix < limit && was[prefix] === current[prefix]) prefix++;
-    while (suffix < limit - prefix && was.at(-1 - suffix) === current.at(-1 - suffix)) suffix++;
-    const key = (text: string, { start, end }: DraftLink) => {
-      const trailing = text.length - end;
-      if (end <= prefix) return `before:${start}:${end}`;
-      if (start >= text.length - suffix) return `after:${text.length - start}:${trailing}`;
-      if (start <= prefix && trailing <= suffix) return `around:${start}:${trailing}`;
-      // Between edits, count repeated labels in the visible text, including
-      // unlinked occurrences. A changed count leaves the pairing uncertain.
-      const label = text.slice(start, end);
-      if (was.split(label).length !== current.split(label).length) return;
-      return `words:${text.slice(0, start).split(label).length}:${label}`;
-    };
-    const byPassage = new Map(now.map((link) => [key(current, link), link]));
+    const pairs = alignedLinks(before, now, words);
     const unused = new Set(now);
     const edits: LinkEdit[] = [];
     for (const link of before) {
-      const passage = key(was, link);
-      const right = passage === undefined ? undefined : byPassage.get(passage);
+      const right = pairs.get(link);
       if (right) unused.delete(right);
       if (link.url !== right?.url) edits.push({ old: link.url, url: right?.url });
     }

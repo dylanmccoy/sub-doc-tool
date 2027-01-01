@@ -434,6 +434,25 @@ test.describe("draft hyperlinks", () => {
     expect(readBack(subDoc, { hasSourcing: true })[0]!.heading).not.toContain("link");
     expect(rows(subDoc)).toEqual(["PROOF-1"]);
   });
+  test("a replacement with an edited link label and a second wording edit still separates proof", () => {
+    const draft = (name: string, url: string, tail: string) => buildDraft({
+      body: p(`<w:fldSimple w:instr=' HYPERLINK "${url}" '>${t(name)}</w:fldSimple>`, t(tail), fn(1)),
+      footnotes: { 1: "Lamp Act § 5." },
+    });
+    const { subDoc } = createSubDoc({ previousSubDoc: proof(draft("Tiny lamps", b, " glow.")), draft: draft("Small lamps", b + "#proof", " glow brightly.") });
+    expect(readBack(subDoc, { hasSourcing: true })[0]!.heading).toContain(`link changed from ${b} to ${b}#proof`);
+    expect(rows(subDoc)).toEqual([expect.not.stringContaining("PROOF-"), expect.stringContaining("PROOF-1")]);
+  });
+  test("unlinked repetitions inserted between two links do not disturb their destinations", () => {
+    const draft = (edited: boolean) => buildDraft({
+      body: p(t(edited ? "Small " : "Tiny "), '<w:fldSimple w:instr=\' HYPERLINK "https://example.org/A" \'>' + t("lamps") + "</w:fldSimple>",
+        t(edited ? " glow near lamps and big " : " glow near big "), '<w:fldSimple w:instr=\' HYPERLINK "https://example.org/B" \'>' + t("lamps") + "</w:fldSimple>", t(edited ? " today." : "."), fn(1)),
+      footnotes: { 1: "Lamp Act § 5." },
+    });
+    const { subDoc } = createSubDoc({ previousSubDoc: proof(draft(false)), draft: draft(true) });
+    expect(readBack(subDoc, { hasSourcing: true })[0]!.heading).not.toContain("link");
+    expect(rows(subDoc)).toEqual(["PROOF-1"]);
+  });
   test("ATL destination changes require checks on all sources", () => {
     const previousSubDoc = signed(linkedDraft(a, ["", ""]));
     const { subDoc } = createSubDoc({ previousSubDoc, draft: linkedDraft(b, ["", ""]) });
