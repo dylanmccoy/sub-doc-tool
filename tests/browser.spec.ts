@@ -33,6 +33,27 @@ test.beforeEach(async ({ page, context }) => {
 const createButton = (page: Page) => page.getByRole("button", { name: "Create sub doc" });
 const messages = (page: Page) => page.getByRole("status");
 
+test("required steps count file selections for the chosen round, even before validation", async ({ page }) => {
+  const progress = page.getByText(/of 2 required steps complete/);
+  const draft = page.getByLabel("Article draft");
+  await expect(progress).toHaveText("1 of 2 required steps complete");
+  await expect(progress).toHaveAttribute("aria-live", "polite");
+  await expect(page.getByRole("radio", { name: "First round" })).toBeChecked();
+  await createButton(page).click();
+  await expect(messages(page)).toHaveText("Select an article draft first.");
+  await draft.setInputFiles(draftFile);
+  await expect(progress).toHaveText("2 of 2 required steps complete");
+  await page.getByRole("radio", { name: "Next round" }).check();
+  await expect(progress).toHaveText("1 of 2 required steps complete");
+  await page.getByLabel("Current sub doc").setInputFiles(draftFile);
+  await expect(progress).toHaveText("2 of 2 required steps complete");
+  await expect(assignmentCheck(page)).toContainText("doesn't have the information this tool stores");
+  await draft.setInputFiles([]);
+  await expect(progress).toHaveText("1 of 2 required steps complete");
+  await page.getByRole("radio", { name: "First round" }).check();
+  await expect(progress).toHaveText("1 of 2 required steps complete");
+});
+
 test("open from disk, select a draft, download the sub doc, with no network requests", async ({ page }) => {
   await expect(page.getByText(`Version ${version}`)).toBeVisible();
 
@@ -63,7 +84,7 @@ test("open from disk, select a draft, download the sub doc, with no network requ
 
 test("the lead is told what is damaged before a new round, can cancel or go on, and the screenshots and notes are in it", async ({ page }) => {
   const current = readFileSync("tests/fixtures/worked-in.docx");
-  await page.getByLabel("The next round").check();
+  await page.getByLabel("Next round").check();
   await page.getByLabel("Current sub doc (.docx)").setInputFiles("tests/fixtures/worked-in.docx");
   await page.getByLabel("Article draft").setInputFiles(draftFile);
   let downloads = 0;
@@ -103,7 +124,7 @@ test("the lead can settle individual Unsure entries or skip them all in one clic
   });
   const file = (buffer: Uint8Array) => ({ name: "draft.docx", mimeType: "", buffer: Buffer.from(buffer) });
   const first = createSubDoc({ draft: draft(true), cc: [{ person: "Ana Lark", footnotes: "1-3" }] });
-  await page.getByLabel("The next round").check();
+  await page.getByLabel("Next round").check();
   await page.getByLabel("Current sub doc (.docx)").setInputFiles(file(first.subDoc));
   await page.getByLabel("Article draft").setInputFiles(file(draft(false)));
   const review = page.getByText("Review 3 Unsure entries");
@@ -125,8 +146,8 @@ test("the lead can settle individual Unsure entries or skip them all in one clic
   await expect(rows.nth(1)).not.toContainText("Cy Fenn");
   await expect(rows.nth(2)).toContainText("Cy Fenn");
   await expect(batch).toContainText("Review the assignments");
-  await page.getByLabel("Round 1, from the first draft").check();
-  await page.getByLabel("The next round").check();
+  await page.getByLabel("First round").check();
+  await page.getByLabel("Next round").check();
   await expect(one.getByLabel("Same footnote")).toBeChecked();
   await expect(batch.locator(".batch-label")).toHaveText(["Changed", "New", "Unsure"]);
   const getEntries = async (button: string) => {
@@ -184,7 +205,7 @@ test("confirming a match keeps assignments when a manual split changes the prece
 
 async function assignSecondCitation(page: Page, previous: Uint8Array, draft: Uint8Array, choice: string) {
   const file = (buffer: Uint8Array) => ({ name: "draft.docx", mimeType: "", buffer: Buffer.from(buffer) });
-  await page.getByLabel("The next round").check();
+  await page.getByLabel("Next round").check();
   await page.getByLabel("Current sub doc (.docx)").setInputFiles(file(previous));
   await page.getByLabel("Article draft").setInputFiles(file(draft));
   const batch = page.getByRole("region", { name: "Assign CC and QC" });
@@ -214,7 +235,7 @@ test("the next round is made from the current sub doc and a new draft, after a r
   await createButton(page).click();
   const current = await (await first).path();
 
-  await page.getByLabel("The next round").check();
+  await page.getByLabel("Next round").check();
   await expect(reminder).toBeVisible();
   await expect(notReady).toBeVisible();
   await expect(page.getByText("It carries over the sourcing and the sub doc comments.")).toBeVisible();
@@ -246,7 +267,7 @@ test("the next round is made from the current sub doc and a new draft, after a r
   // A wrong file is explained as soon as it is selected.
   await page.getByLabel("Current sub doc (.docx)").setInputFiles(draftFile);
   await expect(assignmentCheck(page)).toContainText("doesn't have the information this tool stores in a sub doc");
-  await page.getByLabel("Round 1, from the first draft").check();
+  await page.getByLabel("First round").check();
   await expect(page.getByLabel("CC person")).toHaveValue("Ana Lark");
   await expect(reminder).toBeHidden();
 });
@@ -494,7 +515,7 @@ test("in a later round, the lead sees sources needing sign-offs and assigns CC a
     footnotes: { 1: `See ${doe}; ${smith.replace("47", "49")}.`, 2: `${roe}.`, 3: "Carl Moss, Wax 7 (1805)." },
   });
 
-  await page.getByLabel("The next round").check();
+  await page.getByLabel("Next round").check();
   await page.getByLabel("Current sub doc (.docx)").setInputFiles({ name: "round-1.docx", mimeType: "", buffer: r1 });
   await page.getByLabel("Article draft").setInputFiles({ name: "draft-2.docx", mimeType: "", buffer: draft2 });
 
@@ -605,7 +626,7 @@ test("UI does not falsely claim a dated row will finish when left unassigned, an
     }),
   );
 
-  await page.getByLabel("The next round").check();
+  await page.getByLabel("Next round").check();
   await page.getByLabel("Current sub doc (.docx)").setInputFiles({ name: "round-1.docx", mimeType: "", buffer: r1 });
   await page.getByLabel("Article draft").setInputFiles({ name: "draft-2.docx", mimeType: "", buffer: draft });
 
@@ -659,7 +680,7 @@ test("UI reports per-job counts truthfully when selected rows have different ope
     }),
   );
 
-  await page.getByLabel("The next round").check();
+  await page.getByLabel("Next round").check();
   await page.getByLabel("Current sub doc (.docx)").setInputFiles({ name: "round-1.docx", mimeType: "", buffer: r1 });
   await page.getByLabel("Article draft").setInputFiles({ name: "draft-2.docx", mimeType: "", buffer: draft });
 

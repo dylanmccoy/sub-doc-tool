@@ -6,6 +6,7 @@ import { LeadError } from "../lead-error";
 import { tidyName } from "../typed-text";
 
 const form = document.querySelector("form")!;
+const progress = document.querySelector<HTMLElement>("#progress")!;
 const input = document.querySelector<HTMLInputElement>("#draft")!;
 const isNextRound = document.querySelector<HTMLInputElement>("#next-round")!;
 const subDocInput = document.querySelector<HTMLInputElement>("#sub-doc")!;
@@ -501,6 +502,10 @@ function setDisabled(disabled: boolean) {
 function showRound() {
   firstRoundOnly.hidden = isNextRound.checked;
   nextRoundOnly.hidden = !isNextRound.checked;
+  const complete = "draft" in selectedFiles();
+  const text = `${complete ? 2 : 1} of 2 required steps complete`;
+  if (progress.textContent !== text) progress.textContent = text;
+  form.classList.toggle("files-selected", complete);
 }
 
 batchApply.addEventListener("click", () => applyBatch(false));
