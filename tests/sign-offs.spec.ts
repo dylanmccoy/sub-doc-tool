@@ -453,6 +453,21 @@ test.describe("draft hyperlinks", () => {
     expect(readBack(subDoc, { hasSourcing: true })[0]!.heading).not.toContain("link");
     expect(rows(subDoc)).toEqual(["PROOF-1"]);
   });
+  for (const change of [false, true]) {
+    test(`moving an intact linked phrase across a sentence, destination changed = ${change}`, () => {
+      const draft = (moved: boolean) => {
+        const url = moved && change ? b + "#proof" : b;
+        const lamps = `<w:fldSimple w:instr=' HYPERLINK "${url}" '>${t("lamps")}</w:fldSimple>`;
+        const body = moved ? p(t("Despite wind from the hills, tiny "), lamps, t(" glow."), fn(1)) : p(t("Tiny "), lamps, t(", despite wind from the hills, glow."), fn(1));
+        return buildDraft({ body, footnotes: { 1: "Lamp Act § 5." } });
+      };
+      const { subDoc } = createSubDoc({ previousSubDoc: proof(draft(false)), draft: draft(true) });
+      const { heading } = readBack(subDoc, { hasSourcing: true })[0]!;
+      if (change) expect(heading).toContain(`link changed from ${b} to ${b}#proof`);
+      else expect(heading).not.toContain("link");
+      expect(rows(subDoc)).toEqual(change ? [expect.not.stringContaining("PROOF-"), expect.stringContaining("PROOF-1")] : ["PROOF-1"]);
+    });
+  }
   test("ATL destination changes require checks on all sources", () => {
     const previousSubDoc = signed(linkedDraft(a, ["", ""]));
     const { subDoc } = createSubDoc({ previousSubDoc, draft: linkedDraft(b, ["", ""]) });

@@ -85,6 +85,19 @@ function alignedLinks(before: DraftLink[], now: DraftLink[], [oldText, text]: [s
       if (other && backward.get(other) === link) pairs.set(link, other);
     }
   }
+  // A phrase moved across the sentence may lie outside the ordered alignment.
+  // Accept its label only if it is unique in both texts, even outside links.
+  const taken = new Set(pairs.values());
+  for (const link of before) {
+    if (pairs.has(link)) continue;
+    const words = oldText.slice(link.start, link.end);
+    const start = text.indexOf(words);
+    const other = byStart.get(start);
+    if (!other || taken.has(other) || other.end !== start + words.length) continue;
+    if (oldText.indexOf(words) !== oldText.lastIndexOf(words) || start !== text.lastIndexOf(words)) continue;
+    pairs.set(link, other);
+    taken.add(other);
+  }
   return pairs;
 }
 
