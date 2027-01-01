@@ -1,5 +1,5 @@
 import { crossReferenceRanges, findCrossReferences, mentionedFootnotes, mentionedNeighbors, unlinkedMentionedFootnotes } from "./cross-references";
-import { linkChanges, linksBySource } from "./draft-links";
+import { linkChanges, linkEdits, linksBySource } from "./draft-links";
 import type { Footnote } from "./draft-reader";
 import { sameFormat, sameFormats, slice, withoutColors, type FormattedText, type FormatSpan } from "./formatted-text";
 import { DELETED_TITLE, type Change } from "./labels";
@@ -100,7 +100,7 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
         const reason = `Returned from “${DELETED_TITLE}” (old footnote ${old.number}). Check the earlier sourcing and get new CC and QC sign-offs`;
         const sources = sameSources(old, now[n]!);
         const links = compareSourceLinks([old], now[n]!, sources);
-        if (old.links) links.push(...linkChanges("ATL", old.links.atl, now[n]!.links?.atl ?? [], old.atl === now[n]!.atl));
+        if (old.links) links.push(...linkChanges("ATL", old.links.atl, now[n]!.links?.atl ?? [], [old.atl, now[n]!.atl]));
         return { returned, ...(links.length && { sources }), change: { label: "New", reason: [reason, ...links].join(". ") }, needsNewSignOffs: old.sources.map(() => true) };
       }
       const combo = combinations.get(n);
@@ -111,7 +111,7 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
         const oldNotes = combo.before.map((b) => before[b]!);
         const linkReasons = compareSourceLinks(oldNotes, now[n]!, sources);
         for (const old of oldNotes) {
-          if (old.links) linkReasons.push(...linkChanges(`Old FN ${old.number} ATL`, old.links.atl, now[n]!.links?.atl ?? []));
+          if (old.links) linkReasons.push(...linkChanges(`Old FN ${old.number} ATL`, old.links.atl, now[n]!.links?.atl ?? [], [old.atl, now[n]!.atl]));
         }
         const ownerOf = combo.before.flatMap((b) => before[b]!.sources.map(() => b));
         const localSources = combo.before.flatMap((b) => before[b]!.sources);
@@ -287,7 +287,7 @@ function compareSourceLinks(before: Footnote[], now: Footnote, { sources }: Sour
   ) : [];
   sources.forEach((source, i) => {
     if (source.previous === undefined || !was[source.previous]) return;
-    const changes = linkChanges(`BTL part ${i + 1}`, was[source.previous]!, current[i]!, old[source.previous]!.text === source.text);
+    const changes = linkChanges(`BTL part ${i + 1}`, was[source.previous]!, current[i]!, [old[source.previous]!.text, source.text]);
     if (changes.length) {
       reasons.push(...changes);
       unmatched.push(source.previous);
@@ -297,7 +297,7 @@ function compareSourceLinks(before: Footnote[], now: Footnote, { sources }: Sour
   // Identically worded citations can exchange places. Reuse only an unclaimed row.
   sources.forEach((source, i) => {
     if (source.previous !== undefined || !current[i]!.length) return;
-    const matches = unmatched.filter((j) => cleanSource(source.text) === cleanSource(old[j]!.text) && !linkChanges("", was[j]!, current[i]!, source.text === old[j]!.text).length);
+    const matches = unmatched.filter((j) => cleanSource(source.text) === cleanSource(old[j]!.text) && !linkChanges("", was[j]!, current[i]!, [old[j]!.text, source.text]).length);
     if (matches.length !== 1) return;
     const same = sources.filter((other, k) => other.previous === undefined && cleanSource(other.text) === cleanSource(source.text) && !linkChanges("", current[k]!, current[i]!).length);
     if (same.length !== 1) return;
@@ -336,6 +336,7 @@ interface ChangedRef {
   start: number;
   end: number;
   unlinked?: true;
+  old?: { number: number; start: number };
 }
 
 /** Works out what changed about footnotes that are in both rounds. */
@@ -361,7 +362,7 @@ class Differences {
     private readonly before: Footnote[],
     private readonly now: Footnote[],
     private readonly matches: Map<number, number>,
-    private readonly previousOf: Map<number, number>,
+    previousOf: Map<number, number>,
     citesAnother: Set<number>,
     meant: Meanings,
     means: Meanings,
@@ -373,7 +374,7 @@ class Differences {
       const isSameWording = b !== undefined && numberless(before[b]!.btl) === numberless(footnote.btl);
       const isEdited = b !== undefined && !isSameWording;
       const btlRefs = b === undefined ? this.changedRefSpans(undefined, footnote.btl) : this.changedRefSpans(before[b]!.btl, footnote.btl)
-        .filter((ref) => !this.stillNamesSameSource(ref, n, means));
+        .filter((ref) => !this.stillNamesSameSource(ref, b, n, meant, means));
       const btlNotes = [...new Set(btlRefs.map(({ number }) => number))];
       const sentenceBefore = b === undefined ? undefined : new Set(mentionedFootnotes(before[b]!.fullSentence));
       const sentenceNotes = mentionedFootnotes(footnote.fullSentence).filter((number) => (sentenceBefore?.has(number) ?? true) && !this.isSameNote(number));
@@ -435,7 +436,7 @@ class Differences {
           }
           for (let k = 0; k < newRange.numbers.length; k++) {
             if (!this.isSameRefPair(oldRange.numbers[k]!, newRange.numbers[k]!)) {
-              changed.push({ number: newRange.numbers[k]!, start: newRange.start, end: newRange.end });
+              changed.push({ number: newRange.numbers[k]!, start: newRange.start, end: newRange.end, old: { number: oldRange.numbers[k]!, start: oldRange.start } });
             }
           }
         }
@@ -453,34 +454,37 @@ class Differences {
   }
 
   /** A named supra can identify just one of several sources in a note with an edited link. */
-  private stillNamesSameSource(ref: ChangedRef, n: number, means: Meanings): boolean {
-    if (ref.unlinked) return false;
+  private stillNamesSameSource(ref: ChangedRef, b: number, n: number, meant: Meanings, means: Meanings): boolean {
+    if (!ref.old) return false;
+    const previous = this.findUnique(this.before, ref.old.number);
     const target = this.findUnique(this.now, ref.number);
-    if (target === undefined) return false;
-    const previous = this.previousOf.get(target);
-    if (previous === undefined || this.matches.get(previous) !== target) return false;
+    if (previous === undefined || target === undefined || this.matches.get(previous) !== target) return false;
     const [old, now] = [this.before[previous]!, this.now[target]!];
-    if (!old.links || old.btl !== now.btl || !linkChanges("BTL", old.links.btl, now.links?.btl ?? []).length) return false;
-    let offset = 0;
-    const part = this.now[n]!.sources.find(({ text }) => (offset += text.length) > ref.start);
-    if (!part) return false;
-    const name = fullCitation(means.ofParts(n, [part.text])[0]!)?.written;
-    if (!name) return false;
-    // A single source row can hold several citations. Limit the comparison to
-    // the unambiguous full citation, even if the row also cites another work.
-    const start = now.btl.indexOf(name);
-    if (start < 0 || start !== now.btl.lastIndexOf(name)) return false;
-    const inCitation = (link: { start: number; end: number }) => link.end > start && link.start < start + name.length;
-    const then = old.links.btl.filter(inCitation);
-    const here = now.links?.btl.filter(inCitation) ?? [];
-    return !linkChanges("BTL", then, here, true).length;
+    if (!old.links || !linkEdits(old.links.btl, now.links?.btl ?? [], [old.btl, now.btl]).length) return false;
+
+    // Resolve each reference in its own round. A single row can hold several
+    // citations, so compare only the links on the named citation, relative to it.
+    const cited = (round: Footnote[], meanings: Meanings, place: number, start: number, note: Footnote) => {
+      let end = 0;
+      const part = round[place]!.sources.find(({ text }) => (end += text.length) > start);
+      if (!part) return;
+      const name = fullCitation(meanings.ofParts(place, [part.text])[0]!)?.written;
+      if (!name) return;
+      const at = note.btl.indexOf(name);
+      if (at < 0 || at !== note.btl.lastIndexOf(name)) return;
+      const links = linksBySource(note.links?.btl ?? [], [{ text: note.btl.slice(0, at) }, { text: name }])[1]!;
+      return { name, links };
+    };
+    const then = cited(this.before, meant, b, ref.old.start, old);
+    const here = cited(this.now, means, n, ref.start, now);
+    return !!then && !!here && then.name === here.name && !linkEdits(then.links, here.links, [then.name, here.name]).length;
   }
 
   /** Whether two footnotes are the same one, and it still has the source that a reference to it can mean. */
   private isSameTarget(b: number, n: number): boolean {
     const [before, now] = [this.before[b]!.btl, this.now[n]!.btl];
     const oldLinks = this.before[b]!.links;
-    if (oldLinks && linkChanges("BTL", oldLinks.btl, this.now[n]!.links?.btl ?? []).length) return false;
+    if (oldLinks && linkEdits(oldLinks.btl, this.now[n]!.links?.btl ?? [], [before, now]).length) return false;
     return this.matches.get(b) === n && (before === now || (stillCites(before, now) && this.keepsNotes(before, now)));
   }
 
@@ -526,7 +530,7 @@ class Differences {
     const [before, now] = [this.before[b]!, this.now[n]!];
     const { sentenceNotes, sentenceNeighbor, btlRefs, btlNeighbor, previousSource } = this.mayCiteAnother[n]!;
     const wholeChanged =
-      (before.links && linkChanges("ATL", before.links.atl, now.links?.atl ?? [], before.atl === now.atl).length > 0) ||
+      (before.links && linkChanges("ATL", before.links.atl, now.links?.atl ?? [], [before.atl, now.atl]).length > 0) ||
       now.fullSentence !== before.fullSentence ||
       now.atl !== before.atl ||
       this.unknownColor(now, hasColorHistory) ||
@@ -570,7 +574,7 @@ class Differences {
   needsNewSignOffsForCombined(oldB: number, n: number, source: SourceMatches["sources"][number], oldSource: FormattedText, hasColorHistory: boolean): boolean {
     if (source.previous === undefined || source.isEdited) return true;
     const [before, now] = [this.before[oldB]!, this.now[n]!];
-    if (before.links && linkChanges("ATL", before.links.atl, now.links?.atl ?? [], before.atl === now.atl).length) return true;
+    if (before.links && linkChanges("ATL", before.links.atl, now.links?.atl ?? [], [before.atl, now.atl]).length) return true;
     const sentenceBefore = new Set(mentionedFootnotes(before.fullSentence));
     const sentenceNotes = mentionedFootnotes(now.fullSentence).filter((number) => sentenceBefore.has(number) && !this.isSameNote(number));
     const sentenceNeighbor = mentionedNeighbors(now.fullSentence, this.neighborLimit).some((steps) => !this.isSameNeighbor(oldB, n, steps));
@@ -651,7 +655,7 @@ class Differences {
     const reasons = [
       splitText,
       ...linkReasons,
-      ...(before.links ? linkChanges("ATL", before.links.atl, now.links?.atl ?? [], before.atl === now.atl) : []),
+      ...(before.links ? linkChanges("ATL", before.links.atl, now.links?.atl ?? [], [before.atl, now.atl]) : []),
       !isSameWording && "The BTL changed",
       unknownColor && "The earlier sub doc didn't record text colors. Check them in the earlier draft",
       now.fullSentence !== before.fullSentence && "The sentence changed",

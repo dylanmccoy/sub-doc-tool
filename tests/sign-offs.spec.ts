@@ -317,6 +317,85 @@ test.describe("draft hyperlinks", () => {
       expect(signOffSummary(subDoc, "FN 1", true)).toEqual([["2 CC -", "2 QC -"], history]);
     }
   });
+  for (const [name, urls, expected, separate] of [
+    ["swap", ["", "B", "A"], ["changed from A to B", "changed from B to A"], true],
+    ["swap plus addition", ["X", "B", "A"], ["added: X", "changed from A to B", "changed from B to A"], true],
+    ["add and remove on different words", ["X", "A", ""], ["added: X", "removed: B"], false],
+    ["replacement and an added copy", ["A", "B", "B"], ["added: A", "changed from A to B"], true],
+  ] as const) {
+    for (const first of ["Tiny", "Small"]) test(`ATL starts with ${first}, ${name}`, () => {
+      const url = (part: string) => "https://example.org/" + part;
+      const draft = (links: readonly string[], opening = "Tiny") => {
+        const body = [opening, "lamps", "glow"].flatMap((word, i) => [
+          links[i] ? `<w:fldSimple w:instr=' HYPERLINK "${url(links[i]!)}" '>${t(word)}</w:fldSimple>` : t(word), t(i === 2 ? "." : " "),
+        ]);
+        return buildDraft({ body: p(...body, fn(1)), footnotes: { 1: "Lamp Act § 5." } });
+      };
+      const { subDoc } = createSubDoc({ previousSubDoc: proof(draft(["", "A", "B"])), draft: draft(urls, first) });
+      const { heading } = readBack(subDoc, { hasSourcing: true })[0]!;
+      const reported = heading.replaceAll(url(""), "").split("ATL link ").slice(1).map((part) => part.split(". ")[0]);
+      expect(reported.sort()).toEqual([...expected].sort());
+      expect(signOffSummary(subDoc, "FN 1", true)).toEqual(separate ? [["2 CC -", "2 QC -"], history] : [again]);
+      expect(rows(subDoc).at(-1)).toContain("PROOF-1");
+    });
+  }
+  const referringDraft = (first: string, second: string, changed: boolean, cited: number) => {
+    const link = (text: string, url: string) => `<w:fldSimple w:instr=' HYPERLINK "https://example.org/${url}" '>${t(text)}</w:fldSimple>`;
+    const note = (name: string) => p(link("Brook, Lamps 5 (1802)", name), t("; "), link("Birch, Wick 7 (1803)", name === "B" && changed ? "E" : "D"), t("."));
+    return buildDraft({
+      body: p(t(first + " lamps glow."), fn(1)) + p(t(second + " lamps glow."), fn(2)) + p(t("Wax melts."), fn(3)),
+      footnotes: { 1: note(first), 2: note(second), 3: `Brook, supra note ${cited}.` },
+    });
+  };
+  for (const [name, current, unchanged] of [
+    ["reference retargeted", referringDraft("A", "B", true, 2), false],
+    ["target renumbered away", referringDraft("B", "A", true, 1), false],
+    ["reference follows renumbering", referringDraft("B", "A", true, 2), true],
+  ] as const) {
+    test(`named supra with same citation words but different destinations, ${name}`, () => {
+      const { subDoc } = createSubDoc({ previousSubDoc: signed(referringDraft("A", "B", false, 1)), draft: current });
+      expect(signOffSummary(subDoc, "FN 3", true)).toEqual([unchanged ? history : again]);
+    });
+  }
+  test("named supra ignores another linked citation added to the target", () => {
+    const draft = (add: boolean) => buildDraft({
+      body: p(t("Lamps glow."), fn(1)) + p(t("Wax melts."), fn(2)),
+      footnotes: {
+        1: p(t("Brook, Lamps 5 (1802)"), add ? t("; ") + `<w:fldSimple w:instr=' HYPERLINK "${b}" '>${t("Birch, Wick 7 (1803)")}</w:fldSimple>` : "", t(".")),
+        2: "Brook, supra note 1.",
+      },
+    });
+    const { subDoc } = createSubDoc({ previousSubDoc: signed(draft(false)), draft: draft(true) });
+    expect(signOffSummary(subDoc, "FN 2", true)).toEqual([history]);
+  });
+  test("moving a URL off the named citation prompts checks on its supra", () => {
+    const draft = (moved: boolean) => {
+      const link = (text: string) => `<w:fldSimple w:instr=' HYPERLINK "${b}" '>${t(text)}</w:fldSimple>`;
+      return buildDraft({
+        body: p(t("Lamps glow."), fn(1)) + p(t("Wax melts."), fn(2)),
+        footnotes: {
+          1: p((moved ? t : link)("Brook, Lamps 5 (1802)"), t("; "), (moved ? link : t)("Birch, Wick 7 (1803)"), t(".")),
+          2: "Brook, supra note 1.",
+        },
+      });
+    };
+    const { subDoc } = createSubDoc({ previousSubDoc: signed(draft(false)), draft: draft(true) });
+    expect(signOffSummary(subDoc, "FN 2", true)).toEqual([again]);
+  });
+  test("moving an existing URL onto a newly added source affects the originally named source", () => {
+    const draft = (moved: boolean) => {
+      const link = (text: string) => `<w:fldSimple w:instr=' HYPERLINK "${b}" '>${t(text)}</w:fldSimple>`;
+      return buildDraft({
+        body: p(t("Lamps glow."), fn(1)) + p(t("Wax melts."), fn(2)),
+        footnotes: {
+          1: p((moved ? t : link)("Brook, Lamps 5 (1802)"), moved ? t("; ") + link("Birch, Wick 7 (1803)") : "", t(".")),
+          2: "Brook, supra note 1.",
+        },
+      });
+    };
+    const { subDoc } = createSubDoc({ previousSubDoc: signed(draft(false)), draft: draft(true) });
+    expect(signOffSummary(subDoc, "FN 2", true)).toEqual([again]);
+  });
   test("ATL destination changes require checks on all sources", () => {
     const previousSubDoc = signed(linkedDraft(a, ["", ""]));
     const { subDoc } = createSubDoc({ previousSubDoc, draft: linkedDraft(b, ["", ""]) });

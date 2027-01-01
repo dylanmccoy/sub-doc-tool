@@ -39,24 +39,51 @@ function missing(links: DraftLink[], other: DraftLink[]): DraftLink[] {
   });
 }
 
-export function destinationReplaced(before: DraftLink[], now: DraftLink[]): boolean {
-  return before.length > 0 && now.length > 0 && missing(before, now).length > 0 && missing(now, before).length > 0;
+interface LinkEdit {
+  old?: string;
+  url?: string;
 }
 
-export function linkChanges(field: string, before: DraftLink[], now: DraftLink[], sameText = false): string[] {
-  if (sameText && before.length === now.length && before.every(({ url }, i) => url === now[i]!.url)) {
-    return before.flatMap(({ start, end, url }, i) => start !== now[i]!.start || end !== now[i]!.end ? [`${field} link moved to different text: ${url}`] : []);
+/** When the wording is unchanged, each passage identifies its own link. In
+ * particular a swap replaces two links even though both URLs are still present. */
+export function linkEdits(before: DraftLink[], now: DraftLink[], words?: [string, string]): LinkEdit[] {
+  if (!before.length && !now.length) return [];
+  if (words) {
+    const [was, current] = words;
+    // After a wording edit, only a unique stretch of unchanged linked text
+    // identifies the same passage. Other links are shown as removed or added.
+    const key = (text: string, { start, end }: DraftLink) => {
+      if (was === current) return `${start}:${end}`;
+      const label = text.slice(start, end);
+      return words.every((one) => one.indexOf(label) === one.lastIndexOf(label)) ? label : undefined;
+    };
+    const byPassage = new Map(now.map((link) => [key(current, link), link]));
+    const unused = new Set(now);
+    const edits: LinkEdit[] = [];
+    for (const link of before) {
+      const passage = key(was, link);
+      const right = passage === undefined ? undefined : byPassage.get(passage);
+      if (right) unused.delete(right);
+      if (link.url !== right?.url) edits.push({ old: link.url, url: right?.url });
+    }
+    for (const { url } of unused) edits.push({ url });
+    return edits;
   }
-  // Cancel unchanged destinations before listing edits. Position alone can't
-  // establish a replacement when someone added links on both sides.
+  // Where no wording is aligned, count repeated destinations separately.
   const removed = missing(before, now);
   const added = missing(now, before);
-  if (removed.length === 1 && added.length === 1) return [`${field} link changed from ${removed[0]!.url} to ${added[0]!.url}`];
+  if (removed.length === 1 && added.length === 1) return [{ old: removed[0]!.url, url: added[0]!.url }];
   if (removed.length || added.length) return [
-    ...removed.map(({ url }) => `${field} link removed: ${url}`),
-    ...added.map(({ url }) => `${field} link added: ${url}`),
+    ...removed.map(({ url }) => ({ old: url })),
+    ...added.map(({ url }) => ({ url })),
   ];
-  return before.flatMap(({ url }, i) => url === now[i]!.url ? [] : [`${field} link changed from ${url} to ${now[i]!.url}`]);
+  return before.flatMap(({ url }, i) => url === now[i]!.url ? [] : [{ old: url, url: now[i]!.url }]);
+}
+
+export function linkChanges(field: string, before: DraftLink[], now: DraftLink[], words?: [string, string]): string[] {
+  return linkEdits(before, now, words).map(({ old, url }) =>
+    !old ? `${field} link added: ${url}` : !url ? `${field} link removed: ${old}` : `${field} link changed from ${old} to ${url}`,
+  );
 }
 
 /** A hyperlink across a source boundary applies to both sources. */

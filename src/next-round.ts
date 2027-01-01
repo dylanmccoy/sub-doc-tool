@@ -1,5 +1,5 @@
 import { compare, divideLike, type UnsureChoices } from "./comparer";
-import { destinationReplaced } from "./draft-links";
+import { linkEdits } from "./draft-links";
 import type { Draft, Footnote } from "./draft-reader";
 import { hasSourcing, NO_CONTENT, type AddedRow, type CommentPlace, type Entry, type EntrySource, type PartOfBtl, type RowContent } from "./entry";
 import { EARLIER_PROOF, EDITED_PROOF, headingParts, LOST_PROOF, NEW_PROOF, NO_PROOF, oldPartName } from "./entry-fields";
@@ -254,7 +254,10 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
     // An ATL replacement affects every supporting source, including those brought
     // together from several old footnotes. Keep prior proof in the old rows.
     const from = combinedFrom ?? [previous];
-    if (matches && from.some((b) => destinationReplaced(all[b]!.links?.atl ?? [], footnote.links?.atl ?? []))) {
+    if (matches && from.some((b) => {
+      const prior = all[b]!;
+      return linkEdits(prior.links?.atl ?? [], footnote.links?.atl ?? [], [prior.atl, footnote.atl]).some(({ old, url }) => old && url);
+    })) {
       const oldRows = from.flatMap((b) => divided[b]!);
       for (const source of matches.sources) {
         if (source.previous !== undefined && hasSourcing(oldRows[source.previous]!)) delete source.previous;
