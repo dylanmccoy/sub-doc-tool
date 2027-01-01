@@ -62,9 +62,11 @@ export function findSentences(paragraph: string, marks: number[]): Span[] {
     // Without a space, a footnote mark has to be there instead.
     if (textEnd === end && !marks.includes(end)) continue;
     if (keptWhole.some((range) => range.start < textEnd && textEnd < range.end)) continue;
-    // The words after it, without any opening quotes or brackets.
-    const after = paragraph.slice(end).replace(/^["'“‘([]+/, "");
-    if (continues(paragraph.slice(0, match.index), paragraph.slice(match.index, textEnd), after)) continue;
+    const following = paragraph.slice(end);
+    // A parenthetical about Congress could still belong to the same sentence.
+    const newAction = match[0].startsWith(".") && NEW_ACTION.test(following) && EVENT.test(paragraph.slice(start, match.index).trimStart());
+    const after = following.replace(/^["'“‘([]+/, "");
+    if (!newAction && continues(paragraph.slice(0, match.index), paragraph.slice(match.index, textEnd), after)) continue;
     sentences.push({ start, end });
     start = end;
   }
@@ -74,6 +76,17 @@ export function findSentences(paragraph: string, marks: number[]): Span[] {
 /** "“Why?” Judge Doe asked" is one sentence. */
 const SPEAKER =
   /^(?:\p{Lu}[\p{L}.'’-]*\s+){1,4}(?:asks?|asked|says?|said|writes?|wrote|replie[sd]|answer(?:s|ed)|argue[sd]|wonder(?:s|ed)|exclaim(?:s|ed))(?!\p{L})/u;
+
+// Require a complete thought on both sides. "At 4 p.m. Congress acted" needs its time,
+// and "We met at 4 in D.C. Circuit chambers" needs the rest of the name.
+const EVENT = new RegExp(
+  /^(?:(?:after|before|during)\s+\p{L}+,\s+)?/u.source +
+    /(?:I|we|you|he|she|they|Congress|the\s+\p{L}+)\s+/u.source +
+    /(?:met|left|arrived|adjourned|reconvened)\s+(?:(?:yesterday|today|tomorrow)\s+)?/.source +
+    /(?:at\s+\d{1,2}(?::\d{2})?\s+(?:[ap]\.m|in\s+D\.C)|in\s+D\.C)$/.source,
+  "iu",
+);
+const NEW_ACTION = /^(?:Congress|(?:Judge|Justice)\s+\p{Lu}[\p{L}'’-]+)\s+(?:acted|did|voted|met|adjourned|passed|enacted|amended|repealed|approved|ruled|held|wrote)(?=$|[\s.,!?;:—–…])/u;
 
 /** Whether the sentence goes on after this punctuation, which can include closing quotes and brackets. */
 function continues(before: string, punctuation: string, after: string): boolean {

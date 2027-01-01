@@ -93,6 +93,48 @@ const signOffSummary = (subDoc: Uint8Array, headingPrefix: string, hasSourcing =
       source.signOffs.map(({ round, job, who, date }) => `${round} ${job} ${who === NOBODY ? "-" : who}${date === "[pick a date]" ? "" : `: ${date}`}`),
     );
 
+test.describe("editing the time before a footnote", () => {
+  for (const [text, separateSentence] of [
+    ["We met at 4 p.m. Congress acted.", "Congress acted."],
+    ["We met at 4 in D.C. Congress acted.", "Congress acted."],
+    ["We met at 4 o'clock. Congress acted.", "Congress acted."],
+    ["They left at 4 a.m. Congress voted.", "Congress voted."],
+    ["  We met at 4 p.m. Congress acted.", "Congress acted."],
+    ["It ended. We met at 4 in D.C. Congress acted.", "Congress acted."],
+    ["After lunch, we met at 4 p.m. Congress acted.", "Congress acted."],
+    ["The board met at 4 p.m. Congress acted.", "Congress acted."],
+    ["We met at 4 p.m. Congress approved the bill.", "Congress approved the bill."],
+    ["We met at 4 p.m. Judge Wick ruled.", "Judge Wick ruled."],
+    ["We met at 4 p.m. Congress voted—unanimously.", "Congress voted—unanimously."],
+    ["We met at 4 in D.C. Congress voted—unanimously.", "Congress voted—unanimously."],
+    ["We met yesterday at 4 p.m. Congress acted.", "Congress acted."],
+    ["We met at 4 in D.C. Congress acted", "Congress acted"],
+    ["We met at 4 p.m. Congress did not act.", "Congress did not act."],
+    ["When we met at 4 p.m. Congress acted.", null],
+    ["At 4 p.m. Congress acted.", null],
+    ["At 4 in D.C. Congress acted.", null],
+    ["We met at 4 p.m. (Congress acted earlier) to vote.", null],
+    ["We met at 4 p.m. Eastern time.", null],
+    ["We met at 4 in D.C. Circuit chambers.", null],
+    ["We met at 4 in D.C. Code training.", null],
+    ["We met at 4 in D.C. App. chambers.", null],
+    ["We met at 4 in D.C. Congress Hall.", null],
+  ] as const) {
+    test(text, () => {
+      const item = (words: string) => `${words} | Lamp Act § 5.`;
+      const expected = separateSentence ?? text;
+      expect.soft(readDraft(draftOf(item(text))).footnotes[0]).toMatchObject({ atl: expected, fullSentence: expected });
+
+      const first = signAll(round1([item(text)]));
+      const { subDoc } = next(first, item(text.replace("4", "5")));
+      const entry = readBack(subDoc, { hasSourcing: true })[0]!;
+      expect.soft(entry.heading).toMatch(separateSentence ? /\bUnchanged\b/ : /\bChanged\b/);
+      const history = ["1 CC Ana Lark: Oct 6, 2026", "1 QC Ben Moss: Oct 6, 2026"];
+      expect(signOffSummary(subDoc, "FN 1", true)).toEqual([separateSentence ? history : [...history, "2 CC -", "2 QC -"]]);
+    });
+  }
+});
+
 test.describe("the comparer decides which sources need new sign-offs", () => {
   test("new footnotes need new sign-offs on every source", () => {
     const now = footnotes(`Lamps glow. | See ${DOE}; ${SMITH}.`);
