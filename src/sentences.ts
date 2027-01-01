@@ -80,8 +80,8 @@ const SPEAKER =
 // Require a complete thought on both sides. "At 4 p.m. Congress acted" needs its time,
 // and "We met at 4 in D.C. Circuit chambers" needs the rest of the name.
 const EVENT = new RegExp(
-  /^(?:(?:after|before|during)\s+\p{L}+,\s+)?/.source +
-    /(?:I|we|you|he|she|they|Congress|the\s+\p{L}+)\s+/.source +
+  /^(?:(?:after|before|during)\s+\p{L}+,\s+)?/u.source +
+    /(?:I|we|you|he|she|they|Congress|the\s+\p{L}+)\s+/u.source +
     /(?:met|left|arrived|adjourned|reconvened)\s+/.source +
     /(?:at\s+\d{1,2}(?::\d{2})?\s+(?:[ap]\.m|in\s+D\.C)|in\s+D\.C)$/.source,
   "iu",
