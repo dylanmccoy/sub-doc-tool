@@ -1,3 +1,4 @@
+import { linksIn, type DraftLink } from "./draft-links";
 import type { Element } from "@xmldom/xmldom";
 import type { FormattedText } from "./formatted-text";
 import { readParagraphs, type FontSymbol } from "./paragraphs";
@@ -26,7 +27,7 @@ export interface ArticleComment {
 
 export interface CommentParagraph extends FormattedText {
   /** Web and email addresses, and the words that link to them. */
-  links: { start: number; end: number; address: string }[];
+  links: DraftLink[];
   /** The symbols that its text has something else in place of. */
   symbols: { start: number; end: number; symbol: FontSymbol }[];
 }
@@ -88,12 +89,9 @@ export function readThreads(file: WordFile, styles: Styles): Thread[] {
 }
 
 const readContent = (comment: Element, styles: Styles, addresses: Map<string, string>): CommentParagraph[] =>
-  readParagraphs(comment, styles).map(({ text, formats, steps }) => ({
-    text,
-    formats,
-    links: steps.flatMap((step) => {
-      const address = step.kind === "text" && !step.isGone && step.link ? addresses.get(step.link) : undefined;
-      return address && step.kind === "text" ? [{ start: step.at, end: step.at + step.text.length, address }] : [];
-    }),
-    symbols: steps.flatMap((step) => (step.kind === "text" && !step.isGone && step.symbol ? [{ start: step.at, end: step.at + step.text.length, symbol: step.symbol }] : [])),
+  readParagraphs(comment, styles).map((paragraph) => ({
+    text: paragraph.text,
+    formats: paragraph.formats,
+    links: linksIn([paragraph], addresses, 0, paragraph.text.length),
+    symbols: paragraph.steps.flatMap((step) => (step.kind === "text" && !step.isGone && step.symbol ? [{ start: step.at, end: step.at + step.text.length, symbol: step.symbol }] : [])),
   }));

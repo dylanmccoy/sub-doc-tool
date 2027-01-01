@@ -111,7 +111,7 @@ export function readParagraphs(root: Element, styles: Styles, { picture = PLACEH
   const between = new Map<Element, Step[]>();
   let waiting: Step[] = [];
   const finish = () => {
-    if (joined.length > 0) paragraphs.push(readParagraph(joined, styles, picture, moves, between, undefined, isW(root, "footnote")));
+    if (joined.length > 0) paragraphs.push(readParagraph(joined, styles, picture, moves, between, undefined, root));
     joined = [];
   };
   // What was in a deleted row or cell. An article comment can be on it, or on words around it too.
@@ -209,7 +209,7 @@ function hyperlinkField(code: string): string | undefined {
 }
 
 /** Reads one paragraph, which can be stored as several that were joined. The last one gives its style and section. */
-function readParagraph(joined: Element[], styles: Styles, picture: string, moves: Map<Element, Move>, between: Map<Element, Step[]>, within: Omit<Place, "at"> = { isGone: false }, inFootnote = false): Paragraph {
+function readParagraph(joined: Element[], styles: Styles, picture: string, moves: Map<Element, Move>, between: Map<Element, Step[]>, within: Omit<Place, "at"> = { isGone: false }, root?: Element): Paragraph {
   const last = joined.at(-1)!;
   const result: Paragraph = {
     text: "",
@@ -300,7 +300,7 @@ function readParagraph(joined: Element[], styles: Styles, picture: string, moves
         result.steps.push({ kind: "unshown", text: "", ...place() });
         result.hasEndnotes ||= !around.isGone;
       } else {
-        let text = name === "delText" && around.isGone ? (el.textContent ?? "") : shownText(el, picture, inFootnote);
+        let text = name === "delText" && around.isGone ? (el.textContent ?? "") : shownText(el, picture, root);
         if (typedMarkFollows && (name === "t" || name === "sym")) {
           text = name === "t" ? text.replace(/^([^\p{L}\p{N}\s.,;:?!]+|\S+$)/u, "") : "";
           typedMarkFollows = false;
@@ -326,12 +326,13 @@ const readSymbol = (el: Element): FontSymbol => ({ font: anyAttr(el, "font") ?? 
 const hasRuns = (equation: Element): boolean =>
   childElements(equation).some((el) => !isDeletion(el) && (el.localName === "r" || hasRuns(el)));
 
-function shownText(el: Element, picture: string, inFootnote: boolean): string {
+function shownText(el: Element, picture: string, root?: Element): string {
   const name = el.localName!;
   if (name === "t") return el.textContent ?? "";
   // Floating objects aren't part of a sentence. Inside a footnote they belong to its BTL,
   // so leave a placeholder even when Word stores the picture outside the line.
-  if (inFootnote && (name === "drawing" || name === "pict")) return picture;
+  if (root && isW(root, "comment") && (name === "tab" || name === "ptab")) return "\t";
+  if (root && isW(root, "footnote") && (name === "drawing" || name === "pict")) return picture;
   if (name === "drawing") return childElements(el).some((child) => child.localName === "inline") ? picture : "";
   if (name === "pict") {
     const floats = childElements(el).some((child) => /position:\s*absolute/.test(child.getAttribute("style") ?? ""));

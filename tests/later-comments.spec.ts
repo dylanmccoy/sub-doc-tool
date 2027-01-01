@@ -4,7 +4,7 @@ import { createSubDoc } from "../src/create-sub-doc";
 import { readSubDoc } from "../src/sub-doc-reader";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
 import { gone, tracked } from "./fixtures/tracked-shapes";
-import { addComments, commentEnd, commentStart, type CommentToWrite } from "./known-answer/comments";
+import { editParts, addComments, commentEnd, commentStart, type CommentToWrite } from "./known-answer/comments";
 import { invented } from "./known-answer/invented";
 import { buildPair } from "./known-answer/markup";
 import { CommentedFile, sayIn } from "./support/comment-in-word";
@@ -374,7 +374,7 @@ test.describe("comments that look the same", () => {
 });
 
 /** Version 0.15.0 recorded only the IDs of a comment. */
-const asOlder = (subDoc: Uint8Array) => editPart(subDoc, "customXml/item1.xml", (xml) => xml.replace(/,"number":\d+,"author":"Editor A","date":"[^"]*","text":"Why\?"/, "").replace(/"place":\{[^}]*\},/, ""));
+const asOlder = (subDoc: Uint8Array) => editPart(subDoc, "customXml/item1.xml", (xml) => xml.replace(/,"number":\d+,"author":"Editor A","date":"[^"]*","text":"Why\?","links":\[\]/, "").replace(/"place":\{[^}]*\},/, ""));
 
 test("a sub doc that says only which IDs its comments had still tells the copy of an article comment from someone's own", () => {
   const { subDoc: made } = createSubDoc({ draft: DRAFT });
@@ -628,6 +628,20 @@ test.describe("exact article comment edits", () => {
   const discussion = (reply: boolean, words: string) =>
     draftWith(LAMPS, { 1: "Lamp Act § 5." }, ...(reply ? [WHY, comment(2, words, { replyTo: WHY.durableId })] : [comment(1, words)]));
 
+  const a = "https://example.org/A";
+  const b = "https://example.org/B";
+  const linked = (reply: boolean, url: string, id = "ref", label = "Source") => {
+    const draft = discussion(reply, "Source");
+    if (!url) return draft;
+    const rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    return editParts(draft, {
+      "word/comments.xml": (xml) => xml.replace("<w:comments ", `<w:comments xmlns:r="${rel}" `)
+        .replace(t("Source"), `<w:hyperlink r:id="${id}">${t(label)}</w:hyperlink>`),
+      "word/_rels/comments.xml.rels": () => `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="${id}" Type="${rel}/hyperlink" Target="${url}" TargetMode="External"/></Relationships>`,
+    });
+  };
+  const changeLink = (file: Uint8Array) => editPart(file, "word/_rels/comments.xml.rels", (xml) => xml.replace(a, b));
+
   for (const reply of [false, true]) {
     const kind = reply ? "reply" : "comment";
     test(`every authored space in a ${kind} counts on either side`, () => {
@@ -648,6 +662,82 @@ test.describe("exact article comment edits", () => {
         });
         expect(next(changed.subDoc, discussion(reply, after)).newComments).toBe(0);
       }
+    });
+
+    test(`Word tabs and line breaks survive edits to a ${kind}`, () => {
+      const draft = discussion(reply, "now here");
+      const one = createSubDoc({ draft }).subDoc;
+      for (const tag of ["tab", "br", "cr"]) {
+        const change = (file: Uint8Array) => editPart(file, "word/comments.xml", (xml) => xml.replace("now here", `now</w:t><w:${tag}/><w:t>here`));
+        const changed = next(one, change(draft));
+        expect(changed.newComments, tag).toBe(1);
+        const kept = next(change(one), draft);
+        for (const file of [changed.subDoc, kept.subDoc]) {
+          expect(strFromU8(unzipSync(file)["word/comments.xml"]!)).toContain(`now</w:t><w:${tag === "tab" ? "tab" : "br"}/><w:t xml:space="preserve">here`);
+        }
+        expect(readShownComments(kept.subDoc).at(-1)?.replyTo).toBe(reply ? "Why?" : "now here");
+        expect(next(changed.subDoc, change(draft)).newComments).toBe(0);
+      }
+    });
+
+    test(`link-only changes to a ${kind} appear once and leave signed sources alone`, () => {
+      const draft = linked(reply, a);
+      const assigned = [{ person: "Editor B", footnotes: "1" }];
+      const one = editEntries(createSubDoc({ draft, cc: assigned, qc: assigned }).subDoc, (xml) =>
+        xml.replace(/<w:sdt>(?:(?!<\/w:sdt>).)*?<w:date>.*?<\/w:sdt>/g, (date) => date.replace("<w:showingPlcHdr/>", "")
+          .replace("<w:date>", '<w:date w:fullDate="2026-10-06T00:00:00Z">')
+          .replace(/<w:sdtContent>.*?<\/w:sdtContent>/, `<w:sdtContent>${t("Oct 6, 2026")}</w:sdtContent>`)));
+      expect(readShownComments(one).at(-1)?.links).toEqual([a]);
+      const changed = next(one, linked(reply, b));
+      expect(listed(changed.subDoc)).toEqual([`1 | Edited ${kind} | Editor A | Source`]);
+      expect(readShownComments(changed.subDoc).at(-1)?.links).toEqual([b]);
+      const kept = next(changeLink(one), draft);
+      expect(kept.newComments).toBe(0);
+      expect(readShownComments(kept.subDoc).slice(-2).map(({ links }) => links)).toEqual([[a], [b]]);
+      expect(readShownComments(kept.subDoc).at(-1)).toMatchObject({ replyTo: reply ? "Why?" : "Source", text: ["Edited in the sub doc in round 1: __Source__"] });
+      for (const result of [changed, kept, next(one, discussion(reply, " Source"))]) {
+        expect(result.labels).toEqual({ Unchanged: 1 });
+        expect(readBack(result.subDoc)[0]!.sources[0]!.signOffs).toEqual(["CC", "QC"].map((job) => ({ round: "1", job, who: "Editor B", date: "Oct 6, 2026" })));
+      }
+      expect(next(changed.subDoc, linked(reply, b)).newComments).toBe(0);
+      expect(readShownComments(next(kept.subDoc, draft).subDoc).flatMap(({ links }) => links)).toEqual([a, b]);
+      expect(next(one, linked(reply, "")).newComments).toBe(1);
+      expect(next(createSubDoc({ draft: linked(reply, "") }).subDoc, draft).newComments).toBe(1);
+    });
+
+    test(`renumbered link and split runs leave the ${kind} alone`, () => {
+      const split = (file: Uint8Array) => editPart(file, "word/comments.xml", (xml) => xml.replace("Source", 'Sou</w:t></w:r><w:r><w:t>rce'));
+      const one = createSubDoc({ draft: linked(reply, a) }).subDoc;
+      const two = next(split(one), split(linked(reply, a, "renamed")));
+      expect(two.newComments).toBe(0);
+      expect(readShownComments(two.subDoc)).toHaveLength(reply ? 2 : 1);
+    });
+
+    test(`upgrade keeps conflicting ${kind} links with an explanation, then compares the new baseline`, () => {
+      const draft = linked(reply, a);
+      const one = createSubDoc({ draft }).subDoc;
+      const old = editPart(one, "customXml/item1.xml", (xml) => xml.replace(/,"links":\[[^\]]*\]/g, ""));
+      expect(readSubDoc(old).record.comments!.at(-1)?.links).toBeUndefined();
+      const same = next(old, draft);
+      expect(same.newComments).toBe(0);
+      expect(readShownComments(same.subDoc)).toHaveLength(reply ? 2 : 1);
+      for (const [previous, current, urls] of [
+        [changeLink(old), draft, [a, b]],
+        [old, linked(reply, b), [b, a]],
+        [old, linked(reply, ""), [a]],
+      ] as const) {
+        const two = next(previous, current);
+        const shown = readShownComments(two.subDoc);
+        expect(shown.flatMap(({ links }) => links)).toEqual(urls);
+        expect(shown.at(-1)?.replyTo).toBe(reply ? "Why?" : "Source");
+        expect(shown.flatMap(({ text }) => text).join(" ")).toContain("which link changed");
+        expect(listed(two.subDoc)[0]).toContain(reply ? "Reply that may be edited" : "Comment that may be edited");
+        const three = next(two.subDoc, current);
+        expect(three.newComments).toBe(0);
+        expect(readShownComments(three.subDoc).flatMap(({ links }) => links)).toEqual(urls);
+        expect(brief(three.subDoc)).toEqual(brief(two.subDoc));
+      }
+      expect(listed(next(same.subDoc, linked(reply, b)).subDoc)).toEqual([`1 | Edited ${kind} | Editor A | Source`]);
     });
   }
 });
