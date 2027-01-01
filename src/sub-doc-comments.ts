@@ -1,3 +1,4 @@
+import { linkEdits } from "./draft-links";
 import { beforeCharacter } from "./unicode-boundary";
 import type { Element } from "@xmldom/xmldom";
 import type { ArticleComment, CommentParagraph, Thread } from "./article-comments";
@@ -25,7 +26,7 @@ export interface SubDocComments {
 }
 
 type Dated = Pick<ArticleComment, "date" | "dateUtc">;
-type Written = Dated & { author: string; text: string };
+type Written = Dated & Pick<RecordedComment, "links"> & { author: string; text: string };
 
 export interface StartedThread {
   thread: Thread;
@@ -39,7 +40,7 @@ export interface Answers {
   /** What the text calls the comment that they answer. */
   id: string;
   /** The comments that the tool wrote in this thread. */
-  discussion: { recorded: RecordedComment; written: Written }[];
+  discussion: { recorded: RecordedComment; written: Written; olderCopy?: ArticleComment }[];
   answers: ArticleComment[];
   /** If someone copied the comment that they answer: the ones that it can be a copy of, by what it looks like and what it is on. */
   copyOf?: RecordedComment[];
@@ -68,14 +69,54 @@ function sameTime(a: Dated, b: Dated): boolean {
   // Some programs write the UTC time where Word writes the local one.
   return isSame(a.date, b.date) || (isDated(a) && isDated(b) && isSame(a.dateUtc ?? a.date, b.dateUtc ?? b.date));
 }
-export const asWritten = ({ author, date, dateUtc, paragraphs }: ArticleComment): Written => ({ author, date, dateUtc, text: textOf(paragraphs) });
+/** As in textOf, each paragraph boundary takes one character. */
+export function commentLinks(paragraphs: CommentParagraph[]) {
+  let from = 0;
+  return paragraphs.flatMap(({ text, links }) => {
+    const offset = from;
+    from += text.length + 1;
+    return links.map(({ start, end, url }) => ({ start: offset + start, end: offset + end, url }));
+  });
+}
+
+function sameLinks(a: Written["links"], b: Written["links"]): boolean {
+  return !a || !b || (a.length === b.length && a.every(({ start, end, url }, i) =>
+    url === b[i]!.url && start === b[i]!.start && end === b[i]!.end));
+}
+
+/** A bookmark belongs to the draft. Show it as text after the comment
+ * instead of jumping to a possibly unrelated place in the sub doc. */
+export function bookmarkNotes({ text, links }: Pick<Written, "text" | "links">): string {
+  return (links ?? []).filter(({ url }) => url.startsWith("#"))
+    .map(({ start, end, url }) => `\nBookmark destination for “${text.slice(start, end)}” — ${url}`).join("");
+}
+
+function asCopied(written: Written, recoveredText?: string): Written {
+  const notes = bookmarkNotes(written);
+  if (!notes) return written;
+  // Before the tool explained bookmarks, a sub doc showed only the label.
+  const bare = recoveredText !== undefined && sameWords(written.text, recoveredText);
+  return { ...written, text: bare ? written.text : written.text + notes, links: written.links?.filter(({ url }) => !url.startsWith("#")) };
+}
+
+function sameContent(one: Pick<RecordedComment, "text" | "links">, other: Written): boolean {
+  return one.text === other.text && sameLinks(one.links, other.links);
+}
+
+export const asWritten = ({ author, date, dateUtc, paragraphs }: ArticleComment): Written => ({ author, date, dateUtc, text: textOf(paragraphs), links: commentLinks(paragraphs) });
 /** Word gives a comment another ID when someone copies the text it is on, but keeps who wrote it, when, and its words. */
 export const isCopy = (a: Written, b: Written) => a.author === b.author && sameWords(a.text, b.text) && sameTime(a, b);
+/** A loose match can locate a copied thread. Only discard duplicate content on an exact match. */
+function identical(a: ArticleComment, b: ArticleComment): boolean {
+  const left = asWritten(a);
+  const right = asWritten(b);
+  return left.author === right.author && sameTime(left, right) && sameContent(left, right);
+}
 export const normalId = (id: string) => id.toUpperCase().padStart(8, "0");
 export const shareId = (a: string[], b: string[]) => a.some((one) => b.some((other) => normalId(one) === normalId(other)));
 
 /** Versions before 0.18.0 recorded only the ID of a comment. */
-const writtenIn = ({ author, date, dateUtc, text }: CarriedComment): Written | undefined => (author !== undefined && text !== undefined ? { author, date, dateUtc, text } : undefined);
+const writtenIn = ({ author, date, dateUtc, text, links }: CarriedComment): Written | undefined => (author !== undefined && text !== undefined ? { author, date, dateUtc, text, links } : undefined);
 const isDated = ({ date, dateUtc }: Dated) => Boolean(date || dateUtc);
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
@@ -133,7 +174,10 @@ interface Matches {
 export function sortByDraft(threads: Thread[], placed: PlacedComment[], round: number, commented: Commented): SubDocComments {
   const recorded = recordedIn(placed);
   const firsts = recorded.filter(({ about }) => !about);
-  const looksLike = (one: RecordedComment, comment: ArticleComment) => isCopy(writtenIn(one)!, asWritten(comment));
+  const looksLike = (one: RecordedComment, comment: ArticleComment) => {
+    const live = asWritten(comment);
+    return isCopy(asCopied(writtenIn(one)!, live.text), live);
+  };
   const matches: Required<Matches> = { known: new Map(), unsure: new Map() };
   const match = (thread: Thread, to: RecordedComment, kind: keyof Matches) => {
     const replies = recorded.filter(({ about }) => about === to.id);
@@ -168,6 +212,10 @@ export interface FoundComments {
   same: Map<ArticleComment, RecordedComment[]>;
   /** The ones that could be new or not. */
   unsure: Set<ArticleComment>;
+  /** The two files disagree about a symbol or link whose earlier value is unknown. */
+  uncertainEdits: Set<ArticleComment>;
+  /** Unicode characters where a legacy record only kept a symbol placeholder. */
+  rendered: Map<RecordedComment, string>;
   isOlder: boolean;
 }
 
@@ -192,7 +240,8 @@ const SIGNS = [
  * Finds which article comments the new draft still has. The ID decides. Other comments have to look the same, and if several do, where they
  * are has to show which is which. What that doesn't settle stays open: nothing may go by the order of the draft.
  */
-export function matchComments({ recorded, isOlder }: SubDocComments, placed: PlacedComment[]): FoundComments {
+export function matchComments(comments: SubDocComments, placed: PlacedComment[]): FoundComments {
+  const { recorded, isOlder, answers, idOf } = comments;
   const placesOf = new Map<ArticleComment, CommentedPlace[]>();
   const firstOf = new Map<ArticleComment, ArticleComment>();
   const repliesBelow = new Map<ArticleComment, ArticleComment[]>();
@@ -218,16 +267,36 @@ export function matchComments({ recorded, isOlder }: SubDocComments, placed: Pla
   };
   for (const comment of placesOf.keys()) for (const group of groups) if (group.copies.some(({ articleIds = [] }) => shareId(articleIds, comment.durableIds))) settle(group, comment);
 
-  const looksLike = ({ written }: Group, comment: ArticleComment) => written !== undefined && isCopy(written, asWritten(comment));
+  // Older tools wrote Unicode into the visible copy but saved “[symbol]”.
+  // Only trust the replacement where it fits a saved span and the new draft
+  // agrees with the actual copy. Other characters and spaces remain exact.
+  const rendered = new Map<RecordedComment, string>();
+  for (const { id, copyOf, discussion } of answers) {
+    if (copyOf && !originalOf(copyOf, comments, comments.entryOf.get(id))) continue;
+    for (const { olderCopy, recorded, written } of discussion) {
+      if (!olderCopy || !recorded.symbols || (idOf.has(recorded) && idOf.get(recorded) !== olderCopy.id)) continue;
+      const text = textOf(olderCopy.paragraphs);
+      if (text !== written.text && stillSays({ ...written, symbols: recorded.symbols }, text)) rendered.set(recorded, text);
+    }
+  }
+  const looksLike = ({ written, copies }: Group, comment: ArticleComment) => {
+    if (!written) return false;
+    const live = asWritten(comment);
+    if (isCopy(written, live)) return true;
+    return copies.some((one) => rendered.get(one) === live.text) && isCopy({ ...written, text: live.text }, live);
+  };
   const alikeGroups = new Map([...placesOf.keys()].filter((comment) => !same.has(comment)).map((comment) => [comment, groups.filter((group) => !settled.has(group) && looksLike(group, comment))]));
   const openGroups = (comment: ArticleComment) => (alikeGroups.get(comment) ?? []).filter((group) => !settled.has(group));
   const openComments = () => [...placesOf.keys()].filter((comment) => !same.has(comment));
-  const inWords = (replies: Written[]) => replies.map(({ author, text }) => `${author}: ${withoutSpaces(text)}`).join("\n");
   const repliesTo = ({ copies: [one] }: Group) => recorded.flatMap((other) => (other.from === "article" && other.about === one!.id ? (writtenIn(other) ?? []) : []));
   const pairByReplies = (alike: Group[], rivals: ArticleComment[]) => {
     const [groupsLeft, left] = [[...alike], [] as ArticleComment[]];
     for (const comment of rivals) {
-      const at = groupsLeft.findIndex((group) => inWords(repliesTo(group)) === inWords((repliesBelow.get(comment) ?? []).map(asWritten)));
+      const replies = (repliesBelow.get(comment) ?? []).map(asWritten);
+      const at = groupsLeft.findIndex((group) => {
+        const before = repliesTo(group);
+        return before.length === replies.length && before.every((one, i) => one.author === replies[i]!.author && sameContent(one, replies[i]!));
+      });
       if (at >= 0) settle(groupsLeft.splice(at, 1)[0]!, comment);
       else left.push(comment);
     }
@@ -246,23 +315,29 @@ export function matchComments({ recorded, isOlder }: SubDocComments, placed: Pla
       else if (isExact && alike.length === rivals.length && rivals.every((other) => candidates(other).length === alike.length && candidates(other).every((group) => alike.includes(group)))) pairByReplies(alike, rivals);
     }
   };
+  const unchanged = (group: Group, comment: ArticleComment) => group.written !== undefined && sameContent(group.written, asWritten(comment));
   const settleWhere = (isMeant: (group: Group, comment: ArticleComment) => boolean) =>
-    SIGNS.forEach((sign, i) =>
-      settleBy((group, comment) => {
-        // Without a time, a comment on other words can be another one that says the same.
-        if (!isMeant(group, comment) || (i > 1 && !isDated(comment))) return false;
-        const here = placesOf.get(comment)!.map(sign);
-        return group.copies.some(({ place }) => place && here.includes(sign(place)));
-      }, i === 0),
-    );
+    SIGNS.forEach((sign, i) => {
+      // Exact content breaks ties at a given place but cannot override a stronger location.
+      for (const exact of [true, false]) {
+        settleBy((group, comment) => {
+          if (!isMeant(group, comment) || (i > 1 && !isDated(comment))) return false;
+          if (exact && !unchanged(group, comment)) return false;
+          const here = placesOf.get(comment)!.map(sign);
+          return group.copies.some(({ place }) => place && here.includes(sign(place)));
+        }, i === 0);
+      }
+    });
   // A reply belongs to its discussion, so those come first.
   const isFirst = (comment: ArticleComment) => firstOf.get(comment) === comment;
-  settleWhere(({ copies: [one] }, comment) => !one!.about && isFirst(comment));
-  for (const comment of openComments()) {
-    if (isFirst(comment)) continue;
-    const discussion = (same.get(firstOf.get(comment)!) ?? []).map(({ id }) => id);
-    const reply = openGroups(comment).find(({ copies }) => copies.some(({ about }) => about && discussion.includes(about)));
-    if (reply) settle(reply, comment);
+  settleWhere((group, comment) => !group.copies[0]!.about && isFirst(comment));
+  for (const exact of [true, false]) {
+    for (const comment of openComments()) {
+      if (isFirst(comment)) continue;
+      const discussion = (same.get(firstOf.get(comment)!) ?? []).map(({ id }) => id);
+      const reply = openGroups(comment).find((group) => (!exact || unchanged(group, comment)) && group.copies.some(({ about }) => about && discussion.includes(about)));
+      if (reply) settle(reply, comment);
+    }
   }
   settleWhere(() => true);
 
@@ -275,7 +350,7 @@ export function matchComments({ recorded, isOlder }: SubDocComments, placed: Pla
     return !isDated(comment) || open.filter((other) => looksLike(alike[0]!, other)).length > alike.length;
   });
   for (const comment of open) if (!unsure.includes(comment) && openGroups(comment).length > 0) same.set(comment, []);
-  return { placed, same, unsure: new Set(unsure), isOlder };
+  return { placed, same, rendered, uncertainEdits: new Set(), unsure: new Set(unsure), isOlder };
 }
 
 /** What the comments in a sub doc are on, by what the text calls each. */
@@ -307,7 +382,7 @@ type Known = { recorded: RecordedComment[] } & Pick<SubDocRecord, "carriedCommen
 function sortKnown(all: Thread[], { recorded, carriedComments = [], round }: Known, { wordsOf, paragraphs, onDeleted, moved, entryOf }: Commented, { known: knownById, unsure }: Matches): SubDocComments {
   // When someone moves text, Word keeps a copy of its comments in the old place. Two comments that only look the same are both kept.
   const isAlsoIn = (thread: Thread, other: Thread) =>
-    (moved.has(thread[0].id) || moved.has(other[0].id)) && wordsOf(thread[0].id) === wordsOf(other[0].id) && thread.every((one) => other.some((copy) => isCopy(asWritten(one), asWritten(copy))));
+    (moved.has(thread[0].id) || moved.has(other[0].id)) && wordsOf(thread[0].id) === wordsOf(other[0].id) && thread.every((one) => other.some((copy) => identical(one, copy)));
   const threads = all.filter((thread) => !onDeleted.has(thread[0].id) || !all.some((other) => !onDeleted.has(other[0].id) && isAlsoIn(thread, other)));
   const carriedById = new Map(carriedComments.map((one) => [normalId(one.id), one]));
   /** People's own comments can look the same as one of the article's, and a copy of one has another ID. */
@@ -329,7 +404,10 @@ function sortKnown(all: Thread[], { recorded, carriedComments = [], round }: Kno
       // The tool's notes have no time, and nobody else has its name.
       if (one.from === "tool") return comment.author === TOOL_AUTHOR && sameWords(written.text, textOf(comment.paragraphs));
       // Without times, only a copy of the text it was on shows that this isn't someone else's comment with the same words.
-      return isCopy(written, asWritten(comment)) && !inThread.some((other) => isCopy(other, written)) && (isDated(written) || isOnSame(one));
+      const live = asWritten(comment);
+      const sameSymbol = !written.links && one.symbols && isOnSame(one) && sameTime(written, live) && written.author === live.author
+        && stillSays({ ...written, symbols: one.symbols }, live.text);
+      return (sameSymbol || isCopy(asCopied(written), live)) && !inThread.some((other) => isCopy(other, written)) && (isDated(written) || isOnSame(one));
     });
     return [alike.filter((one) => first && one.about === first.id), alike.filter(isOnSame)].find((some) => some.length > 0) ?? (looksCarried(comment) ? [] : alike);
   };
@@ -358,7 +436,7 @@ function sortKnown(all: Thread[], { recorded, carriedComments = [], round }: Kno
   };
   const isTools = ({ author }: ArticleComment) => author === TOOL_AUTHOR;
   const carriedOf = (comment: ArticleComment) => comment.durableIds.map((id) => carriedById.get(normalId(id))).find(Boolean);
-  const asEdited = (comment: ArticleComment): ArticleComment => ({ ...comment, id: "", durableIds: [], date: undefined, dateUtc: undefined, paragraphs: startingWith(`Edited in the sub doc in round ${round}: `, comment.paragraphs) });
+  const asEdited = (comment: ArticleComment) => copyWithPrefix(comment, `Edited in the sub doc in round ${round}: `);
   /** Someone can type into what the tool wrote about their comments in an earlier round. */
   const withEdit = (comment: ArticleComment): ArticleComment => {
     const { text } = carriedOf(comment) ?? {};
@@ -381,11 +459,25 @@ function sortKnown(all: Thread[], { recorded, carriedComments = [], round }: Kno
     for (const comment of thread) {
       const known = comment === first ? to : find(comment, thread, to);
       const written = known && writtenIn(known);
-      if (known) discussion.push({ recorded: known, written: written ?? asWritten(comment) });
-      if (written && !stillSays({ ...written, symbols: known.symbols }, textOf(comment.paragraphs))) found.push(asEdited(comment));
-      else if (!known) found.push(withEdit(comment));
+      if (!known) {
+        found.push(withEdit(comment));
+        continue;
+      }
+      const olderCopy = known.from === "article" && !known.links ? comment : undefined;
+      discussion.push({ recorded: known, written: written ?? asWritten(comment), olderCopy });
+      if (written && !olderCopy) {
+        const live = asWritten(comment);
+        const copy = asCopied(written, unsure && live.text);
+        const sameText = stillSays({ ...copy, symbols: known.symbols }, live.text);
+        const linksAgree = unsure
+          ? linkEdits(copy.links ?? [], live.links ?? [], [copy.text, live.text]).length === 0
+          : sameLinks(copy.links, live.links);
+        // Recovery compares against a projection of today's draft. Neither file
+        // tells which one changed, so don't attribute the difference to its author.
+        if (!sameText || !linksAgree) found.push(unsure ? uncertainCopy(comment, linksAgree ? "record" : "link") : asEdited(comment));
+      }
     }
-    if (!found.every(isOnlyTools)) answers.push({ id: first.id, discussion, answers: found, ...(!findById(first) && { copyOf: originalsOf(thread) }) });
+    if (discussion.some(({ olderCopy }) => olderCopy) || !found.every(isOnlyTools)) answers.push({ id: first.id, discussion, answers: found, ...(!findById(first) && { copyOf: originalsOf(thread) }) });
   }
   return { started, answers, recorded, isOlder: false, idOf, entryOf: new Map(entryOf) };
 }
@@ -405,11 +497,37 @@ export const symbolsIn = (paragraphs: CommentParagraph[]): Pick<RecordedComment,
 };
 /** Whether nobody edited a comment. A symbol can be another character in the sub doc. */
 function stillSays({ text, symbols = [] }: Pick<Written, "text"> & Pick<RecordedComment, "symbols">, now: string): boolean {
-  if (sameWords(text, now)) return true;
+  if (text === now) return true;
   if (symbols.length === 0) return false;
-  const between = [...symbols.map(({ start }, i) => text.slice(symbols[i - 1]?.end ?? 0, start)), text.slice(symbols.at(-1)!.end)];
-  const words = between.map((one) => withoutSpaces(one).replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&"));
-  return new RegExp(`^${words.join(".?")}$`, "u").test(withoutSpaces(now));
+  let previous = 0;
+  let at = 0;
+  for (const { start, end } of symbols) {
+    const before = text.slice(previous, start);
+    if (!now.startsWith(before, at)) return false;
+    at += before.length;
+    // A font symbol can remain a placeholder beside a rendered Unicode glyph.
+    if (now.startsWith(text.slice(start, end), at)) at += end - start;
+    else {
+      const code = now.codePointAt(at);
+      if (code === undefined || /\s/u.test(String.fromCodePoint(code))) return false;
+      at += code > 0xffff ? 2 : 1;
+    }
+    previous = end;
+  }
+  return text.slice(previous) === now.slice(at);
+}
+
+function uncertainCopy(comment: ArticleComment, missing: "record" | "link" | "symbol"): ArticleComment {
+  const why = {
+    record: "The tool can't tell which file changed because the earlier record is unavailable.",
+    link: "The tool can't tell which link changed because earlier destinations are unavailable.",
+    symbol: "The tool didn't record the original symbol, so it can't tell which file changed.",
+  };
+  return copyWithPrefix(comment, `${why[missing]} The sub doc said: `);
+}
+
+function copyWithPrefix(comment: ArticleComment, prefix: string): ArticleComment {
+  return { ...comment, id: "", durableIds: [], date: undefined, dateUtc: undefined, paragraphs: startingWith(prefix, comment.paragraphs) };
 }
 
 const plain = (text: string): CommentParagraph => ({ text, formats: [], links: [], symbols: [] });
@@ -438,7 +556,7 @@ function originalOf(copyOf: RecordedComment[], { recorded, idOf }: SubDocComment
 const inDiscussionOf = (original: RecordedComment, discussion: Answers["discussion"], recorded: RecordedComment[]): Answers["discussion"] =>
   discussion.map((one, i) => {
     if (i === 0) return { ...one, recorded: original };
-    const reply = recorded.find((other) => other.about === original.id && other.from === one.recorded.from && sameWords(other.text ?? "", one.written.text) && other.author === one.written.author);
+    const reply = recorded.find((other) => other.about === original.id && other.from === one.recorded.from && sameContent(other, one.written) && other.author === one.written.author);
     return { ...one, recorded: reply ?? one.recorded };
   });
 
@@ -446,7 +564,7 @@ const inDiscussionOf = (original: RecordedComment, discussion: Answers["discussi
  * Puts what people answered to an article comment, or to a note of the tool's, back in the same discussion in the same entry. If the new
  * draft doesn't have that there, the answers become a thread of their own that first says what they were about.
  */
-export function placeAnswers(comments: SubDocComments, { placed, same }: FoundComments, record: { round: number }): void {
+export function placeAnswers(comments: SubDocComments, { placed, same, uncertainEdits, rendered }: FoundComments, record: { round: number }): void {
   const round = `round ${record.round}`;
   const isSame = (one: RecordedComment, now: ArticleComment) => same.get(now)?.includes(one) ?? false;
   const articleCommentOf = (one: RecordedComment) => (one.from === "tool" ? comments.recorded.find(({ id }) => id === one.about) : one);
@@ -463,16 +581,47 @@ export function placeAnswers(comments: SubDocComments, { placed, same }: FoundCo
     const about = isNote && isUncertain ? undefined : articleCommentOf(first!.recorded);
     // What was outside the entries stays with its comment, wherever that is now.
     const here = placed.filter(({ at }) => footnoteId === undefined || at.footnoteId === footnoteId);
-    const target = about && !isUncertain && here.find(({ place }) => isSame(about, place.thread[0]));
+    const matches = ({ place }: PlacedComment) => about && !isUncertain && isSame(about, place.thread[0]);
+    const hadAnswers = answers.length > 0;
+    const target = here.find(matches) ?? (hadAnswers ? undefined : placed.find(matches));
+    // Earlier records store the words but no destinations. Compare the two live
+    // copies only after matching, so an unchanged link never creates a reply.
+    for (const { olderCopy, recorded, written } of discussion) {
+      if (!olderCopy) continue;
+      // A renumbered copy may fit several legacy symbol placeholders. Do
+      // not compare it to the first candidate as though the ID were certain.
+      if (isUncertain && recorded.symbols && copyOf) {
+        const visible = here.some(({ place: { thread } }) =>
+          copyOf.some((candidate) => isSame(candidate, thread[0])) &&
+          (recorded.about ? thread.slice(1) : [thread[0]]).some((one) => identical(olderCopy, one)));
+        if (!visible) answers.push(uncertainCopy(olderCopy, "symbol"));
+        continue;
+      }
+      const current = target?.place.thread.find((one) => isSame(recorded, one)) ?? [...same.keys()].find((one) => isSame(recorded, one));
+      const links = commentLinks(olderCopy.paragraphs);
+      const different = current && linkEdits(links, commentLinks(current.paragraphs), [textOf(olderCopy.paragraphs), textOf(current.paragraphs)]).length > 0;
+      const saved = { ...written, symbols: recorded.symbols };
+      const live = textOf(olderCopy.paragraphs);
+      const edited = !stillSays(saved, live);
+      const now = current && textOf(current.paragraphs);
+      const symbolConflict = !!recorded.symbols && !edited && now !== undefined && now !== live && stillSays(saved, now);
+      if (!different && !edited && !symbolConflict) continue;
+      if (current && (different || symbolConflict) && now !== undefined && stillSays(saved, now)) uncertainEdits.add(current);
+      answers.push(different || symbolConflict ? uncertainCopy(olderCopy, different ? "link" : "symbol") : copyWithPrefix(olderCopy, `Edited in the sub doc in round ${record.round}: `));
+    }
+    if (answers.length === 0) continue;
     const said = discussion.map(({ written }) => written);
     const did = answers.every(isEdit) ? "edited" : "answered";
-    const lines = (some: Written[]) => some.flatMap(({ author, text }) => `${author}: ${text}`.split("\n"));
+    const lines = (some: Written[]) => some.flatMap(({ author, text, links = [] }) => [
+      ...`${author}: ${text}`.split("\n"),
+      ...links.map(({ start, end, url }) => `“${text.slice(start, end)}” linked to ${url}`),
+    ]);
     if (target) {
       const { place } = target;
       // Someone who copied a row copied the answers in it too. Two answers in one thread are both kept, also if they look the same.
       const before = [...(taken.get(first!.recorded) ?? [])];
       const own = answers.filter((one) => {
-        const at = before.findIndex((other) => isCopy(asWritten(one), asWritten(other)));
+        const at = before.findIndex((other) => identical(one, other));
         if (at >= 0) before.splice(at, 1);
         return at < 0;
       });
@@ -486,7 +635,7 @@ export function placeAnswers(comments: SubDocComments, { placed, same }: FoundCo
       }
       else {
         const isThere = ({ recorded, written }: Answers["discussion"][number]) =>
-          place.thread.some((now) => isSame(recorded, now) && sameWords(textOf(now.paragraphs), written.text));
+          place.thread.some((now) => isSame(recorded, now) && (sameContent(written, asWritten(now)) || (!written.links && stillSays({ ...written, symbols: recorded.symbols }, textOf(now.paragraphs)))));
         const gone = discussion.filter((one) => !isThere(one)).map(({ written }) => written);
         const change = gone.length > 0 ? [explanation(`In ${round}, this discussion also had these comments. They were edited or deleted in the article after that:`, ...lines(gone))] : [];
         add("answers", ...change, ...own);
@@ -498,14 +647,16 @@ export function placeAnswers(comments: SubDocComments, { placed, same }: FoundCo
     const isUnclear = written !== undefined && here.some(({ place: { thread: [now] } }) => isCopy(written, asWritten(now)) && (copyOf !== undefined || !same.get(now)?.length));
     const draft = `${footnoteId === undefined ? "in" : "on this footnote in"} the round ${record.round + 1} draft`;
     const article = isUnclear ? `an article comment that looks the same as one ${draft}, but the tool can't tell whether it is that one` : `an article comment that the tool didn't find ${draft}`;
-    const intro = !isNote ? `Someone ${did} ${article}.` : about ? `Someone ${did} this tool's note beside ${article}.` : isUncertain ? `Someone ${did} this tool's note beside an article comment, but the tool can't tell which comment that was.` : `Someone ${did} a note of this tool's that isn't here now.`;
+    const intro = isUncertain && !hadAnswers
+      ? "The tool could not identify the article comment that this sub doc copy came from."
+      : !isNote ? `Someone ${did} ${article}.` : about ? `Someone ${did} this tool's note beside ${article}.` : isUncertain ? `Someone ${did} this tool's note beside an article comment, but the tool can't tell which comment that was.` : `Someone ${did} a note of this tool's that isn't here now.`;
     const quoted = [...(isNote && written ? [written] : []), ...said].filter(({ text }) => text !== "");
     comments.started.set(id, { thread: [explanation(quoted.length > 0 ? `${intro} In ${round}, it said:` : intro, ...lines(quoted)), ...answers], words: "", isExplained: true });
   }
 }
 
 /** The article comments that the previous round didn't have, or had in other words, in the order of the entries. */
-export function findNewComments({ placed, same, unsure, isOlder }: FoundComments): NewComment[] {
+export function findNewComments({ placed, same, unsure, uncertainEdits, rendered, isOlder }: FoundComments): NewComment[] {
   const footnotesOf = new Map<Thread, string[]>();
   for (const { place: { thread }, at: { footnoteId } } of placed) footnotesOf.set(thread, [...(footnotesOf.get(thread) ?? []), ...(footnoteId ? [footnoteId] : [])]);
   // The ones that no entry has come last.
@@ -514,10 +665,16 @@ export function findNewComments({ placed, same, unsure, isOlder }: FoundComments
     thread.flatMap((comment, i): NewComment[] => {
       const [kind, Kind] = i === 0 ? (["comment", "Comment"] as const) : (["reply", "Reply"] as const);
       const known = same.get(comment);
-      const text = textOf(comment.paragraphs);
+      const current = asWritten(comment);
+      const { text } = current;
       const list = (what: NewComment["what"]) => [{ what, author: comment.author, text, footnoteIds }];
       if (!known) return list(unsure.has(comment) ? `${Kind} that may be new` : `New ${kind}`);
-      if (known.length === 0 || known.some((one) => one.text !== undefined && sameWords(one.text, text))) return [];
+      const sameSymbol = known.some((one) => rendered.get(one) === text);
+      if (uncertainEdits.has(comment)) return list(`${Kind} that may be edited`);
+      if (known.length === 0 || sameSymbol || known.some((one) => sameContent(one, current))) return [];
+      if (known.some((one) => !one.links && one.symbols && one.text !== undefined && stillSays({ text: one.text, symbols: one.symbols }, text))) return list(`${Kind} that may be edited`);
+      // Before destinations were recorded, Word tabs were also saved as ordinary spaces.
+      if (known.some((one) => !one.links && one.text === text.replaceAll("\t", " "))) return list(`${Kind} that may be edited`);
       // In the sub doc, someone else can have edited the words, and a symbol can be another character.
       return list(isOlder ? `${Kind} that may be edited` : `Edited ${kind}`);
     }),

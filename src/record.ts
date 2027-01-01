@@ -1,3 +1,4 @@
+import type { DraftLink } from "./draft-links";
 import { version } from "../package.json";
 import type { Footnote } from "./draft-reader";
 import type { FormattedText } from "./formatted-text";
@@ -59,6 +60,8 @@ export interface RecordedComment {
   date?: string;
   dateUtc?: string;
   text?: string;
+  /** Missing in earlier rounds. An empty list means no destinations. */
+  links?: DraftLink[];
   /** Where its text has symbols, which can become other characters in the sub doc. */
   symbols?: Span[];
   /** The ID here of the article comment that it is below, for a reply, or beside, for a note of the tool's. Versions before 0.18.0 left this out. */
@@ -67,7 +70,7 @@ export interface RecordedComment {
   place?: CommentedPlace;
 }
 
-export interface CarriedComment extends Pick<RecordedComment, "id" | "author" | "date" | "dateUtc" | "text"> {
+export interface CarriedComment extends Pick<RecordedComment, "id" | "author" | "date" | "dateUtc" | "text" | "links"> {
   /** What the first one of a discussion is on, unless it had to move to other words. */
   words?: string;
 }
@@ -261,7 +264,8 @@ export function readRecord(json: string): SubDocRecord | undefined {
   const isWhole = Array.isArray(record.footnotes) && record.footnotes.every(isFootnote) && seenActiveNumbers.size > 0;
   const isPlace = (one: unknown) => isObj(one) && typeof one.words === "string" && isText(one.footnoteId) && isText(one.field) && isNumber(one.start) && isText(one.shown);
   const isCarriedComment = (one: unknown) =>
-    isObj(one) && typeof one.id === "string" && [one.author, one.date, one.dateUtc, one.text, one.words].every(isText);
+    isObj(one) && typeof one.id === "string" && [one.author, one.date, one.dateUtc, one.text, one.words].every(isText) &&
+    (one.links === undefined || (typeof one.text === "string" && isLinks(one.links, one.text.length)));
   const isRecordedComment = (one: unknown) =>
     isCarriedComment(one) && isObj(one) && (one.from === "article" || one.from === "tool") &&
     (one.articleIds === undefined || isTexts(one.articleIds)) &&

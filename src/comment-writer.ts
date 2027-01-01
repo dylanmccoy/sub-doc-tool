@@ -7,7 +7,7 @@ import { slice } from "./formatted-text";
 import { escape, formattedRuns, run } from "./markup";
 import type { CarriedComment, CommentedPlace, RecordedComment } from "./record";
 import type { Span } from "./sentences";
-import { explanation, normalId, placeIn, shorten, shownWithoutSentence, type StartedThread, type SubDocComments, symbolsIn, textOf } from "./sub-doc-comments";
+import { bookmarkNotes, commentLinks, explanation, normalId, placeIn, shorten, shownWithoutSentence, type StartedThread, type SubDocComments, symbolsIn, textOf } from "./sub-doc-comments";
 import { RELATIONSHIPS, W } from "./word-file";
 import { cutsWord } from "./words";
 
@@ -153,7 +153,7 @@ export class WrittenComments {
     const one: Written = { id, paraId: hex(0x20000000 + id), durableId: own, parent, comment };
     this.written.push(one);
     const { author, date, dateUtc, paragraphs } = comment;
-    const looks = { author, ...(date && { date }), ...(dateUtc && { dateUtc }), text: textOf(paragraphs) };
+    const looks = { author, ...(date && { date }), ...(dateUtc && { dateUtc }), text: textOf(paragraphs), links: commentLinks(paragraphs) };
     if (source) {
       this.record.push({
         id: own,
@@ -222,9 +222,10 @@ export class WrittenComments {
 
   private commentXml({ id, paraId, comment: { author, initials, date, paragraphs } }: Written): string {
     const lines = paragraphs.length > 0 ? paragraphs : [{ text: "", formats: [], links: [], symbols: [] }];
+    const notes = bookmarkNotes({ text: textOf(lines), links: commentLinks(lines) });
     const content = lines.map((line, i) => {
       const lastId = i === lines.length - 1 ? ` w14:paraId="${paraId}" w14:textId="77777777"` : "";
-      return `<w:p${lastId}>${i === 0 ? "<w:r><w:annotationRef/></w:r>" : ""}${this.runs(line)}</w:p>`;
+      return `<w:p${lastId}>${i === 0 ? "<w:r><w:annotationRef/></w:r>" : ""}${this.runs(line)}${lastId && notes ? withBreaks(run(notes, {})) : ""}</w:p>`;
     });
     return `<w:comment w:id="${id}" w:author="${escape(author)}"${date ? ` w:date="${escape(date)}"` : ""} w:initials="${escape(initials)}">${content.join("")}</w:comment>`;
   }
@@ -232,7 +233,8 @@ export class WrittenComments {
   private runs(line: CommentParagraph): string {
     let at = 0;
     let runs = "";
-    for (const { start, end, address } of line.links) {
+    for (const { start, end, url: address } of line.links) {
+      if (address.startsWith("#")) continue;
       const id = `rIdLink${this.links.length + 1}`;
       this.links.push({ id, address });
       runs += withSymbols(line, at, start) + `<w:hyperlink r:id="${id}">${withSymbols(line, start, end, "Hyperlink")}</w:hyperlink>`;
@@ -269,7 +271,7 @@ function withSymbols(line: CommentParagraph, from: number, to: number, style?: s
 }
 
 /** A line break inside a paragraph is a line break in the text. */
-const withBreaks = (runs: string) => runs.replaceAll("\n", '</w:t><w:br/><w:t xml:space="preserve">');
+const withBreaks = (runs: string) => runs.replaceAll("\t", '</w:t><w:tab/><w:t xml:space="preserve">').replaceAll("\n", '</w:t><w:br/><w:t xml:space="preserve">');
 
 const hex = (id: number) => id.toString(16).toUpperCase().padStart(8, "0");
 /** Word takes only these. */

@@ -44,7 +44,7 @@ export function completeOlder(comments: RecordedComment[], all: Thread[], { word
   const byId = new Map(threads.flatMap((thread) => thread.flatMap((comment) => comment.durableIds.map((id) => [normalId(id), { comment, thread }] as const))));
   const fill = (one: RecordedComment, comment: ArticleComment, thread: Thread) => {
     known.set(comment.id, one);
-    Object.assign(one, asWritten(comment), { place: { words: wordsOf(thread[0].id), footnoteId: now?.entryOf.get(thread[0].id) } });
+    Object.assign(one, asWritten(comment), { links: undefined, place: { words: wordsOf(thread[0].id), footnoteId: now?.entryOf.get(thread[0].id) } });
   };
   const isKnown = (thread: Thread) => thread.some(({ id }) => known.has(id));
   const looksLike = (thread: Thread, other: Thread) => isCopy(asWritten(thread[0]), asWritten(other[0]));
