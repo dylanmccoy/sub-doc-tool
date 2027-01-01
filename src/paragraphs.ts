@@ -255,7 +255,6 @@ function readParagraph(joined: Element[], styles: Styles, picture: string, moves
       const anchor = attr(el, "anchor");
       if (link && anchor && root && isW(root, "comment")) fragment = anchor;
       else if (!link && anchor) fieldUrl = "#" + anchor;
-      else if (!link && root && isW(root, "comment")) fieldUrl = /^Draft bookmark: (#.+)$/.exec(attr(el, "tooltip") ?? "")?.[1] ?? fieldUrl;
     }
     childElements(el).forEach(visit);
     ({ around, link, fragment } = outside);
@@ -279,6 +278,15 @@ function readParagraph(joined: Element[], styles: Styles, picture: string, moves
     const { hidden, format } = styles.read(run, last);
     let typedMarkFollows = false;
     const showUnlessHidden = (text: string, symbol?: FontSymbol) => {
+      // Comments emit Unicode symbols as text. Count their real UTF-16
+      // width here too, so all following links retain the same offsets.
+      if (root && isW(root, "comment") && symbol?.isUnicode && /^[0-9A-F]{1,6}$/i.test(symbol.char)) {
+        const code = parseInt(symbol.char, 16);
+        if (code <= 0x10ffff) {
+          text = String.fromCodePoint(code);
+          symbol = undefined;
+        }
+      }
       if (!hidden || !text) return show(text, format, symbol);
       result.steps.push({ kind: "unshown", text, ...place() });
       if (!around.isGone) result.hasHiddenText = true;

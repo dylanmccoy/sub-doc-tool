@@ -7,7 +7,7 @@ import { slice } from "./formatted-text";
 import { escape, formattedRuns, run } from "./markup";
 import type { CarriedComment, CommentedPlace, RecordedComment } from "./record";
 import type { Span } from "./sentences";
-import { commentLinks, explanation, normalId, placeIn, shorten, shownWithoutSentence, type StartedThread, type SubDocComments, symbolsIn, textOf } from "./sub-doc-comments";
+import { bookmarkNotes, commentLinks, explanation, normalId, placeIn, shorten, shownWithoutSentence, type StartedThread, type SubDocComments, symbolsIn, textOf } from "./sub-doc-comments";
 import { RELATIONSHIPS, W } from "./word-file";
 import { cutsWord } from "./words";
 
@@ -222,9 +222,10 @@ export class WrittenComments {
 
   private commentXml({ id, paraId, comment: { author, initials, date, paragraphs } }: Written): string {
     const lines = paragraphs.length > 0 ? paragraphs : [{ text: "", formats: [], links: [], symbols: [] }];
+    const notes = bookmarkNotes({ text: textOf(lines), links: commentLinks(lines) });
     const content = lines.map((line, i) => {
       const lastId = i === lines.length - 1 ? ` w14:paraId="${paraId}" w14:textId="77777777"` : "";
-      return `<w:p${lastId}>${i === 0 ? "<w:r><w:annotationRef/></w:r>" : ""}${this.runs(line)}</w:p>`;
+      return `<w:p${lastId}>${i === 0 ? "<w:r><w:annotationRef/></w:r>" : ""}${this.runs(line)}${lastId && notes ? withBreaks(run(notes, {})) : ""}</w:p>`;
     });
     return `<w:comment w:id="${id}" w:author="${escape(author)}"${date ? ` w:date="${escape(date)}"` : ""} w:initials="${escape(initials)}">${content.join("")}</w:comment>`;
   }
@@ -233,13 +234,7 @@ export class WrittenComments {
     let at = 0;
     let runs = "";
     for (const { start, end, url: address } of line.links) {
-      // A bookmark of the article could name a different entry here. Keep
-      // its destination in the ScreenTip, without making a live jump.
-      if (address.startsWith("#")) {
-        runs += withSymbols(line, at, start) + `<w:hyperlink w:tooltip="Draft bookmark: ${escape(address)}">${withSymbols(line, start, end)}</w:hyperlink>`;
-        at = end;
-        continue;
-      }
+      if (address.startsWith("#")) continue;
       const id = `rIdLink${this.links.length + 1}`;
       this.links.push({ id, address });
       runs += withSymbols(line, at, start) + `<w:hyperlink r:id="${id}">${withSymbols(line, start, end, "Hyperlink")}</w:hyperlink>`;

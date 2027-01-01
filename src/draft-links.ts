@@ -14,7 +14,7 @@ export function linksIn(paragraphs: Paragraph[], targets: Map<string, string>, f
     for (const step of paragraph.steps) {
       if (step.kind !== "text" || step.isGone) continue;
       const target = step.link && targets.get(step.link);
-      const url = step.fieldUrl ?? (target && step.fragment ? target.split("#")[0] + "#" + step.fragment : target);
+      const url = step.fieldUrl ?? (target && step.fragment ? target + "#" + step.fragment : target);
       if (!url) continue;
       const at = offset + step.at;
       const start = Math.max(from, at) - from;
