@@ -955,7 +955,7 @@ test.describe("exact article comment edits", () => {
         expect(listed(two.subDoc)[0]).toContain(reply ? "Reply that may be edited" : "Comment that may be edited");
         expect(brief(two.subDoc).join(" ")).toContain("🙂");
         expect(brief(two.subDoc).join(" ")).toContain("🙃");
-        expect(brief(two.subDoc).join(" ")).toContain("which file changed");
+        expect(brief(two.subDoc).join(" ")).toContain("didn't record the original symbol");
       }
       expect(next(same.subDoc, changed).newComments).toBe(1);
       expect(next(legacy, linked(reply, a)).newComments).toBe(1);

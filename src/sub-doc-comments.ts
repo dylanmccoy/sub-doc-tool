@@ -472,7 +472,7 @@ function sortKnown(all: Thread[], { recorded, carriedComments = [], round }: Kno
           : sameLinks(copy.links, live.links);
         // Recovery compares against a projection of today's draft. Neither file
         // tells which one changed, so don't attribute the difference to its author.
-        if (!sameText || !linksAgree) found.push(unsure ? uncertainCopy(comment, linksAgree) : asEdited(comment));
+        if (!sameText || !linksAgree) found.push(unsure ? uncertainCopy(comment, linksAgree ? "record" : "link") : asEdited(comment));
       }
     }
     if (discussion.some(({ olderCopy }) => olderCopy) || !found.every(isOnlyTools)) answers.push({ id: first.id, discussion, answers: found, ...(!findById(first) && { copyOf: originalsOf(thread) }) });
@@ -515,10 +515,13 @@ function stillSays({ text, symbols = [] }: Pick<Written, "text"> & Pick<Recorded
   return text.slice(previous) === now.slice(at);
 }
 
-function uncertainCopy(comment: ArticleComment, linksAgree = false): ArticleComment {
-  return copyWithPrefix(comment, linksAgree
-    ? "The tool can't tell which file changed because the earlier record is unavailable. The sub doc said: "
-    : "The tool can't tell which link changed because earlier destinations are unavailable. The sub doc said: ");
+function uncertainCopy(comment: ArticleComment, missing: "record" | "link" | "symbol"): ArticleComment {
+  const why = {
+    record: "The tool can't tell which file changed because the earlier record is unavailable.",
+    link: "The tool can't tell which link changed because earlier destinations are unavailable.",
+    symbol: "The tool didn't record the original symbol, so it can't tell which file changed.",
+  };
+  return copyWithPrefix(comment, `${why[missing]} The sub doc said: `);
 }
 
 function copyWithPrefix(comment: ArticleComment, prefix: string): ArticleComment {
@@ -592,7 +595,7 @@ export function placeAnswers(comments: SubDocComments, { placed, same, uncertain
       const symbolConflict = !!recorded.symbols && !edited && now !== undefined && now !== live && stillSays(saved, now);
       if (!different && !edited && !symbolConflict) continue;
       if (current && (different || symbolConflict) && now !== undefined && stillSays(saved, now)) uncertainEdits.add(current);
-      answers.push(different || symbolConflict ? uncertainCopy(olderCopy, !different) : copyWithPrefix(olderCopy, `Edited in the sub doc in round ${record.round}: `));
+      answers.push(different || symbolConflict ? uncertainCopy(olderCopy, different ? "link" : "symbol") : copyWithPrefix(olderCopy, `Edited in the sub doc in round ${record.round}: `));
     }
     if (answers.length === 0) continue;
     const said = discussion.map(({ written }) => written);
