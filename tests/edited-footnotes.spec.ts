@@ -3,6 +3,8 @@ import { expect, test } from "@playwright/test";
 import { createSubDoc } from "../src/create-sub-doc";
 import { readSubDoc } from "../src/sub-doc-reader";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
+import { CommentedFile, sayIn } from "./support/comment-in-word";
+import { readShownComments } from "./support/read-comments";
 import { editEntries } from "./support/edit-word";
 import { NOBODY, readBack, readIndexTable, type SeenSource } from "./support/read-back";
 import { findDamage, readPictures, readWords } from "./support/sourcing";
@@ -433,4 +435,29 @@ test("the sourcing of a full citation doesn't follow it to a new sentence of the
   expect(has("FN 5   Unsure")).toMatch(/Di Reed.*Page 47 says so/);
   expect(readBack(subDoc, { hasSourcing: true })[4]!.heading).toContain("Unsure");
   expect(findDamage(subDoc)).toEqual([]);
+});
+
+test.describe("BTL annotations", () => {
+  const original = "Lamp Act § 5; Wick Act § 5.";
+  const draft = (btl: string) => "Lights glow. | " + btl;
+  const annotated = () => {
+    const file = editRow(editRow(round1(draft(original)), 0, type("Notes", "Lamp only")), 1, type("Notes", "Wick only"));
+    const marked = editEntries(file, (xml) => xml.replace(t(original),
+      t("Lamp Act § ") + t("5").replace("<w:r>", '<w:r><w:rPr><w:highlight w:val="yellow"/></w:rPr>') + t("; Wick Act § 5.")));
+    return sayIn(marked, { text: "Check Lamp", on: "5", after: "FN 1 ATL" });
+  };
+  const rows = (file: Uint8Array) => sourcesOf(file, "FN 1", { showFormatting: true }).map(({ fields }) => fields);
+
+  for (const [kind, btl, expected, notes] of [
+    ["unchanged", original, "Lamp Act § {highlight=yellow:5}; Wick Act § 5.", ["Lamp only", "Wick only"]],
+    ["reordered", "Wick Act § 5; Lamp Act § 5.", "Wick Act § 5; Lamp Act § {highlight=yellow:5}.", ["Wick only", "Lamp only"]],
+  ] as const) test(kind + " sources keep the right 5 in the whole BTL", () => {
+    const { subDoc } = next(annotated(), draft(btl));
+    const fields = rows(subDoc);
+    expect(fields.map((one) => one.Notes![0])).toEqual(notes);
+    expect(fields[0]!.BTL).toEqual([expected]);
+    expect(readShownComments(subDoc)).toMatchObject([{ field: "BTL", on: "5", text: ["Check Lamp"] }]);
+    const paragraph = new CommentedFile(subDoc).find("p", "Lamp Act", "FN 1 ATL");
+    expect(paragraph.toString().split("<w:commentRangeStart")[0]!.replace(/<[^>]+>/g, "")).toMatch(/Lamp Act § $/);
+  });
 });

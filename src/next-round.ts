@@ -13,7 +13,7 @@ import { isDone, isWorkedOn, JOBS, lastAsked, toSignOff, type SignOff } from "./
 import { mayCiteSame, mayHaveAdded, type SourceMatches } from "./source-matcher";
 import { findNewComments, matchComments, placeAll, placeAnswers, type NewComment } from "./sub-doc-comments";
 import type { SubDoc } from "./sub-doc-reader";
-import { wordsIn } from "./words";
+import { findWords, wordsIn } from "./words";
 
 export interface NextRound {
   entries: Entry[];
@@ -128,9 +128,41 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
     // For combined footnotes, scope each old footnote's BTL marks strictly to its own sources and offsets
     // so a mark from one footnote never jumps onto another footnote's citation.
     const marks = isCombined ? [] : old.flatMap(({ content }) => content.marks.filter(({ field }) => field === "BTL"));
-    const fits = (mark: Mark) => addMarks({ text: btl, formats: formats.btl }, [mark]).formats !== formats.btl;
-    const gone = marks.filter((mark) => !fits(mark));
     const parts = old.map(({ source }) => source.text);
+    const moved = (start: number, words: string): number | undefined => {
+      let from = 0;
+      for (const [index, part] of parts.entries()) {
+        if (start >= from && start + words.length <= from + part.length) {
+          const i = now.findIndex(({ previous }) => previous === index);
+          if (i < 0) return;
+          const text = now[i]!.text;
+          const at = part === text ? start - from : findWords(text, words);
+          if (at < 0 || (part !== text && findWords(text, words, at + 1) >= 0)) return;
+          return now.slice(0, i).reduce((sum, one) => sum + one.text.length, 0) + at;
+        }
+        from += part.length;
+      }
+    };
+    const placedMarks: Mark[] = [];
+    const gone = marks.filter((mark) => {
+      const { before, after } = mark.runContext ?? mark;
+      const at = moved(mark.start - before.length, before + mark.words + after);
+      if (at === undefined) return true;
+      placedMarks.push({ ...mark, start: at + before.length });
+      return false;
+    });
+    const placedComments: CommentPlace[] = [];
+    if (!isCombined) old = old.map((one) => {
+      const comments = one.content.comments.filter((place) => {
+        const { on } = place;
+        if (on?.field !== "BTL" || !on.words) return true;
+        const at = moved(on.start, on.words);
+        if (at === undefined) return true;
+        placedComments.push({ ...place, on: { ...on, start: at } });
+        return false;
+      });
+      return { ...one, content: { ...one.content, comments } };
+    });
     const marksOf = (i: number) => {
       const own = old[i]!.content.marks;
       if (!isCombined) return [...own.filter(({ field }) => field !== "BTL"), ...marksInPart(gone, parts, i)];
@@ -145,7 +177,7 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
     const isKept = new Set(now.flatMap(({ previous }) => previous ?? []));
     // The new text is the place for a comment on the ATL, full sentence or BTL from a row that has no source now.
     const isOnText = ({ on }: CommentPlace) => on !== undefined && on.field !== "BTL part" && on.field !== "Meant" && on.field !== "From";
-    const movedComments = now.length > 0 ? old.flatMap(({ content }, i) => (isKept.has(i) ? [] : content.comments.filter(isOnText))) : [];
+    const movedComments = placedComments.concat(now.length > 0 ? old.flatMap(({ content }, i) => (isKept.has(i) ? [] : content.comments.filter(isOnText))) : []);
     const toPlace = old
       .flatMap(({ source: { id, text, formats }, signOffs, content, added, fromNumber, localIndex, localCount }, i): (EntrySource & { content: RowContent })[] => {
         if (isKept.has(i)) return [];
@@ -171,7 +203,7 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
     const isAnyToPlace = [...toPlace, ...earlier].some(hasToBePlaced);
     const prompt = isAnyToPlace && !links?.atl.length ? EDITED_PROOF : (pointer ?? NO_PROOF);
     const rows = now.map(({ previous, isEdited, text, formats }, i): EntrySource => {
-      const wholeMarks = i === 0 ? marks.filter(fits) : [];
+      const wholeMarks = i === 0 ? placedMarks : [];
       if (previous === undefined) {
         const id = newIds.source();
         const own = i === 0 ? movedComments.map((one) => ({ ...one, on: { ...one.on!, sourceId: id } })) : [];
