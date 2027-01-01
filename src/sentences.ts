@@ -82,11 +82,11 @@ const SPEAKER =
 const EVENT = new RegExp(
   /^(?:(?:after|before|during)\s+\p{L}+,\s+)?/u.source +
     /(?:I|we|you|he|she|they|Congress|the\s+\p{L}+)\s+/u.source +
-    /(?:met|left|arrived|adjourned|reconvened)\s+/.source +
+    /(?:met|left|arrived|adjourned|reconvened)\s+(?:(?:yesterday|today|tomorrow)\s+)?/.source +
     /(?:at\s+\d{1,2}(?::\d{2})?\s+(?:[ap]\.m|in\s+D\.C)|in\s+D\.C)$/.source,
   "iu",
 );
-const NEW_ACTION = /^(?:Congress|(?:Judge|Justice)\s+\p{Lu}[\p{L}'’-]+)\s+(?:acted|voted|met|adjourned|passed|enacted|amended|repealed|approved|ruled|held|wrote)(?=[\s.,!?;:])/u;
+const NEW_ACTION = /^(?:Congress|(?:Judge|Justice)\s+\p{Lu}[\p{L}'’-]+)\s+(?:acted|did|voted|met|adjourned|passed|enacted|amended|repealed|approved|ruled|held|wrote)(?=$|[\s.,!?;:—–…])/u;
 
 /** Whether the sentence goes on after this punctuation, which can include closing quotes and brackets. */
 function continues(before: string, punctuation: string, after: string): boolean {
