@@ -780,3 +780,33 @@ test("Id. after its own full citation returns with its sourcing", () => {
     expect(sourcesOf(back.subDoc, "FN 2")[1]!.fields.Notes).toEqual(["Check page nineteen"]);
   }
 });
+
+test.describe("Word references in Notes", () => {
+  const heading = (file: Uint8Array) => editEntries(file, (xml) =>
+    xml.replace(/(<w:r><w:t[^>]*>FN 2<\/w:t><\/w:r>)/, '<w:bookmarkStart w:id="900" w:name="_Ref98765"/>$1<w:bookmarkEnd w:id="900"/>'));
+  const field = (simple: boolean, code: string, result: string) => simple
+    ? `<w:fldSimple w:instr="${code}">${result}</w:fldSimple>`
+    : '<w:r><w:fldChar w:fldCharType="begin"/></w:r>' +
+      `<w:r><w:instrText>${code.slice(0, 3)}</w:instrText></w:r><w:r><w:instrText>${code.slice(3)}</w:instrText></w:r>` +
+      '<w:r><w:fldChar w:fldCharType="separate"/></w:r>' + result + '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
+
+  for (const kind of ["REF", "PAGEREF"]) for (const simple of [true, false]) {
+    const form = simple ? "simple" : "complex";
+    for (const name of ["Entry_2", "_Ref98765"]) {
+      test(`${form} ${kind} to ${name} follows the heading`, () => {
+        const code = (target: string) => ` ${kind} ${target} \\h `;
+        const link = `<w:hyperlink w:anchor="${name}">${t("same case")}</w:hyperlink>`;
+        const before = editRow(heading(round1(WAX, OILS)), 0, type("Notes", field(simple, code(name), t("2")) + link));
+        for (const [file, target] of [[next(before, OILS, WAX).subDoc, "Entry_1"], [next(before, WAX, OILS).subDoc, "Entry_2"]] as const) {
+          expect(findDamage(file)).toEqual([]);
+          const xml = xmlOf(file);
+          expect(xml).toContain(`w:name="${target}"`);
+          expect(xml).toContain(`w:anchor="${target}">${t("same case")}`);
+          const actual = simple ? /<w:fldSimple [^>]*w:instr="([^"]*)"/.exec(xml)?.[1]
+            : [...xml.matchAll(/<w:instrText[^>]*>([^<]*)</g)].map((match) => match[1]).join("");
+          expect(actual).toBe(code(target));
+        }
+      });
+    }
+  }
+});

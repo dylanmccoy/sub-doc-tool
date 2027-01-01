@@ -6,6 +6,7 @@ import type { Previous } from "./carry-over";
 import type { WrittenComments } from "./comment-writer";
 import { readHeadingBookmark, readMarkerName } from "./markers";
 import { escape } from "./markup";
+import { pointReferences } from "./word-references";
 import { recordsColors } from "./record";
 import { commentMarks, readCommentedWords } from "./sub-doc-comments";
 import { attr, childElements, elements, findW, isW, RELATIONSHIPS, valOf, W, type Link } from "./word-file";
@@ -177,6 +178,7 @@ export class CarriedFile {
       if (id === "CurrentText" || id === "PreviousText") style.parentNode!.removeChild(style);
     }
     this.renameBookmarks(holder);
+    pointReferences(holder, (name) => this.bookmarks.nameFor(this.previous.bookmarked.get(name) ?? ""));
     for (const sdt of elements(holder, "sdt")) {
       const settings = findW(sdt, "sdtPr");
       if (settings && readMarkerName(valOf(settings, "tag"))) {
