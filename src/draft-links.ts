@@ -50,12 +50,25 @@ export function linkEdits(before: DraftLink[], now: DraftLink[], words?: [string
   if (!before.length && !now.length) return [];
   if (words) {
     const [was, current] = words;
-    // After a wording edit, only a unique stretch of unchanged linked text
-    // identifies the same passage. Other links are shown as removed or added.
+    // An edit between two stable boundaries can shift offsets. Keep links
+    // outside that edit, and links surrounding it (including a whole ATL).
+    if (before[0]?.start === 0 && before[0].end === was.length && now[0]?.start === 0 && now[0].end === current.length) {
+      return before[0].url === now[0].url ? [] : [{ old: before[0].url, url: now[0].url }];
+    }
+    const limit = Math.min(was.length, current.length);
+    let prefix = 0, suffix = 0;
+    while (prefix < limit && was[prefix] === current[prefix]) prefix++;
+    while (suffix < limit - prefix && was.at(-1 - suffix) === current.at(-1 - suffix)) suffix++;
     const key = (text: string, { start, end }: DraftLink) => {
-      if (was === current) return `${start}:${end}`;
+      const trailing = text.length - end;
+      if (end <= prefix) return `before:${start}:${end}`;
+      if (start >= text.length - suffix) return `after:${text.length - start}:${trailing}`;
+      if (start <= prefix && trailing <= suffix) return `around:${start}:${trailing}`;
+      // Between edits, count repeated labels in the visible text, including
+      // unlinked occurrences. A changed count leaves the pairing uncertain.
       const label = text.slice(start, end);
-      return words.every((one) => one.indexOf(label) === one.lastIndexOf(label)) ? label : undefined;
+      if (was.split(label).length !== current.split(label).length) return;
+      return `words:${text.slice(0, start).split(label).length}:${label}`;
     };
     const byPassage = new Map(now.map((link) => [key(current, link), link]));
     const unused = new Set(now);

@@ -396,6 +396,44 @@ test.describe("draft hyperlinks", () => {
     const { subDoc } = createSubDoc({ previousSubDoc: signed(draft(false)), draft: draft(true) });
     expect(signOffSummary(subDoc, "FN 2", true)).toEqual([again]);
   });
+  test("editing an unlinked word leaves links on repeated words alone", () => {
+    const draft = (word: string) => buildDraft({
+      body: p(t(word + " "), '<w:fldSimple w:instr=\' HYPERLINK "https://example.org/A" \'>' + t("lamps") + "</w:fldSimple>",
+        t(" glow near big "), '<w:fldSimple w:instr=\' HYPERLINK "https://example.org/B" \'>' + t("lamps") + "</w:fldSimple>", t("."), fn(1)),
+      footnotes: { 1: "Lamp Act § 5." },
+    });
+    const { subDoc } = createSubDoc({ previousSubDoc: proof(draft("Tiny")), draft: draft("Small") });
+    expect(readBack(subDoc, { hasSourcing: true })[0]!.heading).not.toContain("link");
+    expect(rows(subDoc)).toEqual(["PROOF-1"]);
+  });
+  test("a replacement on the whole ATL separates proof even when the words change", () => {
+    const draft = (word: string, url: string) => buildDraft({
+      body: p(`<w:fldSimple w:instr=' HYPERLINK "${url}" '>${t(word + " lamps glow.")}</w:fldSimple>`, fn(1)),
+      footnotes: { 1: "Lamp Act § 5." },
+    });
+    const { subDoc } = createSubDoc({ previousSubDoc: proof(draft("Tiny", b)), draft: draft("Small", b + "#proof") });
+    expect(readBack(subDoc, { hasSourcing: true })[0]!.heading).toContain(`link changed from ${b} to ${b}#proof`);
+    expect(rows(subDoc)).toEqual([expect.not.stringContaining("PROOF-"), expect.stringContaining("PROOF-1")]);
+  });
+  test("a link on the whole ATL stays the same passage when wording is appended", () => {
+    const draft = (text: string, url: string) => buildDraft({
+      body: p(`<w:fldSimple w:instr=' HYPERLINK "${url}" '>${t(text)}</w:fldSimple>`, fn(1)),
+      footnotes: { 1: "Lamp Act § 5." },
+    });
+    const { subDoc } = createSubDoc({ previousSubDoc: proof(draft("Tiny lamps glow", b)), draft: draft("Tiny lamps glow now.", b + "#proof") });
+    expect(readBack(subDoc, { hasSourcing: true })[0]!.heading).toContain(`link changed from ${b} to ${b}#proof`);
+    expect(rows(subDoc)).toEqual([expect.not.stringContaining("PROOF-"), expect.stringContaining("PROOF-1")]);
+  });
+  test("two unrelated edits around repeated linked words preserve their URLs", () => {
+    const draft = (first: string, last: string) => buildDraft({
+      body: p(t(first + " "), '<w:fldSimple w:instr=\' HYPERLINK "https://example.org/A" \'>' + t("lamps") + "</w:fldSimple>",
+        t(" glow near big "), '<w:fldSimple w:instr=\' HYPERLINK "https://example.org/B" \'>' + t("lamps") + "</w:fldSimple>", t(" " + last + "."), fn(1)),
+      footnotes: { 1: "Lamp Act § 5." },
+    });
+    const { subDoc } = createSubDoc({ previousSubDoc: proof(draft("Tiny", "today")), draft: draft("Small", "tomorrow") });
+    expect(readBack(subDoc, { hasSourcing: true })[0]!.heading).not.toContain("link");
+    expect(rows(subDoc)).toEqual(["PROOF-1"]);
+  });
   test("ATL destination changes require checks on all sources", () => {
     const previousSubDoc = signed(linkedDraft(a, ["", ""]));
     const { subDoc } = createSubDoc({ previousSubDoc, draft: linkedDraft(b, ["", ""]) });
