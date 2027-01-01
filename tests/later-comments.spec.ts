@@ -524,6 +524,8 @@ test.describe("an answer in the sub doc to an article comment", () => {
     expect(strFromU8(unzipSync(symMade)["word/comments.xml"]!)).toContain("<w:sym");
     const swapped = editPart(symMade, "word/comments.xml", (xml) => xml.replace(/<w:sym [^>]*\/>/, '<w:t xml:space="preserve">→</w:t>'));
     expect(readShownComments(next(swapped, withSym).subDoc)).toHaveLength(1);
+    const removed = editPart(symMade, "word/comments.xml", (xml) => xml.replace(/<w:sym [^>]*\/>/, ""));
+    expect(readShownComments(next(removed, withSym).subDoc).at(-1)?.text).toEqual(["Edited in the sub doc in round 1: Why ?"]);
     const symEdited = editPart(symMade, "word/comments.xml", (xml) => xml.replace(">Why <", ">Why not <"));
     expect(readShownComments(next(symEdited, withSym).subDoc).map(({ text }) => text.join(""))).toEqual(["Why ?", "Edited in the sub doc in round 1: Why not ?"]);
   });
@@ -948,7 +950,13 @@ test.describe("exact article comment edits", () => {
       const spaced = editPart(draft, "word/comments.xml", (xml) => xml.replace("Source", " Source"));
       expect(next(legacy, spaced).newComments).toBe(1);
       const changed = editPart(draft, "word/comments.xml", (xml) => xml.replace("1F642", "1F643"));
-      expect(next(legacy, changed).newComments).toBe(1);
+      const changedCopy = editPart(legacy, "word/comments.xml", (xml) => xml.replace("🙂", "🙃"));
+      for (const two of [next(legacy, changed), next(changedCopy, draft)]) {
+        expect(listed(two.subDoc)[0]).toContain(reply ? "Reply that may be edited" : "Comment that may be edited");
+        expect(brief(two.subDoc).join(" ")).toContain("🙂");
+        expect(brief(two.subDoc).join(" ")).toContain("🙃");
+        expect(brief(two.subDoc).join(" ")).toContain("which file changed");
+      }
       expect(next(same.subDoc, changed).newComments).toBe(1);
       expect(next(legacy, linked(reply, a)).newComments).toBe(1);
       expect(listed(next(legacy, changeLink(draft)).subDoc)[0]).toContain(reply ? "Reply that may be edited" : "Comment that may be edited");
@@ -965,6 +973,31 @@ test.describe("exact article comment edits", () => {
       const link = next(lost, mixed(b, " "));
       expect(readShownComments(link.subDoc).flatMap(({ links }) => links)).toEqual([b, a]);
       expect(readShownComments(link.subDoc).at(-1)?.text[0]).toContain("which link changed");
+    });
+
+    test(`a bare ${kind} bookmark from an older tool is recognized after record loss`, () => {
+      const draft = editPart(discussion(reply, "Source"), "word/comments.xml", (xml) =>
+        xml.replace(t("Source"), `<w:hyperlink w:anchor="Lamp">${t("Source")}</w:hyperlink>`));
+      // The older writer left only the label. Neither the bookmark nor a note survived.
+      const old = createSubDoc({ draft: discussion(reply, "Source") }).subDoc;
+      const lost = editPart(old, "customXml/item1.xml", (xml) => xml.replace(/>[^<]+</, ">damaged<"));
+      const recovered = next(lost, draft);
+      expect(brief(recovered.subDoc)).toEqual(brief(createSubDoc({ draft }).subDoc));
+      expect(recovered.warnings.join(" ")).not.toContain("which comments in");
+    });
+
+    test(`mixed legacy symbols in a ${kind} survive an ID change without a false edit`, () => {
+      const icons = '<w:r><w16se:symEx xmlns:w16se="http://schemas.microsoft.com/office/word/2015/wordml/symex" w16se:font="Segoe UI Emoji" w16se:char="1F642"/></w:r><w:r><w:sym w:font="Wingdings" w:char="F0E0"/></w:r>';
+      const draft = editPart(linked(reply, a), "word/comments.xml", (xml) => xml.replace("<w:hyperlink ", icons + "<w:hyperlink "));
+      const legacy = editPart(createSubDoc({ draft }).subDoc, "customXml/item1.xml", (xml) =>
+        xml.replace(/,"links":\[[^\]]*\]/g, "").replace('"text":"\\ud83d\\ude42[symbol]Source","symbols":[{"start":2,"end":10}]', '"text":"[symbol][symbol]Source","symbols":[{"start":0,"end":8},{"start":8,"end":16}]'));
+      expect(readSubDoc(legacy).record.comments!.at(-1)?.text).toBe("[symbol][symbol]Source");
+      const renumbered = editPart(legacy, "word/commentsIds.xml", (xml) => xml.replaceAll(reply ? "10000002" : "10000001", "20000007"));
+      for (const previous of [legacy, renumbered]) {
+        const two = next(previous, draft);
+        expect(two.newComments).toBe(0);
+        expect(readShownComments(two.subDoc)).toHaveLength(reply ? 2 : 1);
+      }
     });
   }
 });

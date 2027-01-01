@@ -91,10 +91,12 @@ export function bookmarkNotes({ text, links }: Pick<Written, "text" | "links">):
     .map(({ start, end, url }) => `\nBookmark destination for “${text.slice(start, end)}” — ${url}`).join("");
 }
 
-function asCopied(written: Written): Written {
+function asCopied(written: Written, recoveredText?: string): Written {
   const notes = bookmarkNotes(written);
   if (!notes) return written;
-  return { ...written, text: written.text + notes, links: written.links?.filter(({ url }) => !url.startsWith("#")) };
+  // Before the tool explained bookmarks, a sub doc showed only the label.
+  const bare = recoveredText !== undefined && sameWords(written.text, recoveredText);
+  return { ...written, text: bare ? written.text : written.text + notes, links: written.links?.filter(({ url }) => !url.startsWith("#")) };
 }
 
 function sameContent(one: Pick<RecordedComment, "text" | "links">, other: Written): boolean {
@@ -172,7 +174,10 @@ interface Matches {
 export function sortByDraft(threads: Thread[], placed: PlacedComment[], round: number, commented: Commented): SubDocComments {
   const recorded = recordedIn(placed);
   const firsts = recorded.filter(({ about }) => !about);
-  const looksLike = (one: RecordedComment, comment: ArticleComment) => isCopy(asCopied(writtenIn(one)!), asWritten(comment));
+  const looksLike = (one: RecordedComment, comment: ArticleComment) => {
+    const live = asWritten(comment);
+    return isCopy(asCopied(writtenIn(one)!, live.text), live);
+  };
   const matches: Required<Matches> = { known: new Map(), unsure: new Map() };
   const match = (thread: Thread, to: RecordedComment, kind: keyof Matches) => {
     const replies = recorded.filter(({ about }) => about === to.id);
@@ -207,8 +212,8 @@ export interface FoundComments {
   same: Map<ArticleComment, RecordedComment[]>;
   /** The ones that could be new or not. */
   unsure: Set<ArticleComment>;
-  /** The two files disagree and the earlier record did not store link destinations. */
-  uncertainLinks: Set<ArticleComment>;
+  /** The two files disagree about a symbol or link whose earlier value is unknown. */
+  uncertainEdits: Set<ArticleComment>;
   /** Unicode characters where a legacy record only kept a symbol placeholder. */
   rendered: Map<RecordedComment, string>;
   isOlder: boolean;
@@ -235,7 +240,7 @@ const SIGNS = [
  * Finds which article comments the new draft still has. The ID decides. Other comments have to look the same, and if several do, where they
  * are has to show which is which. What that doesn't settle stays open: nothing may go by the order of the draft.
  */
-export function matchComments({ recorded, isOlder, answers }: SubDocComments, placed: PlacedComment[]): FoundComments {
+export function matchComments({ recorded, isOlder, answers, idOf }: SubDocComments, placed: PlacedComment[]): FoundComments {
   const placesOf = new Map<ArticleComment, CommentedPlace[]>();
   const firstOf = new Map<ArticleComment, ArticleComment>();
   const repliesBelow = new Map<ArticleComment, ArticleComment[]>();
@@ -267,9 +272,9 @@ export function matchComments({ recorded, isOlder, answers }: SubDocComments, pl
   const rendered = new Map<RecordedComment, string>();
   for (const { discussion } of answers) {
     for (const { olderCopy, recorded, written } of discussion) {
-      if (!olderCopy || !recorded.symbols || !shareId([recorded.id], olderCopy.durableIds)) continue;
+      if (!olderCopy || !recorded.symbols || (idOf.has(recorded) && idOf.get(recorded) !== olderCopy.id)) continue;
       const text = textOf(olderCopy.paragraphs);
-      if (text !== written.text && stillSays({ ...written, symbols: recorded.symbols }, text, true)) rendered.set(recorded, text);
+      if (text !== written.text && stillSays({ ...written, symbols: recorded.symbols }, text)) rendered.set(recorded, text);
     }
   }
   const looksLike = ({ written, copies }: Group, comment: ArticleComment) => {
@@ -343,7 +348,7 @@ export function matchComments({ recorded, isOlder, answers }: SubDocComments, pl
     return !isDated(comment) || open.filter((other) => looksLike(alike[0]!, other)).length > alike.length;
   });
   for (const comment of open) if (!unsure.includes(comment) && openGroups(comment).length > 0) same.set(comment, []);
-  return { placed, same, rendered, uncertainLinks: new Set(), unsure: new Set(unsure), isOlder };
+  return { placed, same, rendered, uncertainEdits: new Set(), unsure: new Set(unsure), isOlder };
 }
 
 /** What the comments in a sub doc are on, by what the text calls each. */
@@ -397,7 +402,10 @@ function sortKnown(all: Thread[], { recorded, carriedComments = [], round }: Kno
       // The tool's notes have no time, and nobody else has its name.
       if (one.from === "tool") return comment.author === TOOL_AUTHOR && sameWords(written.text, textOf(comment.paragraphs));
       // Without times, only a copy of the text it was on shows that this isn't someone else's comment with the same words.
-      return isCopy(asCopied(written), asWritten(comment)) && !inThread.some((other) => isCopy(other, written)) && (isDated(written) || isOnSame(one));
+      const live = asWritten(comment);
+      const sameSymbol = !written.links && one.symbols && isOnSame(one) && sameTime(written, live) && written.author === live.author
+        && stillSays({ ...written, symbols: one.symbols }, live.text);
+      return (sameSymbol || isCopy(asCopied(written), live)) && !inThread.some((other) => isCopy(other, written)) && (isDated(written) || isOnSame(one));
     });
     return [alike.filter((one) => first && one.about === first.id), alike.filter(isOnSame)].find((some) => some.length > 0) ?? (looksCarried(comment) ? [] : alike);
   };
@@ -456,8 +464,8 @@ function sortKnown(all: Thread[], { recorded, carriedComments = [], round }: Kno
       const olderCopy = known.from === "article" && !known.links ? comment : undefined;
       discussion.push({ recorded: known, written: written ?? asWritten(comment), olderCopy });
       if (written && !olderCopy) {
-        const copy = asCopied(written);
         const live = asWritten(comment);
+        const copy = asCopied(written, unsure && live.text);
         const sameText = stillSays({ ...copy, symbols: known.symbols }, live.text);
         const linksAgree = unsure
           ? linkEdits(copy.links ?? [], live.links ?? [], [copy.text, live.text]).length === 0
@@ -486,12 +494,25 @@ export const symbolsIn = (paragraphs: CommentParagraph[]): Pick<RecordedComment,
   return symbols.length > 0 ? { symbols } : {};
 };
 /** Whether nobody edited a comment. A symbol can be another character in the sub doc. */
-function stillSays({ text, symbols = [] }: Pick<Written, "text"> & Pick<RecordedComment, "symbols">, now: string, requireSymbol = false): boolean {
+function stillSays({ text, symbols = [] }: Pick<Written, "text"> & Pick<RecordedComment, "symbols">, now: string): boolean {
   if (text === now) return true;
   if (symbols.length === 0) return false;
-  const between = [...symbols.map(({ start }, i) => text.slice(symbols[i - 1]?.end ?? 0, start)), text.slice(symbols.at(-1)!.end)];
-  const words = between.map((one) => one.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&"));
-  return new RegExp(`^${words.join(requireSymbol ? "[^\\s]" : "[^\\s]?")}$`, "u").test(now);
+  let previous = 0;
+  let at = 0;
+  for (const { start, end } of symbols) {
+    const before = text.slice(previous, start);
+    if (!now.startsWith(before, at)) return false;
+    at += before.length;
+    // A font symbol can remain a placeholder beside a rendered Unicode glyph.
+    if (now.startsWith(text.slice(start, end), at)) at += end - start;
+    else {
+      const code = now.codePointAt(at);
+      if (code === undefined || /\s/u.test(String.fromCodePoint(code))) return false;
+      at += code > 0xffff ? 2 : 1;
+    }
+    previous = end;
+  }
+  return text.slice(previous) === now.slice(at);
 }
 
 function uncertainCopy(comment: ArticleComment, linksAgree = false): ArticleComment {
@@ -538,7 +559,7 @@ const inDiscussionOf = (original: RecordedComment, discussion: Answers["discussi
  * Puts what people answered to an article comment, or to a note of the tool's, back in the same discussion in the same entry. If the new
  * draft doesn't have that there, the answers become a thread of their own that first says what they were about.
  */
-export function placeAnswers(comments: SubDocComments, { placed, same, uncertainLinks, rendered }: FoundComments, record: { round: number }): void {
+export function placeAnswers(comments: SubDocComments, { placed, same, uncertainEdits, rendered }: FoundComments, record: { round: number }): void {
   const round = `round ${record.round}`;
   const isSame = (one: RecordedComment, now: ArticleComment) => same.get(now)?.includes(one) ?? false;
   const articleCommentOf = (one: RecordedComment) => (one.from === "tool" ? comments.recorded.find(({ id }) => id === one.about) : one);
@@ -564,10 +585,14 @@ export function placeAnswers(comments: SubDocComments, { placed, same, uncertain
       const current = target?.place.thread.find((one) => isSame(recorded, one)) ?? [...same.keys()].find((one) => isSame(recorded, one));
       const links = commentLinks(olderCopy.paragraphs);
       const different = current && linkEdits(links, commentLinks(current.paragraphs), [textOf(olderCopy.paragraphs), textOf(current.paragraphs)]).length > 0;
-      const edited = !stillSays({ ...written, symbols: recorded.symbols }, textOf(olderCopy.paragraphs));
-      if (!different && !edited) continue;
-      if (current && different) uncertainLinks.add(current);
-      answers.push(different ? uncertainCopy(olderCopy) : copyWithPrefix(olderCopy, `Edited in the sub doc in round ${record.round}: `));
+      const saved = { ...written, symbols: recorded.symbols };
+      const live = textOf(olderCopy.paragraphs);
+      const edited = !stillSays(saved, live);
+      const now = current && textOf(current.paragraphs);
+      const symbolConflict = !!recorded.symbols && !edited && now !== undefined && now !== live && stillSays(saved, now);
+      if (!different && !edited && !symbolConflict) continue;
+      if (current && (different || symbolConflict) && now !== undefined && stillSays(saved, now)) uncertainEdits.add(current);
+      answers.push(different || symbolConflict ? uncertainCopy(olderCopy, !different) : copyWithPrefix(olderCopy, `Edited in the sub doc in round ${record.round}: `));
     }
     if (answers.length === 0) continue;
     const said = discussion.map(({ written }) => written);
@@ -595,7 +620,7 @@ export function placeAnswers(comments: SubDocComments, { placed, same, uncertain
       }
       else {
         const isThere = ({ recorded, written }: Answers["discussion"][number]) =>
-          place.thread.some((now) => isSame(recorded, now) && (sameContent(written, asWritten(now)) || rendered.get(recorded) === textOf(now.paragraphs)));
+          place.thread.some((now) => isSame(recorded, now) && (sameContent(written, asWritten(now)) || (!written.links && stillSays({ ...written, symbols: recorded.symbols }, textOf(now.paragraphs)))));
         const gone = discussion.filter((one) => !isThere(one)).map(({ written }) => written);
         const change = gone.length > 0 ? [explanation(`In ${round}, this discussion also had these comments. They were edited or deleted in the article after that:`, ...lines(gone))] : [];
         add("answers", ...change, ...own);
@@ -614,7 +639,7 @@ export function placeAnswers(comments: SubDocComments, { placed, same, uncertain
 }
 
 /** The article comments that the previous round didn't have, or had in other words, in the order of the entries. */
-export function findNewComments({ placed, same, unsure, uncertainLinks, rendered, isOlder }: FoundComments): NewComment[] {
+export function findNewComments({ placed, same, unsure, uncertainEdits, rendered, isOlder }: FoundComments): NewComment[] {
   const footnotesOf = new Map<Thread, string[]>();
   for (const { place: { thread }, at: { footnoteId } } of placed) footnotesOf.set(thread, [...(footnotesOf.get(thread) ?? []), ...(footnoteId ? [footnoteId] : [])]);
   // The ones that no entry has come last.
@@ -628,7 +653,7 @@ export function findNewComments({ placed, same, unsure, uncertainLinks, rendered
       const list = (what: NewComment["what"]) => [{ what, author: comment.author, text, footnoteIds }];
       if (!known) return list(unsure.has(comment) ? `${Kind} that may be new` : `New ${kind}`);
       const sameSymbol = known.some((one) => rendered.get(one) === text);
-      if (uncertainLinks.has(comment) && (sameSymbol || known.some((one) => one.text === text))) return list(`${Kind} that may be edited`);
+      if (uncertainEdits.has(comment)) return list(`${Kind} that may be edited`);
       if (known.length === 0 || sameSymbol || known.some((one) => sameContent(one, current))) return [];
       // Before destinations were recorded, Word tabs were also saved as ordinary spaces.
       if (known.some((one) => !one.links && one.text === text.replaceAll("\t", " "))) return list(`${Kind} that may be edited`);
