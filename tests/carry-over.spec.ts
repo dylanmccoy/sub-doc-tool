@@ -865,6 +865,30 @@ test.describe("Word references in Notes", () => {
     expect(sourcesOf(file, "FN 2")[0]!.fields.Notes).toEqual([expect.stringMatching(/2 \[Check REF Gone.*2 \[Check REF Gone/)]);
   });
 
+  test("a reversed selection on a heading cannot be identified reliably", () => {
+    const before = editEntries(round1(WAX, OILS), (xml) => xml
+      .replace(/(<w:r><w:t[^>]*>FN 2<\/w:t><\/w:r>)/, '<w:bookmarkEnd w:id="912"/>$1<w:bookmarkStart w:id="912" w:name="_Ref912"/>'));
+    const file = next(editRow(before, 0, type("Notes", field(false, "REF _Ref912", t("cached")))), OILS, WAX).subDoc;
+    expect(sourcesOf(file, "FN 2")[0]!.fields.Notes).toEqual([expect.stringContaining("cached [Check REF _Ref912")]);
+  });
+
+  test("a selection across headings cannot become a reference to just the last one", () => {
+    const before = editEntries(round1(WAX, OILS), (xml) => xml
+      .replace(/(<w:r><w:t[^>]*>FN 1<\/w:t><\/w:r>)/, '<w:bookmarkStart w:id="912" w:name="_Ref912"/>$1')
+      .replace(/(<w:r><w:t[^>]*>FN 2<\/w:t><\/w:r>)/, '$1<w:bookmarkEnd w:id="912"/>'));
+    const file = next(editRow(before, 0, type("Notes", field(true, "REF _Ref912", t("cached")))), OILS, WAX).subDoc;
+    expect(sourcesOf(file, "FN 2")[0]!.fields.Notes).toEqual([expect.stringContaining("cached [Check REF _Ref912")]);
+    expect(xmlOf(file)).not.toContain("<w:fldSimple");
+  });
+  test("a personal bookmark starting in another entry's row cannot narrow to the next heading", () => {
+    const before = editEntries(round1(WAX, OILS), (xml) => xml
+      .replace("</w:p></w:tc>", '<w:bookmarkStart w:id="912" w:name="_Ref912"/></w:p></w:tc>')
+      .replace(/(<w:r><w:t[^>]*>FN 2<\/w:t><\/w:r>)/, '$1<w:bookmarkEnd w:id="912"/>'));
+    const file = next(editRow(before, 0, type("Notes", field(false, "PAGEREF _Ref912", t("cached")))), OILS, WAX).subDoc;
+    expect(sourcesOf(file, "FN 2")[0]!.fields.Notes).toEqual([expect.stringContaining("cached [Check PAGEREF _Ref912")]);
+    expect(xmlOf(file)).not.toContain("<w:instrText");
+  });
+
   test("a reference to words in another note keeps its own bookmark", () => {
     const marked = '<w:bookmarkStart w:id="981" w:name="Own"/>' + t("a source") + '<w:bookmarkEnd w:id="981"/>';
     const before = editRow(editRow(round1(WAX, OILS), 1, type("Notes", marked)), 0, type("Notes", field(true, "REF Own", t("a source"))));

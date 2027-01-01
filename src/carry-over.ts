@@ -97,18 +97,7 @@ export class CarryOver {
       this.keepEverything();
       return;
     }
-    const starts = new Map(elements(stored.file.document, "bookmarkStart").map((mark) => [attr(mark, "id"), mark]));
-    for (const [heading, { footnoteId }] of stored.starts) {
-      if (!footnoteId) continue;
-      // Word can move the start into a pasted row above the heading.
-      const marks = elements(heading, "bookmarkEnd").flatMap((end) => starts.get(attr(end, "id")) ?? []);
-      // Two headings pasted into one paragraph do not identify a single entry.
-      if (marks.some((mark) => {
-        const id = readHeadingBookmark(attr(mark, "name"));
-        return id && id !== footnoteId;
-      })) continue;
-      for (const mark of marks) this.previous.headingTargets.set(mark, footnoteId);
-    }
+    this.findHeadingTargets();
     this.findOwnRows();
     for (const [id, one] of this.own) this.ownContent.set(id, this.take(one, true));
     const sections = this.sections();
@@ -236,6 +225,40 @@ export class CarryOver {
     const added = this.gone!.added.get(footnote.id) ?? [];
     for (const [kind, fate] of [["lostSignOffs", "gone"], ["lostCopies", "copyGone"], ["unsureSignOffs", "unsure"]] as const) {
       say(kind, headingParts(footnote)[0], added.filter((one) => one.fate === fate));
+    }
+  }
+
+  /** Redirect only bookmarks that identify one heading. A range across entries is not a heading link. */
+  private findHeadingTargets(): void {
+    const { stored } = this.subDoc;
+    const starts = new Map(elements(stored.body, "bookmarkStart").map((mark) => [attr(mark, "id"), mark]));
+    for (const [heading, { footnoteId }] of stored.starts) {
+      if (!footnoteId) continue;
+      const parts = elements(heading, "*");
+      const ends = parts.filter((el) => isW(el, "bookmarkEnd"));
+      const candidates: Element[] = [];
+      for (const end of ends) {
+        const mark = starts.get(attr(end, "id"));
+        if (!mark) continue;
+        const name = attr(mark, "name");
+        const id = readHeadingBookmark(name);
+        if (id && id !== footnoteId) {
+          // Two headings pasted into one paragraph do not identify a single entry.
+          candidates.length = 0;
+          break;
+        }
+        const at = parts.indexOf(mark);
+        if (at >= 0 && at < parts.indexOf(end)) candidates.push(mark);
+        else if (at < 0) {
+          // Word can move an entry bookmark's start into a pasted row directly above the heading.
+          const position = ENTRY_BOOKMARK.exec(name ?? "")?.[1];
+          if (!position || this.previous.footnoteIds[Number(position) - 1] !== footnoteId || !closest(mark, "tr")) continue;
+          let above = heading.previousSibling as Element | null;
+          while (above && above.nodeType !== 1) above = above.previousSibling as Element | null;
+          if (above && isW(above, "tbl") && elements(above, "bookmarkStart").includes(mark)) candidates.push(mark);
+        }
+      }
+      for (const mark of candidates) this.previous.headingTargets.set(mark, footnoteId);
     }
   }
 
