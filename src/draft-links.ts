@@ -11,8 +11,8 @@ export function linksIn(paragraphs: Paragraph[], targets: Map<string, string>, f
   let offset = 0;
   for (const paragraph of paragraphs) {
     for (const step of paragraph.steps) {
-      if (step.kind !== "text" || step.isGone || !step.link) continue;
-      const url = targets.get(step.link);
+      if (step.kind !== "text" || step.isGone) continue;
+      const url = step.fieldUrl ?? (step.link && targets.get(step.link));
       if (!url) continue;
       const at = offset + step.at;
       const start = Math.max(from, at) - from;
@@ -27,11 +27,19 @@ export function linksIn(paragraphs: Paragraph[], targets: Map<string, string>, f
   return links;
 }
 
-export function linkChanges(field: string, before: DraftLink[], now: DraftLink[]): string[] {
+export function linkChanges(field: string, before: DraftLink[], now: DraftLink[], sameText = false): string[] {
+  if (sameText && before.length === now.length && before.every(({ url }, i) => url === now[i]!.url)) {
+    return before.flatMap(({ start, end, url }, i) => start !== now[i]!.start || end !== now[i]!.end ? [`${field} link moved to different text: ${url}`] : []);
+  }
+  // Adding a link before another must not report the existing one as replaced.
   const reasons: string[] = [];
-  for (let i = 0; i < Math.max(before.length, now.length); i++) {
-    const old = before[i]?.url;
-    const url = now[i]?.url;
+  let start = 0;
+  let [a, b] = [before.length, now.length];
+  while (start < a && start < b && before[start]!.url === now[start]!.url) start++;
+  while (a > start && b > start && before[a - 1]!.url === now[b - 1]!.url) { a--; b--; }
+  for (let i = start; i < Math.max(a, b); i++) {
+    const old = i < a ? before[i]!.url : undefined;
+    const url = i < b ? now[i]!.url : undefined;
     if (url === old) continue;
     reasons.push(!old ? `${field} link added: ${url}` : !url ? `${field} link removed: ${old}` : `${field} link changed from ${old} to ${url}`);
   }
@@ -44,6 +52,7 @@ export function linksBySource(links: DraftLink[], sources: { text: string }[]): 
   return sources.map(({ text }) => {
     const start = end;
     end += text.length;
-    return links.filter((link) => link.start < end && link.end > start);
+    return links.filter((link) => link.start < end && link.end > start)
+      .map((link) => ({ url: link.url, start: Math.max(0, link.start - start), end: Math.min(text.length, link.end - start) }));
   });
 }
