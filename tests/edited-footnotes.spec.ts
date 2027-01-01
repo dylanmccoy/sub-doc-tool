@@ -297,14 +297,14 @@ test("a copy in another entry says what it is about, even if nothing was in the 
   }
 });
 
-test("a highlight on the whole BTL stays on words that it still has, or goes with the old part", () => {
+test("a highlight on the whole BTL stays with the old part when the source match is uncertain", () => {
   const marked = (words: string) => (row: string) => row.replace(/(>BTL<.*?)<w:r><w:t xml:space="preserve">(See Doe[^<]*)<\/w:t><\/w:r>/s, (_, start: string, all: string) => {
     const [before, after] = all.split(words) as [string, string];
     return `${start}${t(before)}<w:r><w:rPr><w:highlight w:val="yellow"/></w:rPr><w:t xml:space="preserve">${words}</w:t></w:r>${t(after)}`;
   });
   const partsWith = (words: string) =>
-    sourcesOf(next(editRow(round1(), 0, marked(words)), EDITED, OILS).subDoc, "FN 1", { showFormatting: true }).flatMap(({ fields }) => Object.entries(fields).filter(([, lines]) => lines.join().includes("{highlight")).map(([name, lines]) => `${name}: ${lines}`));
-  expect(partsWith("5 (1803)")).toEqual(["BTL: See Doe, Old Oils {highlight=yellow:5 (1803)}; Roe, New Wicks 6 (1804)."]);
+    sourcesOf(next(editRow(round1(), 0, marked(words)), EDITED, OILS).subDoc, "FN 1", { showFormatting: true }).flatMap(({ fields }) => Object.entries(fields).flatMap(([name, lines]) => lines.filter((line) => line.includes("{highlight")).map((line) => `${name}: ${line}`)));
+  expect(partsWith("5 (1803)")).toEqual(["Old BTL part 1 of 2, round 1: See Doe, Oils {highlight=yellow:5 (1803)};"]);
   expect(partsWith("(1803); Roe, Wicks 6 (1804)")).toEqual([
     "Old BTL part 1 of 2, round 1: See Doe, Oils 5 {highlight=yellow:(1803);}",
     "Old BTL part 2 of 2, round 1: {highlight=yellow:Roe, Wicks 6 (1804)}.",
@@ -440,10 +440,11 @@ test("the sourcing of a full citation doesn't follow it to a new sentence of the
 test.describe("BTL annotations", () => {
   const original = "Lamp Act § 5; Wick Act § 5.";
   const draft = (btl: string) => "Lights glow. | " + btl;
-  const annotated = () => {
+  const annotated = (prefix = "Lamp Act § ", suffix = "; Wick Act § 5.") => {
+    const original = prefix + "5" + suffix;
     const file = editRow(editRow(round1(draft(original)), 0, type("Notes", "Lamp only")), 1, type("Notes", "Wick only"));
     const marked = editEntries(file, (xml) => xml.replace(t(original),
-      t("Lamp Act § ") + t("5").replace("<w:r>", '<w:r><w:rPr><w:highlight w:val="yellow"/></w:rPr>') + t("; Wick Act § 5.")));
+      t(prefix) + t("5").replace("<w:r>", '<w:r><w:rPr><w:highlight w:val="yellow"/></w:rPr>') + t(suffix)));
     return sayIn(marked, { text: "Check Lamp", on: "5", after: "FN 1 ATL" });
   };
   const rows = (file: Uint8Array) => sourcesOf(file, "FN 1", { showFormatting: true }).map(({ fields }) => fields);
@@ -459,5 +460,34 @@ test.describe("BTL annotations", () => {
     expect(readShownComments(subDoc)).toMatchObject([{ field: "BTL", on: "5", text: ["Check Lamp"] }]);
     const paragraph = new CommentedFile(subDoc).find("p", "Lamp Act", "FN 1 ATL");
     expect(paragraph.toString().split("<w:commentRangeStart")[0]!.replace(/<[^>]+>/g, "")).toMatch(/Lamp Act § $/);
+  });
+
+  test("a removed source keeps both annotations on the old part with an explanation", () => {
+    const { subDoc } = next(annotated(), draft("Wick Act § 5."));
+    const [wick, lamp] = rows(subDoc);
+    expect(wick!.BTL).toEqual(["Wick Act § 5."]);
+    expect(wick!.Notes).toEqual(["Wick only"]);
+    expect(lamp!.Notes).toEqual(["Lamp only"]);
+    const old = "Old BTL part 1 of 2, round 1";
+    expect(lamp![old]![0]).toBe("Lamp Act § {highlight=yellow:5};");
+    expect(readShownComments(subDoc)).toMatchObject([
+      { field: old, on: "5", text: ["Check Lamp"] },
+      { replyTo: "Check Lamp", text: [expect.stringContaining("couldn't match")] },
+    ]);
+    expect(readWords(subDoc).join(" ")).toContain("couldn't match");
+  });
+
+  test("an ambiguous passage keeps the old context without marking either occurrence", () => {
+    const { subDoc } = next(annotated("Jane Doe, Lamps, ", " Inv. L. Rev. 4, 6 (1801); Wick Act § 5."), draft("Jane Doe, Lamps, 5 Inv. L. Rev. 4, 5 (1801); Wick Act § 5."));
+    const fields = rows(subDoc);
+    expect(fields.map((one) => one.Notes![0])).toEqual(["Lamp only", "Wick only"]);
+    expect(fields[0]!.BTL).toEqual(["Jane Doe, Lamps, 5 Inv. L. Rev. 4, 5 (1801); Wick Act § 5."]);
+    expect(fields[0]!["BTL part 1 of 2"]![0]).toBe("Jane Doe, Lamps, 5 Inv. L. Rev. 4, 5 (1801);");
+    expect(readShownComments(subDoc)).toMatchObject([
+      { field: "ATL", text: ["Check Lamp"] },
+      { replyTo: "Check Lamp", text: [expect.stringContaining("Jane Doe, Lamps, 5 Inv. L. Rev. 4, 6 (1801);")] },
+    ]);
+    expect(fields[0]!["BTL part 1 of 2"]![1]).toContain("couldn't locate");
+    expect(fields[0]!["BTL part 1 of 2"]![1]).toContain("Jane Doe, Lamps, {highlight=yellow:5} Inv. L. Rev. 4, 6 (1801);");
   });
 });

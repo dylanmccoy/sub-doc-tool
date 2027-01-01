@@ -115,5 +115,5 @@ test("a removed source keeps the highlight that crosses its separator", () => {
 
   const { subDoc } = createSubDoc({ draft: draftOf(t("See Green, Wax 7 (1802).")), previousSubDoc });
   const [entry] = readBack(subDoc, { hasSourcing: true, showFormatting: true });
-  expect(entry!.sources[1]!.fields["Old BTL part 1 of 2, round 1"]).toEqual(["{i highlight=yellow:See }{i highlight=yellow:Green}{i highlight=yellow:, Lamps 5 (1801);}"]);
+  expect(entry!.sources[1]!.fields["Old BTL part 1 of 2, round 1"]).toEqual(["{i highlight=yellow:See }{i highlight=yellow:Green}{i highlight=yellow:, Lamps 5 (1801);}", expect.stringContaining("couldn't match")]);
 });
