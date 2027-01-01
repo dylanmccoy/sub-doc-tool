@@ -312,7 +312,7 @@ test("a round 2 sub doc from version 0.9.0, which left sourcing out, is read rig
   const { rows, outsideRows } = readSubDoc(before);
   expect([outsideRows, rows.flatMap(({ otherText }) => otherText)]).toEqual([[], []]);
   const { subDoc, warnings } = next(before, LAMPS);
-  expect(warnings).toEqual([]);
+  expect(warnings).toEqual([expect.stringContaining("didn't record link destinations")]);
   expect(readBack(subDoc).flatMap(({ heading, sources }) => sources.map(({ proof }) => [heading.split("   ")[0], proof[0]]))).toEqual([
     ["FN 1 (was 2)", expect.stringMatching(/Look in the earlier sub docs first\./)],
     ["FN 1 (was 2)", expect.stringMatching(/Look in the earlier sub docs first\./)],

@@ -1,5 +1,5 @@
 import { crossReferenceRanges, findCrossReferences, mentionedFootnotes, mentionedNeighbors, unlinkedMentionedFootnotes } from "./cross-references";
-import { linkChanges } from "./draft-links";
+import { linkChanges, linksBySource } from "./draft-links";
 import type { Footnote } from "./draft-reader";
 import { sameFormat, sameFormats, slice, withoutColors, type FormattedText, type FormatSpan } from "./formatted-text";
 import { DELETED_TITLE, type Change } from "./labels";
@@ -124,6 +124,31 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
       if (previous !== undefined) {
         const sources = sourcesOf(previous, n);
         const old = before[previous]!;
+        const linkReasons: string[] = [];
+        if (old.links) {
+          const was = linksBySource(old.links.btl, old.sources);
+          const current = linksBySource(now[n]!.links?.btl ?? [], sources.sources);
+          const unmatched: number[] = [];
+          sources.sources.forEach((source, i) => {
+            if (source.previous === undefined) return;
+            const reasons = linkChanges(`BTL part ${i + 1}`, was[source.previous]!, current[i]!);
+            if (reasons.length) {
+              linkReasons.push(...reasons);
+              unmatched.push(source.previous);
+              delete source.previous;
+            }
+          });
+          // Identically worded citations can exchange places. Reuse only an unclaimed
+          // row with the same citation and destinations, ignoring the final separator.
+          const citation = (text: string) => text.trim().replace(/[.;]$/, "");
+          sources.sources.forEach((source, i) => {
+            if (source.previous !== undefined || !current[i]!.length) return;
+            const matches = unmatched.filter((j) => citation(source.text) === citation(old.sources[j]!.text) && !linkChanges("", was[j]!, current[i]!).length);
+            if (matches.length !== 1) return;
+            source.previous = matches[0]!;
+            unmatched.splice(unmatched.indexOf(source.previous), 1);
+          });
+        }
         const split = splits.get(previous);
         const splitNumbers = split ? split.now.map((i) => now[i]!.number) : undefined;
         const change: Change = possiblePreviousOf.has(n) ? {
@@ -137,7 +162,7 @@ export function compare(before: Footnote[], now: Footnote[], previousRound: numb
             ` Keep any old sourcing that still applies and delete the rest. Round ${previousRound} still has it.`,
           previousAtl: { text: old.atl, formats: old.formats.atl },
           previousBtl: { text: old.btl, formats: old.formats.btl },
-        } : changes.describe(previous, n, hasColorHistory, sources, splitNumbers);
+        } : changes.describe(previous, n, hasColorHistory, sources, splitNumbers, linkReasons);
         const needsNewSignOffs = changes.needsNewSignOffs(previous, n, change, sources, hasColorHistory);
         return { previous, change, sources, needsNewSignOffs, ...(citesAnother.has(n) && { citesAnother: true }) };
       }
@@ -543,7 +568,7 @@ class Differences {
     ].filter((reason): reason is string => reason !== false);
   }
 
-  describe(b: number, n: number, hasColorHistory: boolean, matched?: SourceMatches, splitNumbers?: number[]): Change {
+  describe(b: number, n: number, hasColorHistory: boolean, matched?: SourceMatches, splitNumbers?: number[], linkReasons: string[] = []): Change {
     const [before, now] = [this.before[b]!, this.now[n]!];
     const { btlRefs, sentenceNotes, neighbor, previousSource, meansDiffer } = this.mayCiteAnother[n]!;
     const unknownColor = this.unknownColor(now, hasColorHistory);
@@ -556,6 +581,7 @@ class Differences {
     const splitText = splitNumbers ? `Split into ${listFns(splitNumbers)}` : false;
     const reasons = [
       splitText,
+      ...linkReasons,
       ...(before.links ? linkChanges("ATL", before.links.atl, now.links?.atl ?? []) : []),
       !isSameWording && "The BTL changed",
       unknownColor && "The earlier sub doc didn't record text colors. Check them in the earlier draft",

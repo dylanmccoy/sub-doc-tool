@@ -37,3 +37,13 @@ export function linkChanges(field: string, before: DraftLink[], now: DraftLink[]
   }
   return reasons;
 }
+
+/** A hyperlink across a source boundary applies to both sources. */
+export function linksBySource(links: DraftLink[], sources: { text: string }[]): DraftLink[][] {
+  let end = 0;
+  return sources.map(({ text }) => {
+    const start = end;
+    end += text.length;
+    return links.filter((link) => link.start < end && link.end > start);
+  });
+}

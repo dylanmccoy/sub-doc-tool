@@ -89,7 +89,7 @@ export interface PartOfBtl {
 export const NO_CONTENT: RowContent = { aboveSignOffs: [], oddLines: [], belowSignOffs: [], fields: new Map(), rightSide: [], backgrounds: [], screenshots: [], marks: [], parts: [], comments: [] };
 
 /** Whether people put anything in a source's row or below it, or it says where to look for that. Sign-offs alone don't count. */
-export function hasSourcing({ added = [], content }: EntrySource): boolean {
+export function hasSourcing({ added = [], content }: Pick<EntrySource, "added" | "content">): boolean {
   if (!content) return added.length > 0;
   const { aboveSignOffs, oddLines, belowSignOffs, fields, rightSide, backgrounds, marks, parts, prompt } = content;
   const saysNothing = [undefined, NO_PROOF, EDITED_PROOF, NEW_PROOF, EARLIER_PROOF, LOST_PROOF].includes(prompt);

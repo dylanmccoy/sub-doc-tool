@@ -256,7 +256,7 @@ test("the words that version 0.10.0 wrote aren't taken for something people type
   const before = readFileSync("tests/fixtures/round-2-from-0.10.0.docx");
   const { rows, outsideRows } = readSubDoc(before);
   expect([outsideRows, rows.flatMap(({ otherText }) => otherText)]).toEqual([[], []]);
-  expect(next(before, LAMPS, OILS, ICE).warnings).toEqual([]);
+  expect(next(before, LAMPS, OILS, ICE).warnings).toEqual([expect.stringContaining("didn't record link destinations")]);
 });
 
 test("nobody is asked to check a part of the BTL that is gone", () => {

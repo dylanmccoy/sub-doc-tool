@@ -1,4 +1,5 @@
 import { compare, divideLike, type UnsureChoices } from "./comparer";
+import { linkChanges } from "./draft-links";
 import type { Draft, Footnote } from "./draft-reader";
 import { hasSourcing, NO_CONTENT, type AddedRow, type CommentPlace, type Entry, type EntrySource, type PartOfBtl, type RowContent } from "./entry";
 import { EARLIER_PROOF, EDITED_PROOF, headingParts, LOST_PROOF, NEW_PROOF, NO_PROOF, oldPartName } from "./entry-fields";
@@ -113,7 +114,7 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
    * For a BTL that changed, or that may mean another source now. A source that it still cites keeps its row. The others get new rows, and
    * the old rows without a source stay below if they have anything in them.
    */
-  const replace = (recorded: RecordedSource[], old: OldSource[], { btl, formats }: Footnote, { sources: now, removed, meant }: SourceMatches, needsNewSignOffs: boolean[], isCombined = false): EntrySource[] => {
+  const replace = (recorded: RecordedSource[], old: OldSource[], { btl, formats, links }: Footnote, { sources: now, removed, meant }: SourceMatches, needsNewSignOffs: boolean[], isCombined = false): EntrySource[] => {
     // Work that nobody has started is also for the new rows, if everyone who has it has it for the whole footnote. Finished work from an
     // earlier round stays with the source that it was for.
     const shared = JOBS.filter((job) => {
@@ -168,7 +169,7 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
     const earlier = carryOld(recorded).map((one) => (one.isRemoved && isBack(one) ? { ...one, isRemoved: undefined } : one));
     const pointer = [LOST_PROOF, EARLIER_PROOF, NEW_PROOF].find((words) => old.some(({ content }) => content.prompt === words));
     const isAnyToPlace = [...toPlace, ...earlier].some(hasToBePlaced);
-    const prompt = isAnyToPlace ? EDITED_PROOF : (pointer ?? NO_PROOF);
+    const prompt = isAnyToPlace && !links?.atl.length ? EDITED_PROOF : (pointer ?? NO_PROOF);
     const rows = now.map(({ previous, isEdited, text, formats }, i): EntrySource => {
       const wholeMarks = i === 0 ? marks.filter(fits) : [];
       if (previous === undefined) {
@@ -259,7 +260,14 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
       const sources = replace(oldRecorded, oldSources, footnote, matches!, needsNewSignOffs, true);
       return { ...footnote, ...carryAroundAll(oldFootnotes, isAnyChanged), id: old.id, change, ...people, sources };
     }
-    const isSame = footnote.btl === old.btl && !citesAnother;
+    // A replaced ATL destination invalidates the proof for every supporting source.
+    // Keep the old sourcing together below the new rows, just as for a changed BTL.
+    if (matches && old.links?.atl.length && footnote.links?.atl.length && linkChanges("ATL", old.links.atl, footnote.links.atl).length) {
+      for (const source of matches.sources) {
+        if (source.previous !== undefined && hasSourcing(divided[previous]![source.previous]!)) delete source.previous;
+      }
+    }
+    const isSame = footnote.btl === old.btl && !citesAnother && (!matches || matches.sources.every(({ previous }, k) => previous === k));
     const needByRow = new Map(divided[previous]!.map(({ rowContent }, k) => [rowContent, needsNewSignOffs[k]!]));
     const sources = isSame ? carryAll(old.sources, divideLike(currentSources(old.sources), footnote), needByRow) : replace(old.sources, divided[previous]!, footnote, matches!, needsNewSignOffs);
     return { ...footnote, ...carryAround(old, isAnyChanged), id: old.id, change, ...people, sources };
@@ -275,11 +283,16 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
   const { comments } = carryOver.previous;
   const found = matchComments(comments, placed);
   placeAnswers(comments, found, record);
-  const toPlace = current.filter(({ sources }) => sources.some(hasToBePlaced)).map((one) => headingParts(one)[0]);
+  const unplaced = current.filter(({ sources }) => sources.some(hasToBePlaced));
+  const toPlace = unplaced.map((one) => headingParts(one)[0]);
+  const why = unplaced.some((one) => one.links?.atl.length) ? "The sourcing of these footnotes needs review" : "The BTL of these footnotes changed or may mean another source now";
   const newComments = record.comments ? findNewComments(found) : found.placed.length === 0 ? [] : undefined;
   const warnings = [
+    ...(!subDoc.isRecordLost && before.some((one) => !one.links)
+      ? ["The earlier sub doc didn't record link destinations. The tool couldn't compare them. Check links against the earlier draft. This round records them for next time."]
+      : []),
     ...wrongFileWarnings(compared.map(({ change }) => change), deleted.length, record.round, restored.size),
-    ...(toPlace.length > 0 ? [`The BTL of these footnotes changed or may mean another source now, so someone has to move their earlier sourcing to the right source: ${toPlace.join(", ")}.`] : []),
+    ...(toPlace.length > 0 ? [`${why}, so someone has to move their earlier sourcing to the right source: ${toPlace.join(", ")}.`] : []),
     ...(newComments ? [] : [`The tool can't tell which article comments are new, because the round ${record.round} sub doc doesn't say which ones it had. Look at all of them.`]),
   ];
   return { entries, deletedEarlier: new Set(deletedEarlier), round, warnings, previousWarnings: carryOver.warnings(), previous: carryOver.previous, newComments };

@@ -39,6 +39,7 @@ export interface Draft {
 export function readDraft(bytes: Uint8Array): Draft {
   const file = WordFile.open(bytes);
   const bodyLinks = file.webLinks();
+  const noteLinks = file.webLinks("footnotes");
   const notesPart = file.related("footnotes");
   const notes = new Map((notesPart ? elements(notesPart, "footnote") : []).map((el) => [attr(el, "id"), el]));
   const settings = file.related("settings");
@@ -78,11 +79,13 @@ export function readDraft(bytes: Uint8Array): Draft {
       const note = readParagraphs(stored, styles);
       lookForWarnings(note);
       noteParagraphs.set(id, { id, kind: "footnote", paragraphs: note, footnote: footnotes.length });
-      const btl = trim(joinLines(note));
+      const lines = joinLines(note);
+      const btl = trim(lines);
+      const start = lines.text.length - lines.text.trimStart().length;
       footnotes.push({
         number: firstNumber + i,
         atl: atl.text,
-        links: { atl: atlLinks, btl: [] },
+        links: { atl: atlLinks, btl: linksIn(note, noteLinks, start, start + btl.text.length) },
         fullSentence: fullSentence.text,
         btl: btl.text,
         formats: { atl: atl.formats, fullSentence: fullSentence.formats, btl: btl.formats },

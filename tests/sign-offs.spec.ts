@@ -100,6 +100,64 @@ test.describe("draft hyperlinks", () => {
   const signed = (draft: Uint8Array) => signAll(createSubDoc({ draft }).subDoc);
   const history = ["1 CC Ana Lark: Oct 6, 2026", "1 QC Ana Lark: Oct 6, 2026"];
   const again = [...history, "2 CC -", "2 QC -"];
+  const proof = (draft: Uint8Array) => {
+    let i = 0;
+    return editEntries(signed(draft), (xml) => xml.replaceAll("No proof yet. Paste the screenshot over this line.", () => `PROOF-${++i}`));
+  };
+  const rows = (subDoc: Uint8Array) => readBack(subDoc, { hasSourcing: true })[0]!.sources.map((row) => row.proof.join(" "));
+  test("BTL replacement keeps prior proof and history separately, with fresh checks only where needed", () => {
+    const previousSubDoc = proof(linkedDraft("", [a, b]));
+    const url = "https://example.org/C";
+    const { subDoc } = createSubDoc({ previousSubDoc, draft: linkedDraft("", [url, b]) });
+    const { heading } = readBack(subDoc, { hasSourcing: true })[0]!;
+    expect(heading).toContain("Changed");
+    expect(heading).toContain(a);
+    expect(heading).toContain(url);
+    expect(rows(subDoc)).toEqual([expect.not.stringContaining("PROOF-"), "PROOF-2", expect.stringMatching(/Someone has to place this.*PROOF-1/)]);
+    expect(signOffSummary(subDoc, "FN 1", true)).toEqual([["2 CC -", "2 QC -"], history, history]);
+  });
+  test("proof follows identical sources when URLs swap, even with different relationship IDs", () => {
+    const previousSubDoc = proof(linkedDraft("", [a, b]));
+    const { subDoc } = createSubDoc({ previousSubDoc, draft: linkedDraft("", [b, a], "other") });
+    expect(readBack(subDoc, { hasSourcing: true })[0]!.heading).toContain("Changed");
+    expect(rows(subDoc)).toEqual(["PROOF-2", "PROOF-1"]);
+    expect(signOffSummary(subDoc, "FN 1", true)).toEqual([history, history]);
+  });
+  test("an older sub doc warns once and records the baseline without rechecking", () => {
+    const draft = linkedDraft(a, [b]);
+    const previousSubDoc = editPart(proof(draft), "customXml/item1.xml", (xml) => xml.replace(/"links":\{.*?\]\},/, ""));
+    const upgraded = createSubDoc({ draft, previousSubDoc });
+    expect(upgraded.warnings.filter((warning) => warning.includes("link destinations"))).toHaveLength(1);
+    expect(readBack(upgraded.subDoc, { hasSourcing: true })[0]!.heading).toContain("Unchanged");
+    expect(rows(upgraded.subDoc)).toEqual(["PROOF-1"]);
+    expect(signOffSummary(upgraded.subDoc, "FN 1", true)).toEqual([history]);
+    const next = createSubDoc({ draft: linkedDraft(a, [a]), previousSubDoc: upgraded.subDoc });
+    expect(next.warnings.join(" ")).not.toContain("link destinations");
+    expect(readBack(next.subDoc, { hasSourcing: true })[0]!.heading).toContain("Changed");
+    expect(signOffSummary(next.subDoc, "FN 1", true)).toEqual([["3 CC -", "3 QC -"], history]);
+  });
+  for (const [what, before, now] of [["added", "", a], ["removed", a, ""], ["stable", a, a]] as const) {
+    for (const field of ["ATL", "BTL"]) {
+      test(`${field} link ${what} with new relationship IDs`, () => {
+        const draft = (url: string, prefix: string) => field === "ATL" ? linkedDraft(url, [b], prefix) : linkedDraft(b, [url], prefix);
+        const { subDoc } = createSubDoc({ previousSubDoc: proof(draft(before, "first")), draft: draft(now, "next") });
+        const { heading } = readBack(subDoc, { hasSourcing: true })[0]!;
+        if (what === "stable") {
+          expect(heading).toContain("Unchanged");
+          expect(rows(subDoc)).toEqual(["PROOF-1"]);
+          expect(signOffSummary(subDoc, "FN 1", true)).toEqual([history]);
+        } else {
+          expect(heading).toContain("Changed");
+          expect(heading).toContain(`link ${what}: ${a}`);
+          expect(signOffSummary(subDoc, "FN 1", true)).toEqual(field === "ATL" ? [again] : [["2 CC -", "2 QC -"], history]);
+        }
+      });
+    }
+  }
+  test("replacing an ATL link separates old proof for every supporting source", () => {
+    const { subDoc } = createSubDoc({ previousSubDoc: proof(linkedDraft(a, ["", ""])), draft: linkedDraft(b, ["", ""]) });
+    expect(rows(subDoc)).toEqual([expect.not.stringContaining("PROOF-"), expect.not.stringContaining("PROOF-"), expect.stringContaining("PROOF-1"), expect.stringContaining("PROOF-2")]);
+  });
   test("ATL destination changes require checks on all sources", () => {
     const previousSubDoc = signed(linkedDraft(a, ["", ""]));
     const { subDoc } = createSubDoc({ previousSubDoc, draft: linkedDraft(b, ["", ""]) });
