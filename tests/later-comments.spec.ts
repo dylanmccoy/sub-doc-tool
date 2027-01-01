@@ -623,3 +623,31 @@ test("a returning footnote recovers its sub doc comment and answer exactly once"
   const back = next(absent, draftWith(OILS + LAMPS + WAX, NOTES, WHY)).subDoc;
   expect(readShownComments(back).filter(({ author }) => author === "Ana Lark").map(({ entry, text }) => [entry, ...text]).sort()).toEqual([["FN 2", "Because"], ["FN 2", "Look here"]]);
 });
+
+test.describe("exact article comment edits", () => {
+  const discussion = (reply: boolean, words: string) =>
+    draftWith(LAMPS, { 1: "Lamp Act § 5." }, ...(reply ? [WHY, comment(2, words, { replyTo: WHY.durableId })] : [comment(1, words)]));
+
+  for (const reply of [false, true]) {
+    const kind = reply ? "reply" : "comment";
+    test(`every authored space in a ${kind} counts on either side`, () => {
+      for (const [before, after] of [
+        ["now here", "nowhere"], ["apart", "a part"], ["now here", "now  here"],
+        ["now here", " now here"], ["now here", "now here "], ["now here", "now\u00a0here"],
+      ] as const) {
+        const draft = discussion(reply, before);
+        const one = createSubDoc({ draft }).subDoc;
+        const changed = next(one, discussion(reply, after));
+        expect(changed.newComments, after).toBe(1);
+        expect(listed(changed.subDoc)[0]).toContain(`Edited ${kind}`);
+        const edited = editPart(one, "word/comments.xml", (xml) => xml.replace(`>${before}<`, `>${after}<`));
+        const kept = next(edited, draft);
+        expect(kept.newComments).toBe(0);
+        expect(readShownComments(kept.subDoc).at(-1)).toMatchObject({
+          text: [`Edited in the sub doc in round 1: ${after}`], replyTo: reply ? "Why?" : before,
+        });
+        expect(next(changed.subDoc, discussion(reply, after)).newComments).toBe(0);
+      }
+    });
+  }
+});

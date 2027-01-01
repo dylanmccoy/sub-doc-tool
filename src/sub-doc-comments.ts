@@ -405,11 +405,11 @@ export const symbolsIn = (paragraphs: CommentParagraph[]): Pick<RecordedComment,
 };
 /** Whether nobody edited a comment. A symbol can be another character in the sub doc. */
 function stillSays({ text, symbols = [] }: Pick<Written, "text"> & Pick<RecordedComment, "symbols">, now: string): boolean {
-  if (sameWords(text, now)) return true;
+  if (text === now) return true;
   if (symbols.length === 0) return false;
   const between = [...symbols.map(({ start }, i) => text.slice(symbols[i - 1]?.end ?? 0, start)), text.slice(symbols.at(-1)!.end)];
-  const words = between.map((one) => withoutSpaces(one).replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&"));
-  return new RegExp(`^${words.join(".?")}$`, "u").test(withoutSpaces(now));
+  const words = between.map((one) => one.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&"));
+  return new RegExp(`^${words.join("[^\\s]?")}$`, "u").test(now);
 }
 
 const plain = (text: string): CommentParagraph => ({ text, formats: [], links: [], symbols: [] });
@@ -486,7 +486,7 @@ export function placeAnswers(comments: SubDocComments, { placed, same }: FoundCo
       }
       else {
         const isThere = ({ recorded, written }: Answers["discussion"][number]) =>
-          place.thread.some((now) => isSame(recorded, now) && sameWords(textOf(now.paragraphs), written.text));
+          place.thread.some((now) => isSame(recorded, now) && textOf(now.paragraphs) === written.text);
         const gone = discussion.filter((one) => !isThere(one)).map(({ written }) => written);
         const change = gone.length > 0 ? [explanation(`In ${round}, this discussion also had these comments. They were edited or deleted in the article after that:`, ...lines(gone))] : [];
         add("answers", ...change, ...own);
@@ -517,7 +517,7 @@ export function findNewComments({ placed, same, unsure, isOlder }: FoundComments
       const text = textOf(comment.paragraphs);
       const list = (what: NewComment["what"]) => [{ what, author: comment.author, text, footnoteIds }];
       if (!known) return list(unsure.has(comment) ? `${Kind} that may be new` : `New ${kind}`);
-      if (known.length === 0 || known.some((one) => one.text !== undefined && sameWords(one.text, text))) return [];
+      if (known.length === 0 || known.some((one) => one.text === text)) return [];
       // In the sub doc, someone else can have edited the words, and a symbol can be another character.
       return list(isOlder ? `${Kind} that may be edited` : `Edited ${kind}`);
     }),
