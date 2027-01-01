@@ -630,13 +630,13 @@ test.describe("exact article comment edits", () => {
 
   const a = "https://example.org/A";
   const b = "https://example.org/B";
-  const linked = (reply: boolean, url: string, id = "ref", label = "Source") => {
+  const linked = (reply: boolean, url: string, id = "ref") => {
     const draft = discussion(reply, "Source");
     if (!url) return draft;
     const rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     return editParts(draft, {
       "word/comments.xml": (xml) => xml.replace("<w:comments ", `<w:comments xmlns:r="${rel}" `)
-        .replace(t("Source"), `<w:hyperlink r:id="${id}">${t(label)}</w:hyperlink>`),
+        .replace(t("Source"), `<w:hyperlink r:id="${id}">${t("Source")}</w:hyperlink>`),
       "word/_rels/comments.xml.rels": () => `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="${id}" Type="${rel}/hyperlink" Target="${url}" TargetMode="External"/></Relationships>`,
     });
   };
@@ -644,6 +644,24 @@ test.describe("exact article comment edits", () => {
 
   for (const reply of [false, true]) {
     const kind = reply ? "reply" : "comment";
+    test(`reordering similar ${reply ? "replies" : "comments"} without durable IDs lists only real edits`, () => {
+      const pair = (first: string, second: string) => {
+        const body = reply ? LAMPS : p(t("Lamps "), on(1, on(2, t("glow"))), t(" now."), fn(1));
+        const more = reply ? { replyTo: WHY.durableId } : {};
+        const draft = draftWith(body, { 1: "Lamp Act § 5." }, ...(reply ? [WHY] : []), comment(reply ? 2 : 1, "First", more), comment(reply ? 3 : 2, "Second", more));
+        const words = (value: string) => value.startsWith("https") ? `<w:fldSimple w:instr='HYPERLINK "${value}"'>${t("Source")}</w:fldSimple>` : t(value);
+        return editParts(draft, {
+          "word/commentsIds.xml": () => '<w16cid:commentsIds xmlns:w16cid="http://schemas.microsoft.com/office/word/2016/wordml/cid"/>',
+          "word/comments.xml": (xml) => xml.replace(t("First"), words(first)).replace(t("Second"), words(second)),
+        });
+      };
+      for (const [one, two, three] of [[a, b, "https://example.org/C"], ["nowhere", "now here", "now  here"]] as const) {
+        const previous = createSubDoc({ draft: pair(one, two) }).subDoc;
+        expect(next(previous, pair(two, one)).newComments).toBe(0);
+        expect(next(previous, pair(three, one)).newComments).toBe(1);
+      }
+    });
+
     test(`every authored space in a ${kind} counts on either side`, () => {
       for (const [before, after] of [
         ["now here", "nowhere"], ["apart", "a part"], ["now here", "now  here"],
@@ -738,6 +756,120 @@ test.describe("exact article comment edits", () => {
         expect(brief(three.subDoc)).toEqual(brief(two.subDoc));
       }
       expect(listed(next(same.subDoc, linked(reply, b)).subDoc)).toEqual([`1 | Edited ${kind} | Editor A | Source`]);
+    });
+
+    test(`simple and split HYPERLINK fields in a ${kind} compare by destination`, () => {
+      const first = createSubDoc({ draft: linked(reply, a) }).subDoc;
+      for (const field of [
+        `<w:fldSimple w:instr='HYPERLINK "${b}"'>${t("Source")}</w:fldSimple>`,
+        `<w:r><w:fldChar w:fldCharType="begin"/><w:instrText>HYPER</w:instrText></w:r><w:r><w:instrText>LINK "${b}"</w:instrText><w:fldChar w:fldCharType="separate"/></w:r>${t("Source")}<w:r><w:fldChar w:fldCharType="end"/></w:r>`,
+      ]) {
+        const draft = editPart(discussion(reply, "Source"), "word/comments.xml", (xml) => xml.replace(t("Source"), field));
+        const two = next(first, draft);
+        expect(two.newComments).toBe(1);
+        expect(readShownComments(two.subDoc).at(-1)?.links).toEqual([b]);
+        expect(next(two.subDoc, linked(reply, b)).newComments).toBe(0);
+      }
+    });
+
+    test(`an answer to a changed ${kind} keeps the earlier destination as context`, () => {
+      const one = createSubDoc({ draft: linked(reply, a) }).subDoc;
+      const answered = sayIn(one, { text: "Verified this", replyTo: reply ? "Why?" : "Source" });
+      const two = next(answered, linked(reply, b));
+      const shown = readShownComments(two.subDoc);
+      expect(shown.at(-2)?.text.join(" ")).toContain(a);
+      expect(shown.at(-1)?.text).toEqual(["Verified this"]);
+      expect(brief(next(two.subDoc, linked(reply, b)).subDoc)).toEqual(brief(two.subDoc));
+    });
+
+    test(`different space edits to copies of the same ${kind} are both kept`, () => {
+      const draft = discussion(reply, "now here");
+      const file = new CommentedFile(createSubDoc({ draft }).subDoc);
+      file.copy(file.find("tr", "FN 1 ATL", "FN 1"));
+      const both = file.save((name, xml) => name === "word/comments.xml" ? xml.replace("now here", "nowhere").replace("now here", "now  here") : xml);
+      const result = next(both, draft);
+      expect(readShownComments(result.subDoc).filter((one) => one.text[0]?.startsWith("Edited")).map(({ text }) => text[0]).sort()).toEqual([
+        "Edited in the sub doc in round 1: now  here",
+        "Edited in the sub doc in round 1: nowhere",
+      ]);
+    });
+
+    test(`moving the link with a space in an older ${kind} does not invent a destination edit`, () => {
+      const spaced = (file: Uint8Array, lead: string) => editPart(file, "word/comments.xml", (xml) => xml.replace("<w:hyperlink ", `${t(lead)}<w:hyperlink `));
+      const draft = spaced(linked(reply, a), "See ");
+      const old = editPart(createSubDoc({ draft }).subDoc, "customXml/item1.xml", (xml) => xml.replace(/,"links":\[[^\]]*\]/g, ""));
+      const sub = next(spaced(old, " "), draft);
+      expect(sub.newComments).toBe(0);
+      expect(readShownComments(sub.subDoc).at(-1)?.text[0]).toContain("Edited in the sub doc in round 1: See  ");
+      const article = next(old, spaced(draft, " "));
+      expect(listed(article.subDoc)[0]).toContain(`Edited ${kind}`);
+      expect(readShownComments(article.subDoc)).toHaveLength(reply ? 2 : 1);
+    });
+
+    test(`the fragment on an external ${kind} link is part of its destination`, () => {
+      const withAnchor = (anchor: string) => editPart(linked(reply, a), "word/comments.xml", (xml) => xml.replace("<w:hyperlink ", `<w:hyperlink w:anchor="${anchor}" `));
+      const draft = withAnchor("part1");
+      const one = createSubDoc({ draft }).subDoc;
+      expect(readShownComments(one).at(-1)?.links).toEqual([a + "#part1"]);
+      const two = next(one, withAnchor("part2"));
+      expect(two.newComments).toBe(1);
+      expect(readShownComments(two.subDoc).at(-1)?.links).toEqual([a + "#part2"]);
+      const edited = editPart(one, "word/_rels/comments.xml.rels", (xml) => xml.replace("#part1", "#part2"));
+      expect(readShownComments(next(edited, draft).subDoc).flatMap(({ links }) => links)).toEqual([a + "#part1", a + "#part2"]);
+    });
+
+    test(`different link edits to copies of the same ${kind} are both kept`, () => {
+      const draft = linked(reply, a);
+      const file = new CommentedFile(createSubDoc({ draft }).subDoc);
+      file.copy(file.find("tr", "FN 1 ATL", "FN 1"));
+      const c = "https://example.org/C";
+      const edited = editParts(file.save(), {
+        "word/comments.xml": (xml) => xml.replace(/r:id="rIdLink1"/, 'r:id="second"'),
+        "word/_rels/comments.xml.rels": (xml) => xml.replace(/<Relationship .*?\/>/, (rel) => rel.replace(a, b) + rel.replace(a, c).replace("rIdLink1", "second")),
+      });
+      expect(readShownComments(next(edited, draft).subDoc).flatMap(({ links }) => links).sort()).toEqual([a, b, c]);
+    });
+
+    test(`an older ${kind} stored tabs as spaces, so the first comparison is uncertain`, () => {
+      const plain = discussion(reply, "See Source");
+      const old = editPart(createSubDoc({ draft: plain }).subDoc, "customXml/item1.xml", (xml) => xml.replace(/,"links":\[\]/g, ""));
+      const draft = editPart(plain, "word/comments.xml", (xml) => xml.replace("See Source", "See</w:t><w:tab/><w:t>Source"));
+      const two = next(old, draft);
+      expect(listed(two.subDoc)[0]).toContain(reply ? "Reply that may be edited" : "Comment that may be edited");
+      expect(strFromU8(unzipSync(two.subDoc)["word/comments.xml"]!)).toContain("<w:tab/>");
+      expect(next(two.subDoc, draft).newComments).toBe(0);
+      expect(listed(next(two.subDoc, plain).subDoc)[0]).toContain(`Edited ${kind}`);
+    });
+
+    test(`an older linked ${kind} follows the draft to another entry without inventing an answer`, () => {
+      const at = (n: number, url: string) => editParts(linked(reply, url), {
+        "word/document.xml": () => strFromU8(unzipSync(buildDraft({
+          body: n === 1 ? LAMPS + OILS : p(t("Lamps glow now."), fn(1)) + p(on(1, t("Oil")), t(" burns."), fn(2)),
+          footnotes: NOTES,
+        }))["word/document.xml"]!),
+        "word/footnotes.xml": () => strFromU8(unzipSync(buildDraft({ body: LAMPS + OILS, footnotes: NOTES }))["word/footnotes.xml"]!),
+      });
+      const old = editPart(createSubDoc({ draft: at(1, a) }).subDoc, "customXml/item1.xml", (xml) => xml.replace(/,"links":\[[^\]]*\]/g, ""));
+      const same = next(old, at(2, a));
+      expect(same.newComments).toBe(0);
+      expect(readShownComments(same.subDoc).map(({ entry }) => entry)).toEqual(reply ? ["FN 2", "FN 2"] : ["FN 2"]);
+      const changed = next(old, at(2, b));
+      expect(listed(changed.subDoc)[0]).toContain(reply ? "Reply that may be edited" : "Comment that may be edited");
+      expect(readShownComments(changed.subDoc).flatMap(({ links }) => links).sort()).toEqual([a, b]);
+    });
+
+    test(`an internal ${kind} bookmark stays internal when its name changes`, () => {
+      const anchored = (name: string) => editPart(discussion(reply, "Source"), "word/comments.xml", (xml) =>
+        xml.replace(t("Source"), `<w:hyperlink w:anchor="${name}">${t("Source")}</w:hyperlink>`));
+      const one = createSubDoc({ draft: anchored("Lamp") }).subDoc;
+      const two = next(one, anchored("Wick"));
+      expect(two.newComments).toBe(1);
+      const xml = strFromU8(unzipSync(two.subDoc)["word/comments.xml"]!);
+      expect(xml).toContain('w:tooltip="Draft bookmark: #Wick"');
+      expect(xml).not.toContain("w:anchor=");
+      expect(next(two.subDoc, anchored("Wick")).newComments).toBe(0);
+      expect(readShownComments(next(two.subDoc, anchored("Wick")).subDoc)).toHaveLength(reply ? 2 : 1);
+      expect(unzipSync(two.subDoc)["word/_rels/comments.xml.rels"]).toBeUndefined();
     });
   }
 });

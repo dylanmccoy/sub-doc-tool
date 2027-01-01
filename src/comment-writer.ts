@@ -233,6 +233,13 @@ export class WrittenComments {
     let at = 0;
     let runs = "";
     for (const { start, end, url: address } of line.links) {
+      // A bookmark of the article could name a different entry here. Keep
+      // its destination in the ScreenTip, without making a live jump.
+      if (address.startsWith("#")) {
+        runs += withSymbols(line, at, start) + `<w:hyperlink w:tooltip="Draft bookmark: ${escape(address)}">${withSymbols(line, start, end)}</w:hyperlink>`;
+        at = end;
+        continue;
+      }
       const id = `rIdLink${this.links.length + 1}`;
       this.links.push({ id, address });
       runs += withSymbols(line, at, start) + `<w:hyperlink r:id="${id}">${withSymbols(line, start, end, "Hyperlink")}</w:hyperlink>`;

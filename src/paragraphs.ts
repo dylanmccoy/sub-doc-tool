@@ -45,7 +45,7 @@ export interface Place {
 export type Step = Place &
   (
     /** With the ID of the link it is in. A symbol's text only stands for it. */
-    | { kind: "text"; text: string; link?: string; fieldUrl?: string; symbol?: FontSymbol }
+    | { kind: "text"; text: string; link?: string; fragment?: string; fieldUrl?: string; symbol?: FontSymbol }
     /** Something that the sub doc leaves out: hidden text, or an endnote mark or a floating picture, which have no text. */
     | { kind: "unshown"; text: string }
     | { kind: "mark"; id: string; custom: boolean }
@@ -228,10 +228,11 @@ function readParagraph(joined: Element[], styles: Styles, picture: string, moves
   // The tracked change and the link that what is being read is in.
   let around = within;
   let link: string | undefined;
+  let fragment: string | undefined;
   const place = (): Place => ({ at: result.text.length, ...around });
   const show = (text: string, format?: Format, symbol?: FontSymbol) => {
     if (fields.some((field) => !field.showing) || text === "") return;
-    result.steps.push({ kind: "text", text, ...place(), ...(link && { link }), ...(fieldUrl && { fieldUrl }), ...(symbol && { symbol }) });
+    result.steps.push({ kind: "text", text, ...place(), ...(link && { link }), ...(fragment && { fragment }), ...(fieldUrl && { fieldUrl }), ...(symbol && { symbol }) });
     if (!around.isGone) append(result, text, format);
   };
 
@@ -244,7 +245,7 @@ function readParagraph(joined: Element[], styles: Styles, picture: string, moves
     if (isW(el, "r")) return readRun(el);
     if (isW(el, "pPr")) return;
     if (isCommentAnchor(el)) return void result.steps.push(anchorStep(el, place()));
-    const outside = { around, link, fieldUrl };
+    const outside = { around, link, fragment, fieldUrl };
     const edit = el.namespaceURI === W ? EDITS[name] : undefined;
     // What is deleted is read too, because a field can start or end there and an article comment can be on it.
     if (edit) around = { isGone: around.isGone || isDeletion(el), edit: around.isGone && !isDeletion(el) ? around.edit : edit, move: moves.get(el) ?? around.move, ...((around.wasInserted || name === "ins") && { wasInserted: true }) };
@@ -252,10 +253,12 @@ function readParagraph(joined: Element[], styles: Styles, picture: string, moves
     if (isW(el, "hyperlink")) {
       link = linkId(el) ?? link;
       const anchor = attr(el, "anchor");
-      if (!link && anchor) fieldUrl = "#" + anchor;
+      if (link && anchor && root && isW(root, "comment")) fragment = anchor;
+      else if (!link && anchor) fieldUrl = "#" + anchor;
+      else if (!link && root && isW(root, "comment")) fieldUrl = /^Draft bookmark: (#.+)$/.exec(attr(el, "tooltip") ?? "")?.[1] ?? fieldUrl;
     }
     childElements(el).forEach(visit);
-    ({ around, link } = outside);
+    ({ around, link, fragment } = outside);
     if (isW(el, "fldSimple") || isW(el, "hyperlink")) fieldUrl = outside.fieldUrl;
   };
 
@@ -329,9 +332,9 @@ const hasRuns = (equation: Element): boolean =>
 function shownText(el: Element, picture: string, root?: Element): string {
   const name = el.localName!;
   if (name === "t") return el.textContent ?? "";
+  if (root && isW(root, "comment") && (name === "tab" || name === "ptab")) return "\t";
   // Floating objects aren't part of a sentence. Inside a footnote they belong to its BTL,
   // so leave a placeholder even when Word stores the picture outside the line.
-  if (root && isW(root, "comment") && (name === "tab" || name === "ptab")) return "\t";
   if (root && isW(root, "footnote") && (name === "drawing" || name === "pict")) return picture;
   if (name === "drawing") return childElements(el).some((child) => child.localName === "inline") ? picture : "";
   if (name === "pict") {
