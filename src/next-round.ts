@@ -1,5 +1,5 @@
 import { compare, divideLike, type UnsureChoices } from "./comparer";
-import { linkChanges } from "./draft-links";
+import { destinationReplaced } from "./draft-links";
 import type { Draft, Footnote } from "./draft-reader";
 import { hasSourcing, NO_CONTENT, type AddedRow, type CommentPlace, type Entry, type EntrySource, type PartOfBtl, type RowContent } from "./entry";
 import { EARLIER_PROOF, EDITED_PROOF, headingParts, LOST_PROOF, NEW_PROOF, NO_PROOF, oldPartName } from "./entry-fields";
@@ -251,6 +251,15 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
     }
     const old = all[previous]!;
     const isAnyChanged = needsNewSignOffs.some(Boolean);
+    // An ATL replacement affects every supporting source, including those brought
+    // together from several old footnotes. Keep prior proof in the old rows.
+    const from = combinedFrom ?? [previous];
+    if (matches && from.some((b) => destinationReplaced(all[b]!.links?.atl ?? [], footnote.links?.atl ?? []))) {
+      const oldRows = from.flatMap((b) => divided[b]!);
+      for (const source of matches.sources) {
+        if (source.previous !== undefined && hasSourcing(oldRows[source.previous]!)) delete source.previous;
+      }
+    }
     if (combinedFrom && combinedFrom.length > 1) {
       const oldFootnotes = combinedFrom.map((b) => all[b]!);
       const oldRecorded = oldFootnotes.flatMap((one) => one.sources);
@@ -259,13 +268,6 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
       );
       const sources = replace(oldRecorded, oldSources, footnote, matches!, needsNewSignOffs, true);
       return { ...footnote, ...carryAroundAll(oldFootnotes, isAnyChanged), id: old.id, change, ...people, sources };
-    }
-    // A replaced ATL destination invalidates the proof for every supporting source.
-    // Keep the old sourcing together below the new rows, just as for a changed BTL.
-    if (matches && old.links?.atl.length && footnote.links?.atl.length && linkChanges("ATL", old.links.atl, footnote.links.atl).length) {
-      for (const source of matches.sources) {
-        if (source.previous !== undefined && hasSourcing(divided[previous]![source.previous]!)) delete source.previous;
-      }
     }
     const isSame = footnote.btl === old.btl && !citesAnother && (!matches || matches.sources.every(({ previous }, k) => previous === k));
     const needByRow = new Map(divided[previous]!.map(({ rowContent }, k) => [rowContent, needsNewSignOffs[k]!]));

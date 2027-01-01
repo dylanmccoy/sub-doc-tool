@@ -199,16 +199,16 @@ export const isGone = (el: Element) => isDeletion(el) || isDeletedFromTable(el) 
 
 const EDITS: Record<string, Edit> = { ins: "inserted", del: "deleted", moveFrom: "movedAway", moveTo: "movedHere" };
 
-/** Reads one paragraph, which can be stored as several that were joined. The last one gives its style and section. */
 /** Word can store a link as a field instead of a relationship. */
 function hyperlinkField(code: string): string | undefined {
   const match = /^\s*HYPERLINK\s+(?:"([^"]+)"|([^\\\s"]+))/i.exec(code);
-  if (!match) return;
-  const target = match[1] ?? match[2]!;
-  const fragment = /\s\\l\s+(?:"([^"]+)"|([^\s"]+))/i.exec(code.slice(match[0].length));
-  return fragment ? target + "#" + (fragment[1] ?? fragment[2]) : target;
+  if (!/^\s*HYPERLINK\s/i.test(code)) return;
+  const target = match?.[1] ?? match?.[2];
+  const fragment = /\s\\l\s+(?:"([^"]+)"|([^\s"]+))/i.exec(code.slice(match?.[0].length ?? 0));
+  return fragment ? (target ?? "") + "#" + (fragment[1] ?? fragment[2]) : target;
 }
 
+/** Reads one paragraph, which can be stored as several that were joined. The last one gives its style and section. */
 function readParagraph(joined: Element[], styles: Styles, picture: string, moves: Map<Element, Move>, between: Map<Element, Step[]>, within: Omit<Place, "at"> = { isGone: false }, inFootnote = false): Paragraph {
   const last = joined.at(-1)!;
   const result: Paragraph = {
@@ -249,10 +249,14 @@ function readParagraph(joined: Element[], styles: Styles, picture: string, moves
     // What is deleted is read too, because a field can start or end there and an article comment can be on it.
     if (edit) around = { isGone: around.isGone || isDeletion(el), edit: around.isGone && !isDeletion(el) ? around.edit : edit, move: moves.get(el) ?? around.move, ...((around.wasInserted || name === "ins") && { wasInserted: true }) };
     if (isW(el, "fldSimple")) fieldUrl = hyperlinkField(attr(el, "instr") ?? "") ?? fieldUrl;
-    if (isW(el, "hyperlink")) link = linkId(el) ?? link;
+    if (isW(el, "hyperlink")) {
+      link = linkId(el) ?? link;
+      const anchor = attr(el, "anchor");
+      if (!link && anchor) fieldUrl = "#" + anchor;
+    }
     childElements(el).forEach(visit);
     ({ around, link } = outside);
-    if (isW(el, "fldSimple")) fieldUrl = outside.fieldUrl;
+    if (isW(el, "fldSimple") || isW(el, "hyperlink")) fieldUrl = outside.fieldUrl;
   };
 
   const readFieldPart = (el: Element) => {

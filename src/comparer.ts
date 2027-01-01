@@ -5,7 +5,7 @@ import { sameFormat, sameFormats, slice, withoutColors, type FormattedText, type
 import { DELETED_TITLE, type Change } from "./labels";
 import { numberless, stillCites } from "./likeness";
 import { citeParts, matchFootnotes, returningFootnotes, type Split } from "./matcher";
-import { meanSame, Meanings } from "./meaning";
+import { fullCitation, meanSame, Meanings } from "./meaning";
 import { hasPlaceholder } from "./placeholders";
 import { matchSources, needsFullCitation, type SourceMatches } from "./source-matcher";
 import { citesItself, PREVIOUS_SOURCE, refersToEarlier, splitAtSemicolons } from "./sources";
@@ -280,7 +280,7 @@ function compareSourceLinks(before: Footnote[], now: Footnote, { sources }: Sour
   const was = before.flatMap((one) => one.links ? linksBySource(one.links.btl, one.sources) : one.sources.map(() => undefined));
   const current = linksBySource(now.links?.btl ?? [], sources);
   const taken = new Set(sources.map((source) => source.previous));
-  const unmatched: number[] = [];
+  const unmatched = old.flatMap((_, i) => !taken.has(i) && was[i]?.length ? [i] : []);
   const reasons = before.every((one) => one.links) ? linkChanges("BTL",
     was.flatMap((links, i) => !taken.has(i) && links ? links : []),
     current.flatMap((links, i) => sources[i]!.previous === undefined ? links : []),
@@ -299,8 +299,28 @@ function compareSourceLinks(before: Footnote[], now: Footnote, { sources }: Sour
     if (source.previous !== undefined || !current[i]!.length) return;
     const matches = unmatched.filter((j) => cleanSource(source.text) === cleanSource(old[j]!.text) && !linkChanges("", was[j]!, current[i]!, source.text === old[j]!.text).length);
     if (matches.length !== 1) return;
+    const same = sources.filter((other, k) => other.previous === undefined && cleanSource(other.text) === cleanSource(source.text) && !linkChanges("", current[k]!, current[i]!).length);
+    if (same.length !== 1) return;
     source.previous = matches[0]!;
+    source.isEdited = false;
     unmatched.splice(unmatched.indexOf(source.previous), 1);
+  });
+  // “Id.” depends on the last named source, including through another “Id.”.
+  const previousLinks = (parts: FormattedText[], links: typeof was) => {
+    let last: (typeof was)[number];
+    return parts.map(({ text }, i) => {
+      const earlier = last;
+      if (citesItself(text) || links[i]?.length) last = links[i];
+      return earlier;
+    });
+  };
+  const earlier = previousLinks(old, was);
+  const preceding = previousLinks(sources, current);
+  sources.forEach((source, i) => {
+    if (source.previous === undefined || !PREVIOUS_SOURCE.test(source.text)) return;
+    const then = earlier[source.previous];
+    const here = preceding[i];
+    if (then && here && linkChanges("BTL", then, here).length) delete source.previous;
   });
   return reasons;
 }
@@ -341,7 +361,7 @@ class Differences {
     private readonly before: Footnote[],
     private readonly now: Footnote[],
     private readonly matches: Map<number, number>,
-    previousOf: Map<number, number>,
+    private readonly previousOf: Map<number, number>,
     citesAnother: Set<number>,
     meant: Meanings,
     means: Meanings,
@@ -352,7 +372,8 @@ class Differences {
       const b = previousOf.get(n);
       const isSameWording = b !== undefined && numberless(before[b]!.btl) === numberless(footnote.btl);
       const isEdited = b !== undefined && !isSameWording;
-      const btlRefs = b === undefined ? this.changedRefSpans(undefined, footnote.btl) : this.changedRefSpans(before[b]!.btl, footnote.btl);
+      const btlRefs = b === undefined ? this.changedRefSpans(undefined, footnote.btl) : this.changedRefSpans(before[b]!.btl, footnote.btl)
+        .filter((ref) => !this.stillNamesSameSource(ref, n, means));
       const btlNotes = [...new Set(btlRefs.map(({ number }) => number))];
       const sentenceBefore = b === undefined ? undefined : new Set(mentionedFootnotes(before[b]!.fullSentence));
       const sentenceNotes = mentionedFootnotes(footnote.fullSentence).filter((number) => (sentenceBefore?.has(number) ?? true) && !this.isSameNote(number));
@@ -429,6 +450,30 @@ class Differences {
     return mentionedFootnotes(nowText)
       .filter((number) => (notesBefore?.has(number) ?? true) && !this.isSameNote(number))
       .map((number) => ({ number, start: 0, end: 0, unlinked: true }));
+  }
+
+  /** A named supra can identify just one of several sources in a note with an edited link. */
+  private stillNamesSameSource(ref: ChangedRef, n: number, means: Meanings): boolean {
+    if (ref.unlinked) return false;
+    const target = this.findUnique(this.now, ref.number);
+    if (target === undefined) return false;
+    const previous = this.previousOf.get(target);
+    if (previous === undefined || this.matches.get(previous) !== target) return false;
+    const [old, now] = [this.before[previous]!, this.now[target]!];
+    if (!old.links || old.btl !== now.btl || !linkChanges("BTL", old.links.btl, now.links?.btl ?? []).length) return false;
+    let offset = 0;
+    const part = this.now[n]!.sources.find(({ text }) => (offset += text.length) > ref.start);
+    if (!part) return false;
+    const name = fullCitation(means.ofParts(n, [part.text])[0]!)?.written;
+    if (!name) return false;
+    // A single source row can hold several citations. Limit the comparison to
+    // the unambiguous full citation, even if the row also cites another work.
+    const start = now.btl.indexOf(name);
+    if (start < 0 || start !== now.btl.lastIndexOf(name)) return false;
+    const inCitation = (link: { start: number; end: number }) => link.end > start && link.start < start + name.length;
+    const then = old.links.btl.filter(inCitation);
+    const here = now.links?.btl.filter(inCitation) ?? [];
+    return !linkChanges("BTL", then, here, true).length;
   }
 
   /** Whether two footnotes are the same one, and it still has the source that a reference to it can mean. */

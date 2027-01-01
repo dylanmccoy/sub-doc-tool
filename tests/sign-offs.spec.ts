@@ -242,6 +242,81 @@ test.describe("draft hyperlinks", () => {
     expect(heading).toContain(b);
     expect(rows(subDoc)).toEqual([expect.not.stringContaining("PROOF-"), expect.stringContaining("PROOF-1")]);
   });
+  test("combining notes with a replacement ATL URL keeps both proofs separate", () => {
+    const draft = (url: string, combined: boolean) => {
+      const base = linkedDraft(url, [""]);
+      const body = combined ? base : editPart(base, "word/document.xml", (xml) => xml.replace(fn(1), fn(1) + fn(2)));
+      return editPart(body, "word/footnotes.xml", (xml) => combined
+        ? xml.replace(t("."), t("; Wick Act § 6."))
+        : xml.replace("</w:footnotes>", '<w:footnote w:id="2">' + p(t("Wick Act § 6.")) + "</w:footnote></w:footnotes>"));
+    };
+    const { subDoc } = createSubDoc({ previousSubDoc: proof(draft(a, false)), draft: draft(b, true) });
+    expect(readBack(subDoc, { hasSourcing: true })[0]!.heading).toContain("Combined from");
+    expect(rows(subDoc)).toEqual([expect.not.stringContaining("PROOF-"), expect.not.stringContaining("PROOF-"), expect.stringContaining("PROOF-1"), expect.stringContaining("PROOF-2")]);
+  });
+  test("adding a second ATL link requests checks without displacing prior proof", () => {
+    const draft = (add: boolean) => editPart(linkedDraft(a, [""]), "word/document.xml", (xml) => xml.replace(t("."), (add
+      ? `<w:fldSimple w:instr=' HYPERLINK "${b}" '>${t(" brightly")}</w:fldSimple>` : t(" brightly")) + t(".")));
+    const { subDoc, warnings } = createSubDoc({ previousSubDoc: proof(draft(false)), draft: draft(true) });
+    expect(rows(subDoc)).toEqual(["PROOF-1"]);
+    expect(signOffSummary(subDoc, "FN 1", true)).toEqual([again]);
+    expect(warnings).toEqual([]);
+  });
+  test("new links on either side leave the original destinations alone", () => {
+    const draft = (all: boolean) => {
+      const parts = ["X", "A", "B", "C", "Y"].flatMap((name, i) => [
+        all || (i > 0 && i < 4) ? `<w:fldSimple w:instr=' HYPERLINK "https://example.org/${name}" '>${t(name)}</w:fldSimple>` : t(name), t(" "),
+      ]);
+      return buildDraft({ body: p(t("Lights glow."), fn(1)), footnotes: { 1: p(...parts, t("Act.")) } });
+    };
+    const { subDoc } = createSubDoc({ previousSubDoc: signed(draft(false)), draft: draft(true) });
+    const { heading } = readBack(subDoc, { hasSourcing: true })[0]!;
+    expect(heading).toContain("link added: https://example.org/X");
+    expect(heading).toContain("link added: https://example.org/Y");
+    expect(heading).not.toMatch(/example\.org\/[ABC]/);
+  });
+  test("swapping linked duplicates while adding another keeps the matching proof", () => {
+    const { subDoc } = createSubDoc({ previousSubDoc: proof(linkedDraft("", [a, b])), draft: linkedDraft("", [b, a, "https://example.org/C"]) });
+    expect(rows(subDoc)).toEqual(["PROOF-2", "PROOF-1", expect.not.stringContaining("PROOF-")]);
+    expect(signOffSummary(subDoc, "FN 1", true)).toEqual([history, history, ["2 CC -", "2 QC -"]]);
+  });
+  test("Id. within a footnote depends on the preceding source's destination", () => {
+    const draft = (url: string) => editPart(linkedDraft("", [url]), "word/footnotes.xml", (xml) => xml.replace(t("."), t("; Id. § 6; Wick Act § 4.")));
+    const { subDoc } = createSubDoc({ previousSubDoc: proof(draft(a)), draft: draft(b) });
+    expect(signOffSummary(subDoc, "FN 1", true)).toEqual([["2 CC -", "2 QC -"], ["2 CC -", "2 QC -"], history, history, history]);
+    expect(rows(subDoc)).toEqual([expect.not.stringContaining("PROOF-"), expect.not.stringContaining("PROOF-"), "PROOF-3", expect.stringContaining("PROOF-1"), expect.stringContaining("PROOF-2")]);
+  });
+  test("a named supra requests checks only for the source whose URL changed", () => {
+    const draft = (url: string) => {
+      const body = editPart(linkedDraft("", [url]), "word/document.xml", (xml) => xml.replace("</w:body>", p(t("Wax melts."), fn(2)) + p(t("Wicks burn."), fn(3)) + "</w:body>"));
+      return editPart(body, "word/footnotes.xml", (xml) => xml.replace("Lamp Act § 5", "Brook, Lamps 5 (1802)").replace(t("."), t("; Birch, Wick 7 (1803)."))
+        .replace("</w:footnotes>", '<w:footnote w:id="2">' + p(t("Birch, supra note 1.")) + '</w:footnote><w:footnote w:id="3">' + p(t("Brook, supra note 1.")) + "</w:footnote></w:footnotes>"));
+    };
+    const { subDoc } = createSubDoc({ previousSubDoc: signed(draft(a)), draft: draft(b) });
+    expect(signOffSummary(subDoc, "FN 2", true)).toEqual([history]);
+    expect(signOffSummary(subDoc, "FN 3", true)).toEqual([again]);
+  });
+  test("proof follows URLs when two otherwise identical footnotes trade places", () => {
+    const draft = (first: string, second: string) => {
+      const body = editPart(linkedDraft("", [first, second]), "word/document.xml", (xml) => xml.replace("</w:body>", p(t("Lights glow."), fn(2)) + "</w:body>"));
+      return editPart(body, "word/footnotes.xml", (xml) => xml.replace(t("; "), t(".") + '</w:p></w:footnote><w:footnote w:id="2"><w:p>'));
+    };
+    const { subDoc } = createSubDoc({ previousSubDoc: proof(draft(a, b)), draft: draft(b, a) });
+    const entries = readBack(subDoc, { hasSourcing: true });
+    expect(entries.map((one) => one.sources.map((row) => row.proof.join(" ")))).toEqual([["PROOF-2"], ["PROOF-1"]]);
+    expect(entries.map((one) => one.heading.split("   ")[1])).toEqual(["Renumbered", "Renumbered"]);
+  });
+  test("Word bookmark hyperlinks in ordinary links and fields are compared by target", () => {
+    const draft = (name: string, field: boolean) => buildDraft({
+      body: p(t("Lights glow."), fn(1)),
+      footnotes: { 1: p(field ? `<w:fldSimple w:instr=' HYPERLINK \\l "${name}" '>${t("Appendix")}</w:fldSimple>` : `<w:hyperlink w:anchor="${name}">${t("Appendix")}</w:hyperlink>`, t(".")) },
+    });
+    for (const field of [false, true]) {
+      const { subDoc } = createSubDoc({ previousSubDoc: proof(draft("A", field)), draft: draft("B", field) });
+      expect(readBack(subDoc, { hasSourcing: true })[0]!.heading).toContain("link changed from #A to #B");
+      expect(signOffSummary(subDoc, "FN 1", true)).toEqual([["2 CC -", "2 QC -"], history]);
+    }
+  });
   test("ATL destination changes require checks on all sources", () => {
     const previousSubDoc = signed(linkedDraft(a, ["", ""]));
     const { subDoc } = createSubDoc({ previousSubDoc, draft: linkedDraft(b, ["", ""]) });

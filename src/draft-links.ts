@@ -27,23 +27,36 @@ export function linksIn(paragraphs: Paragraph[], targets: Map<string, string>, f
   return links;
 }
 
+/** Destinations added or removed, counting repeated links separately. */
+function missing(links: DraftLink[], other: DraftLink[]): DraftLink[] {
+  const counts = new Map<string, number>();
+  for (const { url } of other) counts.set(url, (counts.get(url) ?? 0) + 1);
+  return links.filter(({ url }) => {
+    const left = counts.get(url);
+    if (!left) return true;
+    counts.set(url, left - 1);
+    return false;
+  });
+}
+
+export function destinationReplaced(before: DraftLink[], now: DraftLink[]): boolean {
+  return before.length > 0 && now.length > 0 && missing(before, now).length > 0 && missing(now, before).length > 0;
+}
+
 export function linkChanges(field: string, before: DraftLink[], now: DraftLink[], sameText = false): string[] {
   if (sameText && before.length === now.length && before.every(({ url }, i) => url === now[i]!.url)) {
     return before.flatMap(({ start, end, url }, i) => start !== now[i]!.start || end !== now[i]!.end ? [`${field} link moved to different text: ${url}`] : []);
   }
-  // Adding a link before another must not report the existing one as replaced.
-  const reasons: string[] = [];
-  let start = 0;
-  let [a, b] = [before.length, now.length];
-  while (start < a && start < b && before[start]!.url === now[start]!.url) start++;
-  while (a > start && b > start && before[a - 1]!.url === now[b - 1]!.url) { a--; b--; }
-  for (let i = start; i < Math.max(a, b); i++) {
-    const old = i < a ? before[i]!.url : undefined;
-    const url = i < b ? now[i]!.url : undefined;
-    if (url === old) continue;
-    reasons.push(!old ? `${field} link added: ${url}` : !url ? `${field} link removed: ${old}` : `${field} link changed from ${old} to ${url}`);
-  }
-  return reasons;
+  // Cancel unchanged destinations before listing edits. Position alone can't
+  // establish a replacement when someone added links on both sides.
+  const removed = missing(before, now);
+  const added = missing(now, before);
+  if (removed.length === 1 && added.length === 1) return [`${field} link changed from ${removed[0]!.url} to ${added[0]!.url}`];
+  if (removed.length || added.length) return [
+    ...removed.map(({ url }) => `${field} link removed: ${url}`),
+    ...added.map(({ url }) => `${field} link added: ${url}`),
+  ];
+  return before.flatMap(({ url }, i) => url === now[i]!.url ? [] : [`${field} link changed from ${url} to ${now[i]!.url}`]);
 }
 
 /** A hyperlink across a source boundary applies to both sources. */
