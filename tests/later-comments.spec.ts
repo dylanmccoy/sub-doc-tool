@@ -1000,18 +1000,20 @@ test.describe("exact article comment edits", () => {
       }
     });
 
-    if (!reply) test("renumbering two indistinguishable legacy records invents no edits or answers", () => {
-      const base = draftWith(p(t("Lamps "), on(1, on(2, t("glow"))), t(" now."), fn(1)), { 1: "Lamp Act § 5." }, comment(1, "Left"), comment(2, "Right"));
+    test(`renumbering two indistinguishable legacy records invents no edits or answers for a ${kind}`, () => {
+      const base = draftWith(p(t("Lamps "), on(1, on(2, t("glow"))), t(" now."), fn(1)), { 1: "Lamp Act § 5." }, comment(1, "Left"), comment(2, "Right"),
+        ...(reply ? [comment(3, "Left reply", { author: "Editor B", replyTo: "10000001" }), comment(4, "Right reply", { author: "Editor B", replyTo: "10000002" })] : []));
       const words = (code: string) => t("See ") + `<w:r><w16se:symEx xmlns:w16se="http://schemas.microsoft.com/office/word/2015/wordml/symex" w16se:font="Segoe UI Emoji" w16se:char="${code}"/></w:r>` + t(" Source");
-      const draft = editPart(base, "word/comments.xml", (xml) => xml.replace(t("Left"), words("1F642")).replace(t("Right"), words("1F643")));
+      const draft = editPart(base, "word/comments.xml", (xml) => xml.replace(t("Left"), words("1F642")).replace(t("Right"), words("1F643"))
+        .replace(t("Left reply"), words("1F644")).replace(t("Right reply"), words("1F645")));
       const old = editPart(createSubDoc({ draft }).subDoc, "customXml/item1.xml", (xml) =>
-        xml.replace(/"text":"See \\ud83d\\ude4[23] Source","links":\[\]/g, '"text":"See [symbol] Source","symbols":[{"start":4,"end":12}]'));
-      expect(readSubDoc(old).record.comments!.map(({ text }) => text)).toEqual(["See [symbol] Source", "See [symbol] Source"]);
+        xml.replace(/"text":"See \\ud83d\\ude4[2-5] Source","links":\[\]/g, '"text":"See [symbol] Source","symbols":[{"start":4,"end":12}]'));
+      expect(readSubDoc(old).record.comments!.map(({ text }) => text)).toEqual(Array(reply ? 4 : 2).fill("See [symbol] Source"));
       const renumbered = editPart(old, "word/commentsIds.xml", (xml) => xml.replaceAll("1000000", "2000000"));
       for (const previous of [old, renumbered]) {
         const result = next(previous, draft);
         expect(brief(result.subDoc)).toEqual(brief(old));
-        expect(listed(result.subDoc).join(" ")).not.toContain("Edited comment");
+        expect(listed(result.subDoc).join(" ")).not.toMatch(/Edited (comment|reply)/);
       }
     });
   }

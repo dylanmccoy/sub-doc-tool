@@ -591,8 +591,9 @@ export function placeAnswers(comments: SubDocComments, { placed, same, uncertain
       // A renumbered copy may fit several legacy symbol placeholders. Do
       // not compare it to the first candidate as though the ID were certain.
       if (isUncertain && recorded.symbols && copyOf) {
-        const visible = here.some(({ place }) => place.thread.some((one) =>
-          copyOf.some((candidate) => isSame(candidate, one)) && identical(olderCopy, one)));
+        const visible = here.some(({ place: { thread } }) =>
+          copyOf.some((candidate) => isSame(candidate, thread[0])) &&
+          (recorded.about ? thread.slice(1) : [thread[0]]).some((one) => identical(olderCopy, one)));
         if (!visible) answers.push(uncertainCopy(olderCopy, "symbol"));
         continue;
       }
