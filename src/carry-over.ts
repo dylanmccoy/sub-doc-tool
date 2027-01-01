@@ -97,9 +97,11 @@ export class CarryOver {
       this.keepEverything();
       return;
     }
+    const starts = new Map(elements(stored.file.document, "bookmarkStart").map((mark) => [attr(mark, "id"), mark]));
     for (const [heading, { footnoteId }] of stored.starts) {
       if (!footnoteId) continue;
-      const marks = elements(heading, "bookmarkStart");
+      // Word can move the start into a pasted row above the heading.
+      const marks = elements(heading, "bookmarkEnd").flatMap((end) => starts.get(attr(end, "id")) ?? []);
       // Two headings pasted into one paragraph do not identify a single entry.
       if (marks.some((mark) => {
         const id = readHeadingBookmark(attr(mark, "name"));

@@ -126,7 +126,10 @@ export class CarriedFile {
 
   /** The XML of things from the previous sub doc. Word needs a paragraph after a table, and between two of them. */
   blocks(elements: Element[]): string {
-    const copies = this.prepare(elements);
+    return this.preparedBlocks(this.prepare(elements));
+  }
+
+  private preparedBlocks(copies: Element[]): string {
     return copies.map((copy, i) => this.toXml(copy) + (isW(copy, "tbl") && (!copies[i + 1] || isW(copies[i + 1]!, "tbl")) ? "<w:p/>" : "")).join("");
   }
 
@@ -136,7 +139,7 @@ export class CarriedFile {
    */
   withLinks(body: string): string {
     // Only now do we know which of people's own bookmarks survived the round.
-    if (/<(?:\w+:)?(?:fldSimple|instrText)\b/.test(body)) {
+    if (body.includes("fldSimple") || body.includes("instrText")) {
       const xml = this.rootTag + this.declarations + ">" + body + "</w:document>";
       const root = new DOMParser().parseFromString(xml, "text/xml").documentElement!;
       pointReferences(root, referenceTargets(this.previous, this.bookmarks, root));
@@ -153,12 +156,12 @@ export class CarriedFile {
   /** The XML of lines of a table. */
   rows = (lines: Element[]) => this.prepare(lines).map((line) => this.toXml(line)).join("");
 
-  /** The XML of a paragraph with more in front of its words. */
-  paragraphAfter(start: string, paragraph: Element): string {
-    const [copy] = this.prepare([paragraph]) as [Element];
+  /** A Word field can start on the first line of Notes and end on another. */
+  field(start: string, paragraph: Element, following: Element[]): string {
+    const [copy, ...more] = this.prepare([paragraph, ...following]) as [Element, ...Element[]];
     const settings = findW(copy, "pPr");
     const rest = childElements(copy).filter((el) => el !== settings);
-    return `<w:p>${settings ? this.toXml(settings) : ""}${start}${rest.map((el) => this.toXml(el)).join("")}</w:p>`;
+    return `<w:p>${settings ? this.toXml(settings) : ""}${start}${rest.map((el) => this.toXml(el)).join("")}</w:p>` + this.preparedBlocks(more);
   }
 
   /** The background of a cell. */

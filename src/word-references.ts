@@ -30,28 +30,30 @@ interface Field {
   start: Element;
   code: Element[];
   separator?: Element;
-  links: Element[];
+  from: number;
 }
 
 /** Word splits field instructions across runs, including in the middle of a bookmark name. */
 export function pointReferences(holder: Element, targetOf: (name: string) => string | undefined): void {
   const stack: Field[] = [];
-  for (const el of elements(holder, "*")) {
+  const parts = elements(holder, "*");
+  const frozen = new Set<Element>();
+  for (const [at, el] of parts.entries()) {
+    if (frozen.has(el)) continue;
     const current = stack.at(-1);
     if (isW(el, "fldSimple")) {
-      update({ start: el, code: [], links: elements(el, "hyperlink") }, el);
+      update({ start: el, code: [], from: at + 1 }, el, at + 1 + elements(el, "*").length);
     } else if (isW(el, "fldChar")) {
       const part = attr(el, "fldCharType");
-      if (part === "begin") stack.push({ start: el, code: [], links: [] });
+      if (part === "begin") stack.push({ start: el, code: [], from: at + 1 });
       else if (part === "separate" && current) current.separator = el;
-      else if (part === "end" && current) update(stack.pop()!, el);
+      else if (part === "end" && current) update(stack.pop()!, el, at);
     } else if (current) {
       if (isW(el, "instrText") && !current.separator) current.code.push(el);
-      if (isW(el, "hyperlink")) current.links.push(el);
     }
   }
 
-  function update({ start, code, separator, links }: Field, end: Element) {
+  function update({ start, code, from }: Field, end: Element, to: number) {
     const simple = start === end;
     const instruction = simple ? attr(start, "instr") ?? "" : code.map((one) => one.textContent).join("");
     const match = /^(\s*((?:PAGE)?REF)\s+)("[^"]*"|[^\s"\\]+)/i.exec(instruction);
@@ -74,18 +76,24 @@ export function pointReferences(holder: Element, targetOf: (name: string) => str
     const warning = holder.ownerDocument!.createElementNS(W, "w:t");
     warning.setAttributeNS(XML, "xml:space", "preserve");
     warning.textContent = ` [Check ${match[2]} ${name}. Could not find its bookmark.]`;
-    const enclosing = closest(start, "hyperlink");
-    if (enclosing && enclosing === closest(end, "hyperlink")) unlink(enclosing, start, end);
-    for (const link of links) if (link.parentNode) unwrap(link);
+    const first = closest(start, "hyperlink");
+    const last = closest(end, "hyperlink");
+    if (first) unlink(first, start, first === last ? end : childElements(first).at(-1)!);
+    if (last && last !== first) unlink(last, childElements(last)[0]!, end);
+    for (const part of parts.slice(from, to)) {
+      frozen.add(part);
+      if (!part.parentNode || part === last) continue;
+      if (isW(part, "hyperlink") || isW(part, "fldSimple")) unwrap(part);
+      else if (isW(part, "fldChar") || isW(part, "instrText") || isW(part, "fldData")) part.parentNode.removeChild(part);
+    }
     if (simple) {
-      for (const child of childElements(start)) if (isW(child, "fldData")) start.removeChild(child);
       const run = holder.ownerDocument!.createElementNS(W, "w:r");
       run.appendChild(warning);
       start.appendChild(run);
       unwrap(start);
     } else {
       end.parentNode!.replaceChild(warning, end);
-      for (const part of [start, ...code, separator]) part?.parentNode!.removeChild(part);
+      start.parentNode!.removeChild(start);
     }
   }
 }

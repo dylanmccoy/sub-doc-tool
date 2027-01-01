@@ -828,6 +828,43 @@ test.describe("Word references in Notes", () => {
     expect(sourcesOf(file, "FN 1")[0]!.fields.Notes).toEqual([expect.stringContaining("cached [Check REF Gone")]);
   });
 
+  test("a multi-paragraph result keeps its field or warns after the last line", () => {
+    const between = "</w:p><w:p>";
+    const notes = field(false, "REF Entry_2", t("page") + between + t("2")) + field(false, "PAGEREF Missing", t("page") + between + t("3"));
+    const file = next(editRow(round1(WAX, OILS), 0, type("Notes", notes)), OILS, WAX).subDoc;
+    expect(xmlOf(file)).toContain(">REF Entry_1<");
+    expect(sourcesOf(file, "FN 2")[0]!.fields.Notes!.at(-1)).toContain("3 [Check PAGEREF Missing");
+  });
+
+  test("a hyphen in the Word namespace prefix does not hide a field", () => {
+    const notes = '<word-main:fldSimple xmlns:word-main="http://schemas.openxmlformats.org/wordprocessingml/2006/main" word-main:instr="REF Entry_2">' + t("FN 2") + '</word-main:fldSimple>';
+    const file = next(editRow(round1(WAX, OILS), 0, type("Notes", notes)), OILS, WAX).subDoc;
+    expect(xmlOf(file)).toContain(':instr="REF Entry_1"');
+  });
+
+  test("a bookmark starting in the preceding row still ends on its heading", () => {
+    const before = editEntries(round1(WAX, OILS), (xml) => {
+      const [start] = /<w:bookmarkStart w:id="2" w:name="Entry_2"\/>/.exec(xml)!;
+      return xml.replace(start, "").replace("</w:p></w:tc>", start + "</w:p></w:tc>");
+    });
+    const file = next(editRow(before, 0, type("Notes", field(true, "REF Entry_2", t("FN 2")))), OILS, WAX).subDoc;
+    expect(xmlOf(file)).toContain('w:instr="REF Entry_1"');
+  });
+
+  test("a hyperlink ending inside a missing field leaves the result unlinked", () => {
+    const notes = '<w:hyperlink w:anchor="Gone">' + field(false, "REF Gone", t("cached") + "</w:hyperlink>");
+    const file = next(editRow(round1(WAX, OILS), 0, type("Notes", notes)), WAX, OILS).subDoc;
+    expect(xmlOf(file)).not.toContain('w:anchor="Gone"');
+    expect(sourcesOf(file, "FN 1")[0]!.fields.Notes).toEqual([expect.stringContaining("cached [Check REF Gone")]);
+  });
+
+  test("a missing reference freezes nested fields in its result", () => {
+    const notes = field(false, "REF Gone", field(true, "REF Entry_2", t("2"))) + field(true, "REF Gone", field(false, "REF Entry_2", t("2")));
+    const file = next(editRow(round1(WAX, OILS), 0, type("Notes", notes)), OILS, WAX).subDoc;
+    expect(xmlOf(file)).not.toMatch(/<w:(?:fldSimple|fldChar|instrText)/);
+    expect(sourcesOf(file, "FN 2")[0]!.fields.Notes).toEqual([expect.stringMatching(/2 \[Check REF Gone.*2 \[Check REF Gone/)]);
+  });
+
   test("a reference to words in another note keeps its own bookmark", () => {
     const marked = '<w:bookmarkStart w:id="981" w:name="Own"/>' + t("a source") + '<w:bookmarkEnd w:id="981"/>';
     const before = editRow(editRow(round1(WAX, OILS), 1, type("Notes", marked)), 0, type("Notes", field(true, "REF Own", t("a source"))));
