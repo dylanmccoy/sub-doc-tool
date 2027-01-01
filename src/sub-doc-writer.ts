@@ -188,7 +188,7 @@ function entry(one: Entry, round: number, { showFullSentence = true, customField
   /** Rows that people added only have the fields they had before. */
   const peoplesField = (name: string, { fields }: RowContent, isAdded: boolean) => {
     const [first, ...rest] = fields.get(name) ?? [];
-    if (first) return carried!.paragraphAfter(styledRun(name, NAME_STYLE) + run(GAP, {}), first) + copy(rest);
+    if (first) return carried!.field(styledRun(name, NAME_STYLE) + run(GAP, {}), first, rest);
     return isAdded && !fields.has(name) ? "" : field(name, undefined, "ToFillIn");
   };
   const widths = sideWidths(one);

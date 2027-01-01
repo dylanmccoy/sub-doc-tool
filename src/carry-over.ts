@@ -7,7 +7,7 @@ import { addDamage, describeDamage, missingScreenshots, type Damage } from "./da
 import { BACK_TO_INDEX, EARLIER_WORDS, HEADING_GAP, headingParts, MISSING_PROOF, nameInHeading, NOTES, OLD_PROMPTS, SECTIONS, sourceName, UNPLACED } from "./entry-fields";
 import { NONE } from "./index-page";
 import { isDeleted } from "./labels";
-import type { SourceIds } from "./markers";
+import { readHeadingBookmark, type SourceIds } from "./markers";
 import { currentSources, type RecordedFootnote, type RecordedSource } from "./record";
 import { isDone, writtenSignOffs, type SignOff } from "./sign-offs";
 import { findGoneSignOffs, type GoneSignOffs } from "./sign-off-lines";
@@ -29,6 +29,8 @@ export interface Previous {
   unplacedScreenshots: string[];
   /** The footnote whose entry each of people's own bookmarks is in, by its name in small letters. */
   bookmarked: Map<string, string>;
+  /** Only bookmarks on identified entry headings may be redirected to a new heading. */
+  headingTargets: Map<Element, string>;
   comments: SubDocComments;
 }
 
@@ -90,11 +92,12 @@ export class CarryOver {
 
   constructor(private readonly subDoc: SubDoc) {
     const { record, stored } = subDoc;
-    this.previous = { file: stored.file, toolVersion: record.toolVersion, footnoteIds: record.footnotes.map(({ id }) => id), unplaced: [], unplacedScreenshots: [], bookmarked: new Map(), comments: stored.comments };
+    this.previous = { file: stored.file, toolVersion: record.toolVersion, footnoteIds: record.footnotes.map(({ id }) => id), unplaced: [], unplacedScreenshots: [], bookmarked: new Map(), headingTargets: new Map(), comments: stored.comments };
     if (subDoc.isRecordLost) {
       this.keepEverything();
       return;
     }
+    this.findHeadingTargets();
     this.findOwnRows();
     for (const [id, one] of this.own) this.ownContent.set(id, this.take(one, true));
     const sections = this.sections();
@@ -222,6 +225,40 @@ export class CarryOver {
     const added = this.gone!.added.get(footnote.id) ?? [];
     for (const [kind, fate] of [["lostSignOffs", "gone"], ["lostCopies", "copyGone"], ["unsureSignOffs", "unsure"]] as const) {
       say(kind, headingParts(footnote)[0], added.filter((one) => one.fate === fate));
+    }
+  }
+
+  /** Redirect only bookmarks that identify one heading. A range across entries is not a heading link. */
+  private findHeadingTargets(): void {
+    const { stored } = this.subDoc;
+    const starts = new Map(elements(stored.body, "bookmarkStart").map((mark) => [attr(mark, "id"), mark]));
+    for (const [heading, { footnoteId }] of stored.starts) {
+      if (!footnoteId) continue;
+      const parts = elements(heading, "*");
+      const ends = parts.filter((el) => isW(el, "bookmarkEnd"));
+      const candidates: Element[] = [];
+      for (const end of ends) {
+        const mark = starts.get(attr(end, "id"));
+        if (!mark) continue;
+        const name = attr(mark, "name");
+        const id = readHeadingBookmark(name);
+        if (id && id !== footnoteId) {
+          // Two headings pasted into one paragraph do not identify a single entry.
+          candidates.length = 0;
+          break;
+        }
+        const at = parts.indexOf(mark);
+        if (at >= 0 && at < parts.indexOf(end)) candidates.push(mark);
+        else if (at < 0) {
+          // Word can move an entry bookmark's start into a pasted row directly above the heading.
+          const position = ENTRY_BOOKMARK.exec(name ?? "")?.[1];
+          if (!position || this.previous.footnoteIds[Number(position) - 1] !== footnoteId || !closest(mark, "tr")) continue;
+          let above = heading.previousSibling as Element | null;
+          while (above && above.nodeType !== 1) above = above.previousSibling as Element | null;
+          if (above && isW(above, "tbl") && elements(above, "bookmarkStart").includes(mark)) candidates.push(mark);
+        }
+      }
+      for (const mark of candidates) this.previous.headingTargets.set(mark, footnoteId);
     }
   }
 

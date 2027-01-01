@@ -780,3 +780,161 @@ test("Id. after its own full citation returns with its sourcing", () => {
     expect(sourcesOf(back.subDoc, "FN 2")[1]!.fields.Notes).toEqual(["Check page nineteen"]);
   }
 });
+
+test.describe("Word references in Notes", () => {
+  const heading = (file: Uint8Array) => editEntries(file, (xml) =>
+    xml.replace(/(<w:r><w:t[^>]*>FN 2<\/w:t><\/w:r>)/, '<w:bookmarkStart w:id="900" w:name="_Ref98765"/>$1<w:bookmarkEnd w:id="900"/>'));
+  const field = (simple: boolean, code: string, result: string) => simple
+    ? `<w:fldSimple w:instr="${code}">${result}</w:fldSimple>`
+    : '<w:r><w:fldChar w:fldCharType="begin"/></w:r>' +
+      `<w:r><w:instrText>${code.slice(0, 3)}</w:instrText></w:r><w:r><w:instrText>${code.slice(3)}</w:instrText></w:r>` +
+      '<w:r><w:fldChar w:fldCharType="separate"/></w:r>' + result + '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
+
+  for (const simple of [true, false]) {
+    test(`an otherwise blank note or last line keeps a ${simple ? "simple" : "complex"} reference`, () => {
+      const missing = field(simple, "PAGEREF Missing", "");
+      const first = editRow(round1(WAX, OILS), 0, type("Notes", missing));
+      const second = editRow(first, 1, type("Notes", t("Look"), p(missing)));
+      const file = next(second, OILS, WAX).subDoc;
+      for (const number of [1, 2]) expect(sourcesOf(file, `FN ${number}`)[0]!.fields.Notes!.at(-1)).toContain("[Check PAGEREF Missing");
+    });
+  }
+
+  test("missing fields lose an enclosing hyperlink without breaking adjacent links", () => {
+    const link = (runs: string) => `<w:hyperlink w:anchor="Missing">${runs}</w:hyperlink>`;
+    const notes = link(t("before") + field(true, "REF Missing", t("cached")) + t("after")) + link(field(false, "PAGEREF Missing", t("7")));
+    const file = next(editRow(round1(WAX, OILS), 0, type("Notes", notes)), WAX, OILS).subDoc;
+    const xml = xmlOf(file);
+    expect(xml).toContain(link(t("before")));
+    expect(xml).toContain(link(t("after")));
+    expect(xml.match(/w:anchor="Missing"/g)).toHaveLength(2);
+    expect(sourcesOf(file, "FN 1")[0]!.fields.Notes).toEqual([expect.stringMatching(/beforecached \[Check REF Missing.*after7 \[Check PAGEREF Missing/)]);
+  });
+
+  test("a merged heading cannot redirect one entry to another", () => {
+    const merged = editEntries(round1(WAX, OILS), (xml) => {
+      const [one, two] = [...xml.matchAll(/<w:bookmarkStart w:id="([12])" w:name="Entry_[12]"\/>.*?<w:bookmarkEnd w:id="\1"\/>/gs)];
+      return xml.replace(two![0], "").replace(one![0], one![0] + two![0]);
+    });
+    const file = next(editRow(merged, 0, type("Notes", field(true, "REF Entry_1", t("FN 1")))), OILS, WAX).subDoc;
+    expect(xmlOf(file)).toContain("[Check REF Entry_1");
+    expect(xmlOf(file)).not.toContain('w:instr="REF Entry_1"');
+  });
+
+  test("field data stays out of a missing field's plain text", () => {
+    const notes = field(true, "REF Gone", "<w:fldData>AAAA</w:fldData>" + t("cached"));
+    const file = next(editRow(round1(WAX, OILS), 0, type("Notes", notes)), WAX, OILS).subDoc;
+    expect(xmlOf(file)).not.toContain("fldData");
+    expect(sourcesOf(file, "FN 1")[0]!.fields.Notes).toEqual([expect.stringContaining("cached [Check REF Gone")]);
+  });
+
+  test("a multi-paragraph result keeps its field or warns after the last line", () => {
+    const between = "</w:p><w:p>";
+    const notes = field(false, "REF Entry_2", t("page") + between + t("2")) + field(false, "PAGEREF Missing", t("page") + between + t("3"));
+    const file = next(editRow(round1(WAX, OILS), 0, type("Notes", notes)), OILS, WAX).subDoc;
+    expect(xmlOf(file)).toContain(">REF Entry_1<");
+    expect(sourcesOf(file, "FN 2")[0]!.fields.Notes!.at(-1)).toContain("3 [Check PAGEREF Missing");
+  });
+
+  test("a hyphen in the Word namespace prefix does not hide a field", () => {
+    const notes = '<word-main:fldSimple xmlns:word-main="http://schemas.openxmlformats.org/wordprocessingml/2006/main" word-main:instr="REF Entry_2">' + t("FN 2") + '</word-main:fldSimple>';
+    const file = next(editRow(round1(WAX, OILS), 0, type("Notes", notes)), OILS, WAX).subDoc;
+    expect(xmlOf(file)).toContain(':instr="REF Entry_1"');
+  });
+
+  test("a bookmark starting in the preceding row still ends on its heading", () => {
+    const before = editEntries(round1(WAX, OILS), (xml) => {
+      const [start] = /<w:bookmarkStart w:id="2" w:name="Entry_2"\/>/.exec(xml)!;
+      return xml.replace(start, "").replace("</w:p></w:tc>", start + "</w:p></w:tc>");
+    });
+    const file = next(editRow(before, 0, type("Notes", field(true, "REF Entry_2", t("FN 2")))), OILS, WAX).subDoc;
+    expect(xmlOf(file)).toContain('w:instr="REF Entry_1"');
+  });
+
+  test("a hyperlink ending inside a missing field leaves the result unlinked", () => {
+    const notes = '<w:hyperlink w:anchor="Gone">' + field(false, "REF Gone", t("cached") + "</w:hyperlink>");
+    const file = next(editRow(round1(WAX, OILS), 0, type("Notes", notes)), WAX, OILS).subDoc;
+    expect(xmlOf(file)).not.toContain('w:anchor="Gone"');
+    expect(sourcesOf(file, "FN 1")[0]!.fields.Notes).toEqual([expect.stringContaining("cached [Check REF Gone")]);
+  });
+
+  test("a missing reference freezes nested fields in its result", () => {
+    const notes = field(false, "REF Gone", field(true, "REF Entry_2", t("2"))) + field(true, "REF Gone", field(false, "REF Entry_2", t("2")));
+    const file = next(editRow(round1(WAX, OILS), 0, type("Notes", notes)), OILS, WAX).subDoc;
+    expect(xmlOf(file)).not.toMatch(/<w:(?:fldSimple|fldChar|instrText)/);
+    expect(sourcesOf(file, "FN 2")[0]!.fields.Notes).toEqual([expect.stringMatching(/2 \[Check REF Gone.*2 \[Check REF Gone/)]);
+  });
+
+  test("a reversed selection on a heading cannot be identified reliably", () => {
+    const before = editEntries(round1(WAX, OILS), (xml) => xml
+      .replace(/(<w:r><w:t[^>]*>FN 2<\/w:t><\/w:r>)/, '<w:bookmarkEnd w:id="912"/>$1<w:bookmarkStart w:id="912" w:name="_Ref912"/>'));
+    const file = next(editRow(before, 0, type("Notes", field(false, "REF _Ref912", t("cached")))), OILS, WAX).subDoc;
+    expect(sourcesOf(file, "FN 2")[0]!.fields.Notes).toEqual([expect.stringContaining("cached [Check REF _Ref912")]);
+  });
+
+  test("a selection across headings cannot become a reference to just the last one", () => {
+    const before = editEntries(round1(WAX, OILS), (xml) => xml
+      .replace(/(<w:r><w:t[^>]*>FN 1<\/w:t><\/w:r>)/, '<w:bookmarkStart w:id="912" w:name="_Ref912"/>$1')
+      .replace(/(<w:r><w:t[^>]*>FN 2<\/w:t><\/w:r>)/, '$1<w:bookmarkEnd w:id="912"/>'));
+    const file = next(editRow(before, 0, type("Notes", field(true, "REF _Ref912", t("cached")))), OILS, WAX).subDoc;
+    expect(sourcesOf(file, "FN 2")[0]!.fields.Notes).toEqual([expect.stringContaining("cached [Check REF _Ref912")]);
+    expect(xmlOf(file)).not.toContain("<w:fldSimple");
+  });
+  test("a personal bookmark starting in another entry's row cannot narrow to the next heading", () => {
+    const before = editEntries(round1(WAX, OILS), (xml) => xml
+      .replace("</w:p></w:tc>", '<w:bookmarkStart w:id="912" w:name="_Ref912"/></w:p></w:tc>')
+      .replace(/(<w:r><w:t[^>]*>FN 2<\/w:t><\/w:r>)/, '$1<w:bookmarkEnd w:id="912"/>'));
+    const file = next(editRow(before, 0, type("Notes", field(false, "PAGEREF _Ref912", t("cached")))), OILS, WAX).subDoc;
+    expect(sourcesOf(file, "FN 2")[0]!.fields.Notes).toEqual([expect.stringContaining("cached [Check PAGEREF _Ref912")]);
+    expect(xmlOf(file)).not.toContain("<w:instrText");
+  });
+
+  test("a reference to words in another note keeps its own bookmark", () => {
+    const marked = '<w:bookmarkStart w:id="981" w:name="Own"/>' + t("a source") + '<w:bookmarkEnd w:id="981"/>';
+    const before = editRow(editRow(round1(WAX, OILS), 1, type("Notes", marked)), 0, type("Notes", field(true, "REF Own", t("a source"))));
+    const file = next(before, OILS, WAX).subDoc;
+    expect(xmlOf(file)).toContain('w:instr="REF Own"');
+    expect(findDamage(file)).toEqual([]);
+  });
+
+  test("a bookmark shared by two headings is too uncertain to carry as a reference", () => {
+    const before = editEntries(heading(round1(WAX, OILS)), (xml) =>
+      xml.replace(/(<w:r><w:t[^>]*>FN 1<\/w:t><\/w:r>)/, '<w:bookmarkStart w:id="901" w:name="_REF98765"/>$1<w:bookmarkEnd w:id="901"/>'));
+    const file = next(editRow(before, 0, type("Notes", field(false, 'ref &quot;_Ref98765&quot;', t("2")))), OILS, WAX).subDoc;
+    expect(sourcesOf(file, "FN 2")[0]!.fields.Notes).toEqual([expect.stringContaining("2 [Check ref _Ref98765")]);
+  });
+
+  for (const kind of ["REF", "PAGEREF"]) for (const simple of [true, false]) {
+    const form = simple ? "simple" : "complex";
+    for (const name of ["Entry_3", "_Ref98765"]) {
+      test(`${form} ${kind} warns beside missing ${name}, with or without a result`, () => {
+        const code = `${kind} ${name} \\h`;
+        const result = `<w:hyperlink w:anchor="${name}">${t("cached")}</w:hyperlink>`;
+        const notes = field(simple, code, result) + t(" then ") + field(simple, code, "");
+        const before = editRow(round1(WAX, OILS), 0, type("Notes", notes));
+        const file = next(before, WAX, OILS, ICE).subDoc;
+        const xml = xmlOf(file);
+        expect(xml).not.toMatch(/<w:(?:fldSimple|fldChar|instrText)|<w:hyperlink [^>]*><w:r><w:t[^>]*>cached/);
+        const warning = `[Check ${kind} ${name}. Could not find its bookmark.]`;
+        expect(sourcesOf(file, "FN 1")[0]!.fields.Notes).toEqual([`cached ${warning} then  ${warning}`]);
+        expect(findDamage(file)).toEqual([]);
+      });
+    }
+    for (const name of ["Entry_2", "_Ref98765"]) {
+      test(`${form} ${kind} to ${name} follows the heading`, () => {
+        const code = (target: string) => ` ${kind} ${target} \\h `;
+        const link = `<w:hyperlink w:anchor="${name}">${t("same case")}</w:hyperlink>`;
+        const before = editRow(heading(round1(WAX, OILS)), 0, type("Notes", field(simple, code(name), t("2")) + link));
+        for (const [file, target] of [[next(before, OILS, WAX).subDoc, "Entry_1"], [next(before, WAX, OILS).subDoc, "Entry_2"]] as const) {
+          expect(findDamage(file)).toEqual([]);
+          const xml = xmlOf(file);
+          expect(xml).toContain(`w:name="${target}"`);
+          expect(xml).toContain(`w:anchor="${target}">${t("same case")}`);
+          const actual = simple ? /<w:fldSimple [^>]*w:instr="([^"]*)"/.exec(xml)?.[1]
+            : [...xml.matchAll(/<w:instrText[^>]*>([^<]*)</g)].map((match) => match[1]).join("");
+          expect(actual).toBe(code(target));
+        }
+      });
+    }
+  }
+});
