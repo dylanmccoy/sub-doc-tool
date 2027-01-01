@@ -340,6 +340,25 @@ test("the invented article runs cleanly across three rounds with sourcing, sign-
   expect(r3ReturnedRow.signOffs.some((s) => s.round === "3" && s.job === "QC" && !isDone(s))).toBe(true);
 });
 
+test("the private 263-footnote draft keeps separate citations and stable rows across an unchanged round", () => {
+  test.slow();
+  // One additional mark is unnumbered.
+  const draft = findLocalArticle(undefined, 264);
+  test.skip(!draft, "The article isn't on this computer.");
+  const first = createSubDoc({ draft: draft!, showFullSentence: true });
+  expect(first.entryCount).toBe(263);
+  const before = readSubDoc(first.subDoc);
+  for (const number of [72, 126, 140]) {
+    expect(before.record.footnotes.find((note) => note.number === number)?.sources.length, `FN ${number}`).toBe(2);
+  }
+  const second = createSubDoc({ draft: draft!, previousSubDoc: first.subDoc });
+  expect(second.labels).toEqual({ Unchanged: 263 });
+  const after = readSubDoc(second.subDoc);
+  const sourceIds = ({ record }: typeof before) => record.footnotes.map((note) => note.sources.map((source) => source.id));
+  expect(sourceIds(after)).toEqual(sourceIds(before));
+  expect(after.rows.length).toBe(before.rows.length);
+});
+
 test.describe("the full-length 210-footnote article across three rounds", () => {
   const article = findLocalArticle();
   test.skip(!article, "The article isn't on this computer.");

@@ -44,13 +44,13 @@ export function privateFolder(): string {
   }
 }
 
-/** The article with 210 footnotes, if it is on this computer. */
-export function findLocalArticle(folder = `${privateFolder()}/test-articles`): Uint8Array | undefined {
+/** Count all Word footnote marks, including custom marks. */
+export function findLocalArticle(folder = `${privateFolder()}/test-articles`, marks = ARTICLE_FOOTNOTES): Uint8Array | undefined {
   if (!existsSync(folder)) return undefined;
   return readdirSync(folder, { recursive: true, encoding: "utf8" })
     .filter((name) => name.endsWith(".docx"))
     .map((name) => new Uint8Array(readFileSync(`${folder}/${name}`)))
-    .find((docx) => countFootnotes(docx) === ARTICLE_FOOTNOTES);
+    .find((docx) => countFootnotes(docx) === marks);
 }
 
 function countFootnotes(docx: Uint8Array): number {

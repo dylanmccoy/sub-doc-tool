@@ -41,6 +41,12 @@ test.describe("citations separated by semicolons are separate sources", () => {
     "Interview with Jane Doe, Mayor, Lamp Town (May 1, 1802); |Letter from John Roe to author (May 2, 1802) (on file with author).",
     "Jane Doe, Lamps, Lamp Times (May 1, 1802), https://lamps.example/a; |John Roe, Oils, Lamp Post, May 2, 1802, at A1.",
     // Shapes found in a full-length draft, with everything in them invented.
+    "Lamp Bureau, History of Wicks (1802); |Doe, supra note 7, at 4.",
+    "Doe, supra note 7, at 4; |see Harbor’s Lamp Code 12.3-456(B) (requiring oil).",
+    "Doe, Lamps, https://lamps.example/a (calling them “bright); |Roe, Oil, https://oil.example/b (quoting “dim”).",
+    "Doe, Lamps, https://lamps.example/a (calling them “bright; Oil Act § 5); |Wick Act § 6.",
+    "Doe, “Lamps (1802); Oil Act § 5”, 3 Inv. L.J. 4 (1803).",
+    "Lamp Bureau, History of Wicks (1802); Harbor Town, Ohio (1803).",
     "Doe, 'Lamps' (1802) 4 Inv LJ 5, 6; |Roe, Oils (n 3) 7; |Poe, 'Wicks' (1803) 8 Inv LJ 9. For the towns' view see Moe, 'Wax' (1804).",
     "Doe, 'The Lamp Act's \"Glow\" Rule: Do Lamps Glow? Did They Ever?' (1802) 4 Inv LJ 5; |Roe, 'Oils' in Poe (ed), Wicks (Lamp Press 1803) 5–6.",
     "Lamp v Oil (dec) (App no 12/34) ICT 5 May 1802 [6, 7]; |Joined Cases C-1/02 & C-2/02 Wick [1803] ECLI:EU:C:1803:2 [8]; |Glass (n 7) para 9 a contrario; |Wax (n 8) paras 1–2 & dissenting opinions.",
