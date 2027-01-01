@@ -48,13 +48,14 @@ export function btlAnnotations(old: Earlier[], now: MatchedSource[], round: numb
       const target = targets.get(i);
       const end = from + source.text.length;
       const local = marksInPart(marks, parts, j);
-      if (target && group === undefined) {
+      if (target) {
         const unplaced: Mark[] = [];
         for (const mark of local) {
           const { before, after } = mark.runContext ?? mark;
           const at = locate(source.text, target.text, mark.start - before.length, before + mark.words + after);
-          if (at !== undefined) placedMarks.push({ ...mark, field: "BTL", start: target.start + at + before.length });
-          else unplaced.push(mark);
+          if (at === undefined) unplaced.push(mark);
+          else if (group !== undefined) content.marks.push({ ...mark, start: at + before.length - (target.text.length - target.text.trimStart().length) });
+          else placedMarks.push({ ...mark, field: "BTL", start: target.start + at + before.length });
         }
         if (unplaced.length) {
           const original = addMarks({ text: source.text, formats: [] }, unplaced);
@@ -62,12 +63,16 @@ export function btlAnnotations(old: Earlier[], now: MatchedSource[], round: numb
         }
       } else {
         content.marks.push(...local);
-        if (!target && local.length) content.aboveSignOffs.push(note(run(`Someone marked this source in round ${round}. ${missing}`, {})));
+        if (local.length) content.aboveSignOffs.push(note(run(`Someone marked this source in round ${round}. ${missing}`, {})));
       }
       for (const place of comments) {
         const on = place.on!;
         if (on.start < from || on.start >= end) continue;
         const start = on.start - from;
+        if (on.start + on.words.length > end) {
+          content.comments.push({ id: place.id, explanation: `In round ${round}, this sub doc comment was on “${on.words}” across sources in “${parts.join("")}”. ${uncertain}` });
+          continue;
+        }
         const at = target && locate(source.text, target.text, start, on.words);
         if (at !== undefined && target) {
           placedComments.push({ ...place, on: { ...on, start: target.start + at } });
@@ -85,8 +90,17 @@ export function btlAnnotations(old: Earlier[], now: MatchedSource[], round: numb
 function locate(before: string, text: string, start: number, words: string) {
   if (!words || !before.startsWith(words, start)) return;
   if (before === text) return start;
+  // Reordering can change whitespace and the final separator without changing the passage.
+  const citation = (part: string) => part.trim().replace(/[.;]$/, "");
+  const moved = start + (text.length - text.trimStart().length) - (before.length - before.trimStart().length);
+  if (citation(before) === citation(text) && moved >= 0 && text.startsWith(words, moved)) return moved;
+  // A surviving first page is not the deleted pinpoint, even if both were 5.
+  if (findWords(before, words) !== start || findWords(before, words, start + 1) >= 0) return;
   const at = findWords(text, words);
-  if (at >= 0 && findWords(text, words, at + 1) < 0) return at;
+  if (at < 0 || findWords(text, words, at + 1) >= 0) return;
+  // A number can change roles within one source, for example from a page to a note number.
+  const preceding = (part: string, pos: number) => part.slice(0, pos).trimEnd().split(/\s+/).at(-1);
+  if (!/\p{N}/u.test(words) || preceding(before, start) === preceding(text, at)) return at;
 }
 
 /** Moves marks on a whole BTL to one of its parts. */
