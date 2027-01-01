@@ -880,12 +880,16 @@ test.describe("exact article comment edits", () => {
       const two = next(one, anchored("Wick"));
       expect(two.newComments).toBe(1);
       const xml = strFromU8(unzipSync(two.subDoc)["word/comments.xml"]!);
-      expect(xml).toContain("Draft bookmark for “Source” — #Wick");
+      expect(xml).toContain("Bookmark destination for “Source” — #Wick");
       expect(xml).not.toContain("w:hyperlink");
       expect(xml).not.toContain("w:anchor=");
       expect(next(two.subDoc, anchored("Wick")).newComments).toBe(0);
       expect(readShownComments(next(two.subDoc, anchored("Wick")).subDoc)).toHaveLength(reply ? 2 : 1);
       expect(unzipSync(two.subDoc)["word/_rels/comments.xml.rels"]).toBeUndefined();
+      const lost = editPart(two.subDoc, "customXml/item1.xml", (xml) => xml.replace(/>[^<]+</, ">damaged<"));
+      const recovered = next(lost, anchored("Wick"));
+      expect(brief(recovered.subDoc)).toEqual(brief(two.subDoc));
+      expect(recovered.warnings.join(" ")).not.toContain("which comments in");
     });
 
     test(`deleting an older linked ${kind} does not invent an answer`, () => {
@@ -928,6 +932,39 @@ test.describe("exact article comment edits", () => {
       const two = next(createSubDoc({ draft: at(a + "#old") }).subDoc, at(a + "#new"));
       expect(two.newComments).toBe(1);
       expect(readShownComments(two.subDoc).at(-1)?.links).toEqual([a + "#new#x"]);
+    });
+
+    test(`upgrading a ${kind} with a legacy symbol compares the actual copies`, () => {
+      const symbol = '<w:r><w16se:symEx xmlns:w16se="http://schemas.microsoft.com/office/word/2015/wordml/symex" w16se:font="Segoe UI Emoji" w16se:char="1F642"/></w:r>';
+      const draft = editPart(linked(reply, a), "word/comments.xml", (xml) => xml.replace("<w:hyperlink ", symbol + "<w:hyperlink "));
+      const legacy = editPart(createSubDoc({ draft }).subDoc, "customXml/item1.xml", (xml) =>
+        xml.replace(/,"links":\[[^\]]*\]/g, "").replace('"text":"\\ud83d\\ude42Source"', '"text":"[symbol]Source","symbols":[{"start":0,"end":8}]'));
+      expect(readSubDoc(legacy).record.comments!.at(-1)).toMatchObject({ text: "[symbol]Source", symbols: [{ start: 0, end: 8 }] });
+      const same = next(legacy, draft);
+      expect(same.newComments).toBe(0);
+      expect(readShownComments(same.subDoc)).toHaveLength(reply ? 2 : 1);
+      const noId = editPart(draft, "word/commentsIds.xml", (xml) => xml.replace(/<w16cid:commentId .*?\/>/g, ""));
+      expect(next(legacy, noId).newComments).toBe(0);
+      const spaced = editPart(draft, "word/comments.xml", (xml) => xml.replace("Source", " Source"));
+      expect(next(legacy, spaced).newComments).toBe(1);
+      const changed = editPart(draft, "word/comments.xml", (xml) => xml.replace("1F642", "1F643"));
+      expect(next(legacy, changed).newComments).toBe(1);
+      expect(next(same.subDoc, changed).newComments).toBe(1);
+      expect(next(legacy, linked(reply, a)).newComments).toBe(1);
+      expect(listed(next(legacy, changeLink(draft)).subDoc)[0]).toContain(reply ? "Reply that may be edited" : "Comment that may be edited");
+    });
+
+    test(`recovery compares the projected ${kind} with internal and external links`, () => {
+      const mixed = (url: string, lead: string) => editPart(linked(reply, url), "word/comments.xml", (xml) =>
+        xml.replace("<w:hyperlink ", `<w:hyperlink w:anchor="Lamp">${t("See")}</w:hyperlink>${t(lead)}<w:hyperlink `));
+      const first = createSubDoc({ draft: mixed(a, " ") }).subDoc;
+      const lost = editPart(first, "customXml/item1.xml", (xml) => xml.replace(/>[^<]+</, ">damaged<"));
+      expect(brief(next(lost, mixed(a, " ")).subDoc)).toEqual(brief(first));
+      const space = next(lost, mixed(a, "  "));
+      expect(readShownComments(space.subDoc).at(-1)?.text[0]).toContain("which file changed");
+      const link = next(lost, mixed(b, " "));
+      expect(readShownComments(link.subDoc).flatMap(({ links }) => links)).toEqual([b, a]);
+      expect(readShownComments(link.subDoc).at(-1)?.text[0]).toContain("which link changed");
     });
   }
 });
