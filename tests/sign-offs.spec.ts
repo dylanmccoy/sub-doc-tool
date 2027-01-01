@@ -7,6 +7,7 @@ import { splitSources } from "../src/sources";
 import { readSubDoc } from "../src/sub-doc-reader";
 import type { AnswerKey } from "./known-answer/answer-key";
 import { findLocalArticle, makeFullLengthPair } from "./known-answer/full-length";
+import { linkedDraft } from "./fixtures/linked-draft";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
 import { editEntries, editPart } from "./support/edit-word";
 import { NOBODY, readBack, readIndexTable } from "./support/read-back";
@@ -92,6 +93,23 @@ const signOffSummary = (subDoc: Uint8Array, headingPrefix: string, hasSourcing =
     .sources.map((source) =>
       source.signOffs.map(({ round, job, who, date }) => `${round} ${job} ${who === NOBODY ? "-" : who}${date === "[pick a date]" ? "" : `: ${date}`}`),
     );
+
+test.describe("draft hyperlinks", () => {
+  const a = "https://example.org/A?x=1&y=2";
+  const b = "https://example.org/B";
+  const signed = (draft: Uint8Array) => signAll(createSubDoc({ draft }).subDoc);
+  const history = ["1 CC Ana Lark: Oct 6, 2026", "1 QC Ana Lark: Oct 6, 2026"];
+  const again = [...history, "2 CC -", "2 QC -"];
+  test("ATL destination changes require checks on all sources", () => {
+    const previousSubDoc = signed(linkedDraft(a, ["", ""]));
+    const { subDoc } = createSubDoc({ previousSubDoc, draft: linkedDraft(b, ["", ""]) });
+    const { heading } = readBack(subDoc, { hasSourcing: true })[0]!;
+    expect(heading).toContain("Changed");
+    expect(heading).toContain(a);
+    expect(heading).toContain(b);
+    expect(signOffSummary(subDoc, "FN 1", true)).toEqual([again, again]);
+  });
+});
 
 test.describe("editing the time before a footnote", () => {
   for (const [text, separateSentence] of [

@@ -1,4 +1,5 @@
 import { crossReferenceRanges, findCrossReferences, mentionedFootnotes, mentionedNeighbors, unlinkedMentionedFootnotes } from "./cross-references";
+import { linkChanges } from "./draft-links";
 import type { Footnote } from "./draft-reader";
 import { sameFormat, sameFormats, slice, withoutColors, type FormattedText, type FormatSpan } from "./formatted-text";
 import { DELETED_TITLE, type Change } from "./labels";
@@ -432,6 +433,7 @@ class Differences {
     const [before, now] = [this.before[b]!, this.now[n]!];
     const { sentenceNotes, sentenceNeighbor, btlRefs, btlNeighbor, previousSource } = this.mayCiteAnother[n]!;
     const wholeChanged =
+      (before.links && linkChanges("ATL", before.links.atl, now.links?.atl ?? []).length > 0) ||
       now.fullSentence !== before.fullSentence ||
       now.atl !== before.atl ||
       this.unknownColor(now, hasColorHistory) ||
@@ -554,6 +556,7 @@ class Differences {
     const splitText = splitNumbers ? `Split into ${listFns(splitNumbers)}` : false;
     const reasons = [
       splitText,
+      ...(before.links ? linkChanges("ATL", before.links.atl, now.links?.atl ?? []) : []),
       !isSameWording && "The BTL changed",
       unknownColor && "The earlier sub doc didn't record text colors. Check them in the earlier draft",
       now.fullSentence !== before.fullSentence && "The sentence changed",

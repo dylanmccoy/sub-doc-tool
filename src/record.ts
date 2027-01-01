@@ -201,6 +201,7 @@ export function readRecord(json: string): SubDocRecord | undefined {
       if (!isSpan(span, maxLength) || !checkItem(span)) return false;
       return i === 0 || span.start >= (one[i - 1] as { end: number }).end;
     });
+  const isLinks = (links: unknown, length: number) => isSpans(links, length, (link) => "url" in link && typeof link.url === "string" && link.url.length > 0);
   const isOptTrue = (one: unknown) => one === undefined || one === true;
   const isFormat = (one: unknown) =>
     isObj(one) &&
@@ -245,6 +246,7 @@ export function readRecord(json: string): SubDocRecord | undefined {
     if (!isObj(one) || typeof one.id !== "string" || !FOOTNOTE_ID.test(one.id) || seenFootnotes.has(one.id)) return false;
     seenFootnotes.add(one.id);
     if (typeof one.atl !== "string" || typeof one.btl !== "string" || typeof one.fullSentence !== "string" || !isNoteNumber(one.number)) return false;
+    if (one.links !== undefined && (!isObj(one.links) || !isLinks(one.links.atl, one.atl.length) || !isLinks(one.links.btl, one.btl.length))) return false;
     if (!isObj(one.formats) || !isFormats(one.formats.atl, one.atl.length) || !isFormats(one.formats.fullSentence, one.fullSentence.length) || !isFormats(one.formats.btl, one.btl.length)) return false;
     if (!Array.isArray(one.sources) || !one.sources.every(isSource)) return false;
     const current = currentSources(one.sources as RecordedSource[]);
