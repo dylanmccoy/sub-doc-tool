@@ -999,5 +999,20 @@ test.describe("exact article comment edits", () => {
         expect(readShownComments(two.subDoc)).toHaveLength(reply ? 2 : 1);
       }
     });
+
+    if (!reply) test("renumbering two indistinguishable legacy records invents no edits or answers", () => {
+      const base = draftWith(p(t("Lamps "), on(1, on(2, t("glow"))), t(" now."), fn(1)), { 1: "Lamp Act § 5." }, comment(1, "Left"), comment(2, "Right"));
+      const words = (code: string) => t("See ") + `<w:r><w16se:symEx xmlns:w16se="http://schemas.microsoft.com/office/word/2015/wordml/symex" w16se:font="Segoe UI Emoji" w16se:char="${code}"/></w:r>` + t(" Source");
+      const draft = editPart(base, "word/comments.xml", (xml) => xml.replace(t("Left"), words("1F642")).replace(t("Right"), words("1F643")));
+      const old = editPart(createSubDoc({ draft }).subDoc, "customXml/item1.xml", (xml) =>
+        xml.replace(/"text":"See \\ud83d\\ude4[23] Source","links":\[\]/g, '"text":"See [symbol] Source","symbols":[{"start":4,"end":12}]'));
+      expect(readSubDoc(old).record.comments!.map(({ text }) => text)).toEqual(["See [symbol] Source", "See [symbol] Source"]);
+      const renumbered = editPart(old, "word/commentsIds.xml", (xml) => xml.replaceAll("1000000", "2000000"));
+      for (const previous of [old, renumbered]) {
+        const result = next(previous, draft);
+        expect(brief(result.subDoc)).toEqual(brief(old));
+        expect(listed(result.subDoc).join(" ")).not.toContain("Edited comment");
+      }
+    });
   }
 });

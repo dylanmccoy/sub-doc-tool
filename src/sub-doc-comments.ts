@@ -240,7 +240,8 @@ const SIGNS = [
  * Finds which article comments the new draft still has. The ID decides. Other comments have to look the same, and if several do, where they
  * are has to show which is which. What that doesn't settle stays open: nothing may go by the order of the draft.
  */
-export function matchComments({ recorded, isOlder, answers, idOf }: SubDocComments, placed: PlacedComment[]): FoundComments {
+export function matchComments(comments: SubDocComments, placed: PlacedComment[]): FoundComments {
+  const { recorded, isOlder, answers, idOf } = comments;
   const placesOf = new Map<ArticleComment, CommentedPlace[]>();
   const firstOf = new Map<ArticleComment, ArticleComment>();
   const repliesBelow = new Map<ArticleComment, ArticleComment[]>();
@@ -270,7 +271,8 @@ export function matchComments({ recorded, isOlder, answers, idOf }: SubDocCommen
   // Only trust the replacement where it fits a saved span and the new draft
   // agrees with the actual copy. Other characters and spaces remain exact.
   const rendered = new Map<RecordedComment, string>();
-  for (const { discussion } of answers) {
+  for (const { id, copyOf, discussion } of answers) {
+    if (copyOf && !originalOf(copyOf, comments, comments.entryOf.get(id))) continue;
     for (const { olderCopy, recorded, written } of discussion) {
       if (!olderCopy || !recorded.symbols || (idOf.has(recorded) && idOf.get(recorded) !== olderCopy.id)) continue;
       const text = textOf(olderCopy.paragraphs);
@@ -580,11 +582,20 @@ export function placeAnswers(comments: SubDocComments, { placed, same, uncertain
     // What was outside the entries stays with its comment, wherever that is now.
     const here = placed.filter(({ at }) => footnoteId === undefined || at.footnoteId === footnoteId);
     const matches = ({ place }: PlacedComment) => about && !isUncertain && isSame(about, place.thread[0]);
-    const target = here.find(matches) ?? (answers.length === 0 ? placed.find(matches) : undefined);
+    const hadAnswers = answers.length > 0;
+    const target = here.find(matches) ?? (hadAnswers ? undefined : placed.find(matches));
     // Earlier records store the words but no destinations. Compare the two live
     // copies only after matching, so an unchanged link never creates a reply.
     for (const { olderCopy, recorded, written } of discussion) {
       if (!olderCopy) continue;
+      // A renumbered copy may fit several legacy symbol placeholders. Do
+      // not compare it to the first candidate as though the ID were certain.
+      if (isUncertain && recorded.symbols && copyOf) {
+        const visible = here.some(({ place }) => place.thread.some((one) =>
+          copyOf.some((candidate) => isSame(candidate, one)) && identical(olderCopy, one)));
+        if (!visible) answers.push(uncertainCopy(olderCopy, "symbol"));
+        continue;
+      }
       const current = target?.place.thread.find((one) => isSame(recorded, one)) ?? [...same.keys()].find((one) => isSame(recorded, one));
       const links = commentLinks(olderCopy.paragraphs);
       const different = current && linkEdits(links, commentLinks(current.paragraphs), [textOf(olderCopy.paragraphs), textOf(current.paragraphs)]).length > 0;
@@ -635,7 +646,9 @@ export function placeAnswers(comments: SubDocComments, { placed, same, uncertain
     const isUnclear = written !== undefined && here.some(({ place: { thread: [now] } }) => isCopy(written, asWritten(now)) && (copyOf !== undefined || !same.get(now)?.length));
     const draft = `${footnoteId === undefined ? "in" : "on this footnote in"} the round ${record.round + 1} draft`;
     const article = isUnclear ? `an article comment that looks the same as one ${draft}, but the tool can't tell whether it is that one` : `an article comment that the tool didn't find ${draft}`;
-    const intro = !isNote ? `Someone ${did} ${article}.` : about ? `Someone ${did} this tool's note beside ${article}.` : isUncertain ? `Someone ${did} this tool's note beside an article comment, but the tool can't tell which comment that was.` : `Someone ${did} a note of this tool's that isn't here now.`;
+    const intro = isUncertain && !hadAnswers
+      ? "The tool could not identify the article comment that this sub doc copy came from."
+      : !isNote ? `Someone ${did} ${article}.` : about ? `Someone ${did} this tool's note beside ${article}.` : isUncertain ? `Someone ${did} this tool's note beside an article comment, but the tool can't tell which comment that was.` : `Someone ${did} a note of this tool's that isn't here now.`;
     const quoted = [...(isNote && written ? [written] : []), ...said].filter(({ text }) => text !== "");
     comments.started.set(id, { thread: [explanation(quoted.length > 0 ? `${intro} In ${round}, it said:` : intro, ...lines(quoted)), ...answers], words: "", isExplained: true });
   }
@@ -658,6 +671,7 @@ export function findNewComments({ placed, same, unsure, uncertainEdits, rendered
       const sameSymbol = known.some((one) => rendered.get(one) === text);
       if (uncertainEdits.has(comment)) return list(`${Kind} that may be edited`);
       if (known.length === 0 || sameSymbol || known.some((one) => sameContent(one, current))) return [];
+      if (known.some((one) => !one.links && one.symbols && one.text !== undefined && stillSays({ text: one.text, symbols: one.symbols }, text))) return list(`${Kind} that may be edited`);
       // Before destinations were recorded, Word tabs were also saved as ordinary spaces.
       if (known.some((one) => !one.links && one.text === text.replaceAll("\t", " "))) return list(`${Kind} that may be edited`);
       // In the sub doc, someone else can have edited the words, and a symbol can be another character.
