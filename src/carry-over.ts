@@ -7,7 +7,7 @@ import { addDamage, describeDamage, missingScreenshots, type Damage } from "./da
 import { BACK_TO_INDEX, EARLIER_WORDS, HEADING_GAP, headingParts, MISSING_PROOF, nameInHeading, NOTES, OLD_PROMPTS, SECTIONS, sourceName, UNPLACED } from "./entry-fields";
 import { NONE } from "./index-page";
 import { isDeleted } from "./labels";
-import type { SourceIds } from "./markers";
+import { readHeadingBookmark, type SourceIds } from "./markers";
 import { currentSources, type RecordedFootnote, type RecordedSource } from "./record";
 import { isDone, writtenSignOffs, type SignOff } from "./sign-offs";
 import { findGoneSignOffs, type GoneSignOffs } from "./sign-off-lines";
@@ -98,7 +98,14 @@ export class CarryOver {
       return;
     }
     for (const [heading, { footnoteId }] of stored.starts) {
-      if (footnoteId) for (const mark of elements(heading, "bookmarkStart")) this.previous.headingTargets.set(mark, footnoteId);
+      if (!footnoteId) continue;
+      const marks = elements(heading, "bookmarkStart");
+      // Two headings pasted into one paragraph do not identify a single entry.
+      if (marks.some((mark) => {
+        const id = readHeadingBookmark(attr(mark, "name"));
+        return id && id !== footnoteId;
+      })) continue;
+      for (const mark of marks) this.previous.headingTargets.set(mark, footnoteId);
     }
     this.findOwnRows();
     for (const [id, one] of this.own) this.ownContent.set(id, this.take(one, true));

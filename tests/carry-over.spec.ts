@@ -790,6 +790,44 @@ test.describe("Word references in Notes", () => {
       `<w:r><w:instrText>${code.slice(0, 3)}</w:instrText></w:r><w:r><w:instrText>${code.slice(3)}</w:instrText></w:r>` +
       '<w:r><w:fldChar w:fldCharType="separate"/></w:r>' + result + '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
 
+  for (const simple of [true, false]) {
+    test(`an otherwise blank note or last line keeps a ${simple ? "simple" : "complex"} reference`, () => {
+      const missing = field(simple, "PAGEREF Missing", "");
+      const first = editRow(round1(WAX, OILS), 0, type("Notes", missing));
+      const second = editRow(first, 1, type("Notes", t("Look"), p(missing)));
+      const file = next(second, OILS, WAX).subDoc;
+      for (const number of [1, 2]) expect(sourcesOf(file, `FN ${number}`)[0]!.fields.Notes!.at(-1)).toContain("[Check PAGEREF Missing");
+    });
+  }
+
+  test("missing fields lose an enclosing hyperlink without breaking adjacent links", () => {
+    const link = (runs: string) => `<w:hyperlink w:anchor="Missing">${runs}</w:hyperlink>`;
+    const notes = link(t("before") + field(true, "REF Missing", t("cached")) + t("after")) + link(field(false, "PAGEREF Missing", t("7")));
+    const file = next(editRow(round1(WAX, OILS), 0, type("Notes", notes)), WAX, OILS).subDoc;
+    const xml = xmlOf(file);
+    expect(xml).toContain(link(t("before")));
+    expect(xml).toContain(link(t("after")));
+    expect(xml.match(/w:anchor="Missing"/g)).toHaveLength(2);
+    expect(sourcesOf(file, "FN 1")[0]!.fields.Notes).toEqual([expect.stringMatching(/beforecached \[Check REF Missing.*after7 \[Check PAGEREF Missing/)]);
+  });
+
+  test("a merged heading cannot redirect one entry to another", () => {
+    const merged = editEntries(round1(WAX, OILS), (xml) => {
+      const [one, two] = [...xml.matchAll(/<w:bookmarkStart w:id="([12])" w:name="Entry_[12]"\/>.*?<w:bookmarkEnd w:id="\1"\/>/gs)];
+      return xml.replace(two![0], "").replace(one![0], one![0] + two![0]);
+    });
+    const file = next(editRow(merged, 0, type("Notes", field(true, "REF Entry_1", t("FN 1")))), OILS, WAX).subDoc;
+    expect(xmlOf(file)).toContain("[Check REF Entry_1");
+    expect(xmlOf(file)).not.toContain('w:instr="REF Entry_1"');
+  });
+
+  test("field data stays out of a missing field's plain text", () => {
+    const notes = field(true, "REF Gone", "<w:fldData>AAAA</w:fldData>" + t("cached"));
+    const file = next(editRow(round1(WAX, OILS), 0, type("Notes", notes)), WAX, OILS).subDoc;
+    expect(xmlOf(file)).not.toContain("fldData");
+    expect(sourcesOf(file, "FN 1")[0]!.fields.Notes).toEqual([expect.stringContaining("cached [Check REF Gone")]);
+  });
+
   test("a reference to words in another note keeps its own bookmark", () => {
     const marked = '<w:bookmarkStart w:id="981" w:name="Own"/>' + t("a source") + '<w:bookmarkEnd w:id="981"/>';
     const before = editRow(editRow(round1(WAX, OILS), 1, type("Notes", marked)), 0, type("Notes", field(true, "REF Own", t("a source"))));

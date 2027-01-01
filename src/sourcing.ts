@@ -137,7 +137,8 @@ export function takeContent(element: Element, stored: StoredRow, round: number, 
   content.belowSignOffs = trimBlanks(content.belowSignOffs);
   content.rightSide = trimBlanks(content.rightSide);
   for (const [name, blocks] of content.fields) {
-    const last = blocks.map(isBlank).lastIndexOf(false);
+    // Word can leave a live field without any visible result until it refreshes.
+    const last = blocks.map((block) => !isBlank(block) || elements(block, "fldSimple").length > 0 || elements(block, "fldChar").length > 0).lastIndexOf(true);
     content.fields.set(name, blocks.slice(0, last + 1));
   }
 

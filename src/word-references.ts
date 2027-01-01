@@ -2,7 +2,8 @@ import type { Element } from "@xmldom/xmldom";
 import type { Bookmarks } from "./bookmarks";
 import type { Previous } from "./carry-over";
 import { unwrap } from "./accept-changes";
-import { attr, elements, isW, W } from "./word-file";
+import { closest } from "./nested-rows";
+import { attr, childElements, elements, isW, W } from "./word-file";
 
 const XML = "http://www.w3.org/XML/1998/namespace";
 
@@ -73,8 +74,11 @@ export function pointReferences(holder: Element, targetOf: (name: string) => str
     const warning = holder.ownerDocument!.createElementNS(W, "w:t");
     warning.setAttributeNS(XML, "xml:space", "preserve");
     warning.textContent = ` [Check ${match[2]} ${name}. Could not find its bookmark.]`;
-    for (const link of links) unwrap(link);
+    const enclosing = closest(start, "hyperlink");
+    if (enclosing && enclosing === closest(end, "hyperlink")) unlink(enclosing, start, end);
+    for (const link of links) if (link.parentNode) unwrap(link);
     if (simple) {
+      for (const child of childElements(start)) if (isW(child, "fldData")) start.removeChild(child);
       const run = holder.ownerDocument!.createElementNS(W, "w:r");
       run.appendChild(warning);
       start.appendChild(run);
@@ -84,4 +88,17 @@ export function pointReferences(holder: Element, targetOf: (name: string) => str
       for (const part of [start, ...code, separator]) part?.parentNode!.removeChild(part);
     }
   }
+}
+
+/** Leave words on either side of the field linked. */
+function unlink(link: Element, start: Element, end: Element): void {
+  const inside = (el: Element): Element => el.parentNode === link ? el : inside(el.parentNode as Element);
+  const first = inside(start), last = inside(end);
+  const after = link.cloneNode(false) as Element;
+  const parent = link.parentNode!;
+  while (last.nextSibling) after.appendChild(last.nextSibling);
+  parent.insertBefore(after, link.nextSibling);
+  while (first.parentNode === link && link.lastChild) parent.insertBefore(link.lastChild, link.nextSibling);
+  if (!childElements(link).length) parent.removeChild(link);
+  if (!childElements(after).length) parent.removeChild(after);
 }
