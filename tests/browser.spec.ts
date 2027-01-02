@@ -78,13 +78,14 @@ test("keyboard round setup fits a phone, including long filenames and the review
   // Give the browser time to enable file chooser interception before the key press.
   const chooser = page.waitForEvent("filechooser");
   const first = page.getByLabel("First round");
-  await first.focus();
+  await page.keyboard.press("Tab");
+  await expect(first).toBeFocused();
   await page.keyboard.press("ArrowRight");
   await expect(page.getByLabel("Next round")).toBeChecked();
   await page.keyboard.press("ArrowLeft");
   await expect(first).toBeChecked();
   const draft = draftPicker(page);
-  await draft.focus();
+  await page.keyboard.press("Tab");
   await expect(draft).toBeFocused();
   await page.keyboard.press("Enter");
   const name = "long".repeat(30) + ".docx";
@@ -197,6 +198,15 @@ test("the lead can settle individual Unsure entries or skip them all in one clic
   await expect(rows.nth(1)).not.toContainText("Cy Fenn");
   await expect(rows.nth(2)).toContainText("Cy Fenn");
   await expect(batch).toContainText("Review the assignments");
+  // A rejected drop on either target must leave the files and pending review intact.
+  for (const target of ["Current sub doc", "New article draft"]) {
+    await page.getByText(target, { exact: true }).drop({
+      files: { name: "notes.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.7 made up") },
+    });
+    await expect(page.getByRole("alert")).toContainText("Drop a .docx or .docm file");
+    await expect(rows.nth(2)).toContainText("Cy Fenn");
+    await expect(one.getByLabel("Same footnote")).toBeChecked();
+  }
   await page.getByLabel("First round").check();
   await page.getByLabel("Next round").check();
   await expect(one.getByLabel("Same footnote")).toBeChecked();

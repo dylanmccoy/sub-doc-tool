@@ -13,6 +13,7 @@ const subDocInput = document.querySelector<HTMLInputElement>("#sub-doc")!;
 const current = document.querySelector<HTMLElement>("#current")!;
 const fileHeading = document.querySelector("#file-heading")!;
 const draftLabel = document.querySelector("#draft-label")!;
+const dropError = document.querySelector("#drop-error")!;
 const firstRoundOnly = document.querySelector<HTMLElement>("#first-round-only")!;
 const nextRoundOnly = document.querySelector<HTMLElement>("#next-round-only")!;
 const fullSentence = document.querySelector<HTMLInputElement>("#full-sentence")!;
@@ -516,13 +517,17 @@ for (const picker of [input, subDocInput]) {
     event.preventDefault();
     const files = event.dataTransfer?.files;
     if (picker.disabled || !files?.length) return;
-    if (files.length !== 1) return show("Drop one file at a time. Your selection hasn't changed.");
+    if (files.length !== 1 || !/\.doc[xm]$/i.test(files[0]!.name)) {
+      dropError.textContent = "Drop a .docx or .docm file, one at a time. Your selection hasn't changed.";
+      return;
+    }
     picker.files = files;
     picker.dispatchEvent(new Event("change", { bubbles: true }));
   });
 }
 
 function showRound() {
+  dropError.textContent = "";
   firstRoundOnly.hidden = isNextRound.checked;
   nextRoundOnly.hidden = !isNextRound.checked;
   current.hidden = !isNextRound.checked;

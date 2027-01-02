@@ -90,6 +90,7 @@ legend { padding: 0; }
 .rounds input:checked + span { color: var(--green); border-color: currentColor; background: var(--tint); font-weight: 700; }
 .rounds input:checked + span svg { stroke-width: 2; }
 #current p { margin-top: 10px; }
+#drop-error:not(:empty) { margin-top: 10px; color: #92341b; font-weight: 600; }
 .target {
   position: relative;
   margin-top: 11px;
@@ -128,7 +129,7 @@ button[type=submit] {
 }
 button[type=submit]:hover { background: #0c503e; }
 button:disabled, label:has(input:disabled) { opacity: 0.65; cursor: default; }
-:focus-visible, .target:focus-within, .rounds input:focus-visible + span { outline: 3px solid #235eba; outline-offset: 3px; }
+:focus-visible, .target:focus-within, .rounds input:focus + span { outline: 3px solid #235eba; outline-offset: 3px; }
 #first-round-only { display: grid; grid-template-columns: 1fr 1fr; }
 #first-round-only details + details { border-left: 1px solid var(--line); }
 #first-round-only summary { padding: 0 26px; min-height: 56px; list-style: none; border-radius: 12px; }
