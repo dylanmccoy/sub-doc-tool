@@ -1,10 +1,11 @@
+import { btlAnnotations } from "./btl-annotations";
 import { compare, divideLike, type UnsureChoices } from "./comparer";
 import { linkEdits } from "./draft-links";
 import type { Draft, Footnote } from "./draft-reader";
 import { hasSourcing, NO_CONTENT, type AddedRow, type CommentPlace, type Entry, type EntrySource, type PartOfBtl, type RowContent } from "./entry";
 import { EARLIER_PROOF, EDITED_PROOF, headingParts, LOST_PROOF, NEW_PROOF, NO_PROOF, oldPartName } from "./entry-fields";
 import { CarryOver, type Previous } from "./carry-over";
-import { addMarks, clipRunContext, keepMark, type Mark } from "./marks";
+import { keepMark } from "./marks";
 import { slice, type FormattedText } from "./formatted-text";
 import { isDeleted, type Change } from "./labels";
 import { footnoteId, sourceId } from "./markers";
@@ -114,7 +115,7 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
    * For a BTL that changed, or that may mean another source now. A source that it still cites keeps its row. The others get new rows, and
    * the old rows without a source stay below if they have anything in them.
    */
-  const replace = (recorded: RecordedSource[], old: OldSource[], { btl, formats, links }: Footnote, { sources: now, removed, meant }: SourceMatches, needsNewSignOffs: boolean[], isCombined = false): EntrySource[] => {
+  const replace = (recorded: RecordedSource[], old: OldSource[], { links }: Footnote, { sources: now, removed, meant }: SourceMatches, needsNewSignOffs: boolean[], annotationTargets: SourceMatches["sources"], isCombined = false): EntrySource[] => {
     // Work that nobody has started is also for the new rows, if everyone who has it has it for the whole footnote. Finished work from an
     // earlier round stays with the source that it was for.
     const shared = JOBS.filter((job) => {
@@ -124,28 +125,12 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
       return old.slice(1).every(({ signOffs }) => JSON.stringify(lastAsked(signOffs, job)) === key) && !isWorkedOn(old[0]!.signOffs, job);
     });
     const signOffs = JOBS.flatMap((job) => (shared.includes(job) ? lastAsked(old[0]!.signOffs, job) : toSignOff(round, job, [])));
-    // Only the first row shows the whole BTL. A mark on words that are gone goes with the part they were in.
-    // For combined footnotes, scope each old footnote's BTL marks strictly to its own sources and offsets
-    // so a mark from one footnote never jumps onto another footnote's citation.
-    const marks = isCombined ? [] : old.flatMap(({ content }) => content.marks.filter(({ field }) => field === "BTL"));
-    const fits = (mark: Mark) => addMarks({ text: btl, formats: formats.btl }, [mark]).formats !== formats.btl;
-    const gone = marks.filter((mark) => !fits(mark));
-    const parts = old.map(({ source }) => source.text);
-    const marksOf = (i: number) => {
-      const own = old[i]!.content.marks;
-      if (!isCombined) return [...own.filter(({ field }) => field !== "BTL"), ...marksInPart(gone, parts, i)];
-      const groupId = old[i]!.groupId;
-      const groupIndices = old.flatMap((one, idx) => (one.groupId === groupId ? [idx] : []));
-      const localIdx = groupIndices.indexOf(i);
-      const groupParts = groupIndices.map((idx) => old[idx]!.source.text);
-      const groupMarks = groupIndices.flatMap((idx) => old[idx]!.content.marks.filter(({ field }) => field === "BTL"));
-      return [...own.filter(({ field }) => field !== "BTL"), ...marksInPart(groupMarks, groupParts, localIdx)];
-    };
-
+    const { contents, placedMarks, placedComments } = btlAnnotations(old, annotationTargets, record.round);
+    old = old.map((one, i) => ({ ...one, content: contents[i]! }));
     const isKept = new Set(now.flatMap(({ previous }) => previous ?? []));
     // The new text is the place for a comment on the ATL, full sentence or BTL from a row that has no source now.
     const isOnText = ({ on }: CommentPlace) => on !== undefined && on.field !== "BTL part" && on.field !== "Meant" && on.field !== "From";
-    const movedComments = now.length > 0 ? old.flatMap(({ content }, i) => (isKept.has(i) ? [] : content.comments.filter(isOnText))) : [];
+    const movedComments = placedComments.concat(now.length > 0 ? old.flatMap(({ content }, i) => (isKept.has(i) ? [] : content.comments.filter(isOnText))) : []);
     const toPlace = old
       .flatMap(({ source: { id, text, formats }, signOffs, content, added, fromNumber, localIndex, localCount }, i): (EntrySource & { content: RowContent })[] => {
         if (isKept.has(i)) return [];
@@ -159,7 +144,7 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
           ...(removed.has(i) && { isRemoved: true as const }),
           ...(meant.has(i) && { meant: meant.get(i)! }),
           signOffs: signOffs.filter((one) => !shared.includes(one.job) || !lastAsked(signOffs, one.job).includes(one)),
-          content: { ...content, comments: now.length > 0 ? content.comments.filter((one) => !isOnText(one)) : content.comments, marks: marksOf(i), mustCheckProof: false },
+          content: { ...content, comments: now.length > 0 ? content.comments.filter((one) => !isOnText(one)) : content.comments, mustCheckProof: false },
           added: carryRows(added, false).map((row) => ({ ...row, content: { ...row.content, mustCheckProof: false } })),
         }];
       })
@@ -171,11 +156,11 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
     const isAnyToPlace = [...toPlace, ...earlier].some(hasToBePlaced);
     const prompt = isAnyToPlace && !links?.atl.length ? EDITED_PROOF : (pointer ?? NO_PROOF);
     const rows = now.map(({ previous, isEdited, text, formats }, i): EntrySource => {
-      const wholeMarks = i === 0 ? marks.filter(fits) : [];
+      const annotations = placedMarks[i]!;
       if (previous === undefined) {
         const id = newIds.source();
         const own = i === 0 ? movedComments.map((one) => ({ ...one, on: { ...one.on!, sourceId: id } })) : [];
-        return { text, formats, id, signOffs, content: { ...NO_CONTENT, prompt, marks: wholeMarks, comments: own } };
+        return { text, formats, id, signOffs, content: { ...NO_CONTENT, prompt, marks: annotations, comments: own } };
       }
       const { source, signOffs: own, content, added, fromNumber } = old[previous]!;
       // People can split a citation over rows. Only the rows whose own words changed have proof to check.
@@ -198,7 +183,7 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
         content: {
           ...withNewPart(content),
           comments: i === 0 ? [...content.comments, ...movedComments.map((one) => ({ ...one, on: { ...one.on!, sourceId: source.id } }))] : content.comments,
-          marks: [...marksOf(previous).flatMap((mark) => (mark.field === "BTL part" ? keepMark(mark, source.text, text) : [mark])), ...wholeMarks],
+          marks: [...content.marks.flatMap((mark) => (mark.field === "BTL part" ? keepMark(mark, source.text, text) : [mark])), ...annotations],
           prompt: content.prompt === EDITED_PROOF && !isAnyToPlace ? NO_PROOF : content.prompt,
           mustCheckProof: mustCheck(content, [content, ...added.filter((row) => !isPart(row)).map((row) => row.content)]) || stillToCheck(content, own),
         },
@@ -251,6 +236,8 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
     }
     const old = all[previous]!;
     const isAnyChanged = needsNewSignOffs.some(Boolean);
+    // An ATL change can separate earlier proof without changing the source of a BTL annotation.
+    const annotationTargets = matches?.sources.map((one) => ({ ...one }));
     // An ATL replacement affects every supporting source, including those brought
     // together from several old footnotes. Keep prior proof in the old rows.
     const from = combinedFrom ?? [previous];
@@ -269,12 +256,12 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
       const oldSources: OldSource[] = combinedFrom.flatMap((b) =>
         divided[b]!.map((one, localIndex) => ({ ...one, groupId: b, fromNumber: all[b]!.number, localIndex, localCount: divided[b]!.length })),
       );
-      const sources = replace(oldRecorded, oldSources, footnote, matches!, needsNewSignOffs, true);
+      const sources = replace(oldRecorded, oldSources, footnote, matches!, needsNewSignOffs, annotationTargets!, true);
       return { ...footnote, ...carryAroundAll(oldFootnotes, isAnyChanged), id: old.id, change, ...people, sources };
     }
     const isSame = footnote.btl === old.btl && !citesAnother && (!matches || matches.sources.every(({ previous }, k) => previous === k));
     const needByRow = new Map(divided[previous]!.map(({ rowContent }, k) => [rowContent, needsNewSignOffs[k]!]));
-    const sources = isSame ? carryAll(old.sources, divideLike(currentSources(old.sources), footnote), needByRow) : replace(old.sources, divided[previous]!, footnote, matches!, needsNewSignOffs);
+    const sources = isSame ? carryAll(old.sources, divideLike(currentSources(old.sources), footnote), needByRow) : replace(old.sources, divided[previous]!, footnote, matches!, needsNewSignOffs, annotationTargets!);
     return { ...footnote, ...carryAround(old, isAnyChanged), id: old.id, change, ...people, sources };
   });
   const deletedEarlier = earlier.filter((_, i) => !restored.has(i)).map((one) => carryDeleted(one));
@@ -328,28 +315,6 @@ function divideAgain(parts: PartOfBtl[], before: string, now: string): Map<PartO
       ? changed.words
       : now.slice(changed.start, next + added).trimEnd();
   return new Map(parts.map((part) => [part, part === changed ? { ...part, words } : { ...part, start: part.start + (part.start > changed.start ? added : 0) }]));
-}
-
-/** Moves marks on a whole BTL to one of its parts. */
-function marksInPart(marks: Mark[], parts: string[], i: number): Mark[] {
-  const from = parts.slice(0, i).join("").length;
-  const source = parts[i]!;
-  const textStarts = from + source.length - source.trimStart().length;
-  const textEnds = from + source.trimEnd().length;
-  return marks.flatMap((mark) => {
-    const { start, words, before, after, format } = mark;
-    const [first, last] = [
-      Math.max(start, mark.runContext ? textStarts : from),
-      Math.min(start + words.length, mark.runContext ? textEnds : from + source.length),
-    ];
-    if (first >= last) return [];
-    const text = words.slice(first - start, last - start);
-    const context = clipRunContext(mark, textStarts, textEnds, first, last);
-    const own = context?.after.trim() ? text : text.trimEnd();
-    if (!own) return [];
-    const runContext = clipRunContext(mark, textStarts, textEnds, first, first + own.length);
-    return [{ field: "BTL part" as const, start: first - from, words: own, before: first === start ? before : "", after: last === start + words.length ? after : "", ...(runContext && { runContext }), format }];
-  });
 }
 
 /** A source of the previous round, with what people put in its row. */
