@@ -75,6 +75,8 @@ test("keyboard round setup fits a phone, including long filenames and the review
   await page.setViewportSize({ width: 375, height: 800 });
   const fits = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
   await expect(page.getByRole("heading", { name: "Round checklist" })).toBeVisible();
+  // Give the browser time to enable file chooser interception before the key press.
+  const chooser = page.waitForEvent("filechooser");
   const first = page.getByLabel("First round");
   await first.focus();
   await page.keyboard.press("ArrowRight");
@@ -83,7 +85,7 @@ test("keyboard round setup fits a phone, including long filenames and the review
   await expect(first).toBeChecked();
   const draft = draftPicker(page);
   await draft.focus();
-  const chooser = page.waitForEvent("filechooser");
+  await expect(draft).toBeFocused();
   await page.keyboard.press("Enter");
   const name = "long".repeat(30) + ".docx";
   const buffer = readFileSync(draftFile);
