@@ -124,9 +124,10 @@ function resetBatch() {
   const cleared = [];
   if (choices.size) cleared.push("match choices");
   if (pendingAssignments.size) cleared.push("batch assignments");
-  resetNotice.textContent = cleared.length
-    ? `Your previous ${cleared.join(" and ")} were cleared when you selected a file. Review the selected files before creating the sub doc.`
-    : "";
+  // Selecting the other file as well must not remove a notice that the lead may not have seen.
+  if (cleared.length) {
+    resetNotice.textContent = `Your previous ${cleared.join(" and ")} were cleared when you selected a file. Check whether to make them again before creating the sub doc.`;
+  }
   showPairs([]);
   batchItems = [];
   knownPeople = [];
@@ -279,6 +280,7 @@ function applyBatch(clear: boolean) {
     pendingAssignments.set(item.previewKey, entry);
     updatedRows++;
   }
+  if (updatedRows) resetNotice.textContent = "";
   if (name) addKnownPerson(name);
   selectedKeys.clear();
   renderBatch();
@@ -342,6 +344,7 @@ function showPairs(found: UnsurePair[], input?: CreateSubDocInput) {
       radio.addEventListener("change", () => {
         if (choice === "unsure") choices.delete(position);
         else choices.set(position, choice);
+        resetNotice.textContent = "";
         refresh();
         show();
       });
@@ -482,6 +485,7 @@ async function create(files: { draft: File; subDoc?: File }) {
     assignmentCheck.replaceChildren(...(files.subDoc ? [] : describe({ ...result, problems: [] })));
     const name = `${files.draft.name.replace(/\.[^.]*$/, "")} - sub doc, round ${result.round}.docx`;
     download(result.subDoc, name);
+    resetNotice.textContent = "";
     show(
       `${summarize(result)} Your browser is saving it as “${name}”. If you already have a file with that name, the new one ` +
         "usually gets a number.",

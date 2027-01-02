@@ -40,6 +40,10 @@ test("required steps count file selections for the chosen round, even before val
   await expect(progress).toHaveText("1 of 2 required steps complete");
   await expect(progress).toHaveAttribute("aria-live", "polite");
   await expect(page.getByRole("radio", { name: "First round" })).toBeChecked();
+  await settings(page).click();
+  await page.getByLabel("Custom fields").fill("Topic");
+  await page.getByLabel("Custom fields").blur();
+  await expect(progress).toHaveText("1 of 2 required steps complete");
   await createButton(page).click();
   await expect(messages(page)).toHaveText("Select an article draft first.");
   await draft.setInputFiles(draftFile);
@@ -235,9 +239,18 @@ test("the lead can settle individual Unsure entries or skip them all in one clic
   await one.getByLabel("Same footnote").check();
   await expect(rows.nth(2)).toContainText("Cy Fenn");
   await draftPicker(page).drop({ files: file(draft(false)) });
-  await expect(page.getByText("Your previous match choices and batch assignments were cleared")).toBeVisible();
+  const notice = page.getByText("Your previous match choices and batch assignments were cleared");
+  await expect(notice).toBeVisible();
   await expect(batch.locator(".batch-label")).toHaveText(["Unsure", "Unsure", "Unsure"]);
   await expect(rows.nth(2)).not.toContainText("Cy Fenn");
+  // Replacing the other file too has nothing left to clear, but the lead may not have seen the notice yet.
+  await page.getByLabel("Current sub doc").setInputFiles({ ...file(first.subDoc), name: "replacement.docx" });
+  await expect(page.getByText("replacement.docx", { exact: true })).toBeVisible();
+  await expect(batch.locator(".batch-label")).toHaveText(["Unsure", "Unsure", "Unsure"]);
+  await expect(notice).toBeVisible();
+  await review.click(); // New files close the review.
+  await one.getByLabel("Same footnote").check();
+  await expect(notice).toBeHidden();
   await draftPicker(page).setInputFiles(file(draft(true)));
   await expect(review).toBeHidden();
   expect(consoleErrors).toEqual([]);

@@ -55,6 +55,7 @@ h2, #round legend { font-size: 17px; font-weight: 600; line-height: 25px; }
 }
 .step { padding: 20px 24px 20px 64px; position: relative; }
 .step::before {
+  content: "✓"; /* For browsers that don't know the silent form below. */
   content: "✓" / "";
   position: absolute;
   top: 20px;
