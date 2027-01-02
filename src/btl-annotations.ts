@@ -1,8 +1,9 @@
 import { DOMParser } from "@xmldom/xmldom";
 import { oneSpace, type CommentPlace, type RowContent } from "./entry";
 import { formattedRuns, run } from "./markup";
-import { addMarks, clipRunContext, keepMark, type Mark } from "./marks";
+import { addMarks, clipRunContext, restOfWords, type Mark } from "./marks";
 import type { MatchedSource } from "./source-matcher";
+import type { Span } from "./sentences";
 import { W } from "./word-file";
 import { findWords } from "./words";
 
@@ -51,17 +52,13 @@ export function btlAnnotations(old: Earlier[], now: MatchedSource[], round: numb
       if (target) {
         const unplaced: Mark[] = [];
         for (const mark of local) {
-          const { before, after } = mark.runContext ?? mark;
-          const at = locate(source.text, target.text, mark.start - before.length, before + mark.words + after);
-          // A space inserted inside a run separates unchanged pieces of that run.
-          if (at === undefined && oneSpace(source.text) === oneSpace(target.text)) {
-            const pieces = keepMark(mark, source.text, target.text);
-            if (pieces.length === 0) unplaced.push(mark);
-            else if (group !== undefined) content.marks.push(...pieces);
-            else placedMarks.push(...pieces.map((piece) => ({ ...piece, field: "BTL" as const, start: target.start + piece.start })));
-          } else if (at === undefined) unplaced.push(mark);
-          else if (group !== undefined) content.marks.push({ ...mark, start: at + before.length - (target.text.length - target.text.trimStart().length) });
-          else placedMarks.push({ ...mark, field: "BTL", start: target.start + at + before.length });
+          const ranges = locate(source.text, target.text, mark.start, mark.words);
+          if (!ranges.length) unplaced.push(mark);
+          for (const { start, end } of ranges) {
+            const piece = { ...mark, words: target.text.slice(start, end), located: true };
+            if (group !== undefined) content.marks.push({ ...piece, start: start - leading(target.text) });
+            else placedMarks.push({ ...piece, field: "BTL", start: target.start + start });
+          }
         }
         if (unplaced.length) {
           const original = addMarks({ text: source.text, formats: [] }, unplaced);
@@ -72,19 +69,23 @@ export function btlAnnotations(old: Earlier[], now: MatchedSource[], round: numb
         if (local.length) content.aboveSignOffs.push(note(run(`Someone marked this source in round ${round}. ${missing}`, {})));
       }
       for (const place of comments) {
-        const on = place.on!;
+        // Word often includes the space before the selected word in the previous source.
+        const original = place.on!;
+        const on = { ...original, start: original.start + leading(original.words), words: original.words.trim() };
         if (on.start < from || on.start >= end) continue;
         const start = on.start - from;
         if (on.start + on.words.length > end) {
           content.comments.push({ id: place.id, explanation: `In round ${round}, this sub doc comment was on “${on.words}” across sources in “${parts.join("")}”. ${uncertain}` });
           continue;
         }
-        const at = target && locate(source.text, target.text, start, on.words);
-        if (at !== undefined && target) {
-          placedComments.push({ ...place, on: { ...on, start: target.start + at } });
+        const ranges = target && locate(source.text, target.text, start, on.words);
+        if (target && ranges?.length) {
+          const at = ranges[0]!.start;
+          const words = target.text.slice(at, ranges.at(-1)!.end);
+          placedComments.push({ ...place, on: { ...on, words, start: target.start + at } });
         } else {
           content.comments.push({ ...place, explanation: `In round ${round}, this sub doc comment was on “${on.words}” in “${source.text.trim()}”. ${target ? uncertain : missing}`,
-            on: target ? undefined : { ...on, field: "BTL part", sourceId: source.id, start: start - (source.text.length - source.text.trimStart().length) } });
+            on: target ? undefined : { ...on, field: "BTL part", sourceId: source.id, start: start - leading(source.text) } });
         }
       }
       from = end;
@@ -93,20 +94,43 @@ export function btlAnnotations(old: Earlier[], now: MatchedSource[], round: numb
   return { contents, placedMarks, placedComments };
 }
 
-function locate(before: string, text: string, start: number, words: string) {
-  if (!words || !before.startsWith(words, start)) return;
-  if (before === text) return start;
-  // Reordering can change whitespace and the final separator without changing the passage.
-  const citation = (part: string) => part.trim().replace(/[.;]$/, "");
-  const moved = start + (text.length - text.trimStart().length) - (before.length - before.trimStart().length);
-  if (citation(before) === citation(text) && moved >= 0 && text.startsWith(words, moved)) return moved;
-  // A surviving first page is not the deleted pinpoint, even if both were 5.
-  if (findWords(before, words) !== start || findWords(before, words, start + 1) >= 0) return;
-  const at = findWords(text, words);
-  if (at < 0 || findWords(text, words, at + 1) >= 0) return;
-  // A number can change roles within one source, for example from a page to a note number.
-  const preceding = (part: string, pos: number) => part.slice(0, pos).trimEnd().split(/\s+/).at(-1);
-  if (!/\p{N}/u.test(words) || preceding(before, start) === preceding(text, at)) return at;
+const leading = (text: string) => text.length - text.trimStart().length;
+const citation = (part: string) => oneSpace(part).replace(/[.;]$/, "");
+
+/** Find an old selection only inside its matched source. An inserted space splits a highlight. */
+function locate(before: string, text: string, start: number, words: string): Span[] {
+  if (!words || start < 0 || !before.startsWith(words, start)) return [];
+  const end = start + words.length;
+  if (before === text) return [{ start, end }];
+  if (citation(before) === citation(text)) {
+    // Corresponding words have the same ordinal, even in "Lamps and Lamps".
+    const tokens = (part: string) => Array.from(part.matchAll(/\S+\s*/g));
+    const now = tokens(text);
+    const spans: Span[] = [];
+    for (const [i, token] of tokens(before).entries()) {
+      const first = Math.max(start, token.index);
+      const last = Math.min(end, token.index + token[0].length);
+      if (first >= last) continue;
+      const next = now[i];
+      if (!next) return [];
+      const at = next.index + first - token.index;
+      if (!next[0].startsWith(before.slice(first, last), first - token.index)) return [];
+      const prior = spans.at(-1);
+      if (prior?.end === at) prior.end += last - first;
+      else spans.push({ start: at, end: at + last - first });
+    }
+    return spans;
+  }
+
+  // A pinpoint can reappear verbatim in a new parenthetical. Require the same text
+  // up to it as well as a unique occurrence of the complete word in both versions.
+  const boundary = restOfWords(before, start, end);
+  const whole = boundary.before + words + boundary.after;
+  const was = start - boundary.before.length;
+  if (findWords(before, whole) !== was || findWords(before, whole, was + 1) >= 0) return [];
+  const at = findWords(text, whole);
+  if (at < 0 || findWords(text, whole, at + 1) >= 0 || oneSpace(before.slice(0, was)) !== oneSpace(text.slice(0, at))) return [];
+  return [{ start: at + boundary.before.length, end: at + boundary.before.length + words.length }];
 }
 
 /** Moves marks on a whole BTL to one of its parts. */
@@ -118,16 +142,13 @@ function marksInPart(marks: Mark[], parts: string[], i: number): Mark[] {
   return marks.flatMap((mark) => {
     const { start, words, before, after, format } = mark;
     const [first, last] = [
-      Math.max(start, mark.runContext ? textStarts : from),
-      Math.min(start + words.length, mark.runContext ? textEnds : from + source.length),
+      Math.max(start, textStarts),
+      Math.min(start + words.length, textEnds),
     ];
     if (first >= last) return [];
     const text = words.slice(first - start, last - start);
-    const context = clipRunContext(mark, textStarts, textEnds, first, last);
-    const own = context?.after.trim() ? text : text.trimEnd();
-    if (!own) return [];
-    const runContext = clipRunContext(mark, textStarts, textEnds, first, first + own.length);
-    return [{ field: "BTL part" as const, start: first - from, words: own, before: first === start ? before : "", after: last === start + words.length ? after : "", ...(runContext && { runContext }), format }];
+    const runContext = clipRunContext(mark, textStarts, textEnds, first, last);
+    return [{ field: "BTL part" as const, start: first - from, words: text, before: first === start ? before : "", after: last === start + words.length ? after : "", ...(runContext && { runContext }), format }];
   });
 }
 

@@ -9,6 +9,8 @@ import { findWords, isInWord } from "./words";
 /** Formatting that people put on words from the draft, such as a highlight on the ones to check. */
 export interface Mark {
   /** The kind of field they are in. */
+  /** Already located within the matched source. Never search other sources for it. */
+  located?: boolean;
   field: ToolField["key"];
   /** Where the words start in the field's text. */
   start: number;
@@ -88,7 +90,7 @@ export function readMarks(paragraph: Element, { field, content }: Pick<ToolLine,
   return marks;
 }
 
-function restOfWords(text: string, from: number, to: number): Pick<Mark, "before" | "after"> {
+export function restOfWords(text: string, from: number, to: number): Pick<Mark, "before" | "after"> {
   let [start, end] = [from, to];
   while (isInWord(text, start)) start--;
   while (isInWord(text, end)) end++;
@@ -106,6 +108,10 @@ export function addMarks(content: FormattedText, marks: Mark[]): FormattedText {
   let { formats } = content;
   for (const mark of marks) {
     const { start, words, format } = mark;
+    if (mark.located) {
+      if (content.text.startsWith(words, start)) formats = overlay(formats, { start, end: start + words.length, format });
+      continue;
+    }
     const { before, after } = mark.runContext ?? mark;
     const whole = before + words + after;
     const wasAt = start - before.length;

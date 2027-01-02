@@ -5,7 +5,8 @@ import { readSubDoc } from "../src/sub-doc-reader";
 import { buildDraft, fn, p, t } from "./fixtures/draft";
 import { CommentedFile } from "./support/comment-in-word";
 import { readShownComments } from "./support/read-comments";
-import { editEntries } from "./support/edit-word";
+import { linkedDraft } from "./fixtures/linked-draft";
+import { editEntries, editPart } from "./support/edit-word";
 import { NOBODY, readBack, readIndexTable, type SeenSource } from "./support/read-back";
 import { findDamage, readPictures, readWords } from "./support/sourcing";
 
@@ -440,13 +441,13 @@ test("the sourcing of a full citation doesn't follow it to a new sentence of the
 test.describe("BTL annotations", () => {
   const original = "Lamp Act § 5; Wick Act § 5.";
   const draft = (btl: string) => "Lights glow. | " + btl;
-  const annotated = (prefix = "Lamp Act § ", suffix = "; Wick Act § 5.") => {
-    const original = prefix + "5" + suffix;
-    const file = editRow(editRow(round1(draft(original)), 0, type("Notes", "Lamp only")), 1, type("Notes", "Wick only"));
+  const annotated = (prefix = "Lamp Act § ", suffix = "; Wick Act § 5.", selected = "5", input?: Uint8Array) => {
+    const original = prefix + selected + suffix;
+    const file = editRow(editRow(input ?? round1(draft(original)), 0, type("Notes", "Lamp only")), 1, type("Notes", "Wick only"));
     const marked = editEntries(file, (xml) => xml.replace(t(original),
-      t(prefix) + t("5").replace("<w:r>", '<w:r><w:rPr><w:highlight w:val="yellow"/></w:rPr>') + t(suffix)));
+      t(prefix) + t(selected).replace("<w:r>", '<w:r><w:rPr><w:highlight w:val="yellow"/></w:rPr>') + t(suffix)));
     const open = new CommentedFile(marked);
-    const run = Array.from(open.find("p", prefix, "FN 1 ATL").getElementsByTagNameNS("*", "r")).find((r) => r.getElementsByTagNameNS("*", "highlight").length)!;
+    const run = Array.from(open.find("p", original, "FN 1 ATL").getElementsByTagNameNS("*", "r")).find((r) => r.getElementsByTagNameNS("*", "highlight").length)!;
     return open.sayOn(run, { text: "Check Lamp" }).save();
   };
   const rows = (file: Uint8Array) => sourcesOf(file, "FN 1", { showFormatting: true }).map(({ fields }) => fields);
@@ -544,5 +545,40 @@ test.describe("BTL annotations", () => {
     expect(fields).toHaveLength(2);
     expect(fields[0]!["BTL part 1 of 2"]![1]).toContain("Lamp Act § 5{highlight=yellow:.}");
     expect(fields[0]!["BTL part 1 of 2"]![1]).toContain("couldn't locate");
+  });
+
+  test("a page repeated in an unrelated explanation stays with the old pinpoint", () => {
+    const first = annotated("Jane Doe, Lamps, 23 Inv. L. Rev. 4, ", " (1801); Wick Act § 5.");
+    const btl = "Jane Doe, Lamps, 23 Inv. L. Rev. 4, 6 (1801) (discussing pages 4, 5 of a ledger); Wick Act § 5.";
+    const { subDoc } = next(first, draft(btl));
+    expect(rows(subDoc)[0]!.BTL).toEqual([btl]);
+    expect(rows(subDoc)[0]!["BTL part 1 of 2"]![1]).toContain("4, {highlight=yellow:5} (1801);");
+    expect(readShownComments(subDoc)).toMatchObject([{ field: "ATL" }, { replyTo: "Check Lamp", text: [expect.stringContaining("couldn't locate")] }]);
+  });
+
+  for (const [kind, prefix, selected, suffix, before, after] of [
+    ["repeated number", "Jane Doe, Lamps, 23 Inv. L. Rev. 5," + " ".repeat(22), "5", " (1801); Wick Act § 5.", "Jane Doe, Lamps, 23 Inv. L. Rev. 5, ", " (1801); Wick Act § 5."],
+    ["repeated word", "Jane Doe, Lamps and ", "Lamps", ", 23 Inv. L. Rev. 4, 5 (1801); Wick Act § 5.", "Jane Doe, Lamps and  ", ", 23 Inv. L. Rev. 4, 5 (1801); Wick Act § 5."],
+    ["partial word", "Jane Doe, L", "am", "ps, 23 Inv. L. Rev. 4, 5 (1801); Wick Act § 5.", "Jane Doe, L", "ps, 23 Inv. L. Rev. 4, 6 (1801); Wick Act § 5."],
+    ["selected trailing space", "Lamp ", "Act ", "§ 5; Wick Act § 5.", "Wick Act § 5; Lamp ", "§ 5."],
+    ["leading separator space", "Lamp Act § 5;", " Wick", " Act § 5.", "", " Act § 5; Lamp Act § 5."],
+  ] as const) test(kind + " follows the original passage", () => {
+    const first = annotated(prefix, suffix, selected);
+    const { subDoc } = next(first, draft(before + selected.trimStart() + after));
+    // The comment ends before a selected trailing space, so Word has two highlighted runs.
+    const marked = selected.endsWith(" ") ? "{highlight=yellow:Act}{highlight=yellow: }" : "{highlight=yellow:" + selected.trim() + "}";
+    expect(rows(subDoc)[0]!.BTL).toEqual([before + marked + after]);
+    expect(readShownComments(subDoc)).toMatchObject([{ field: "BTL", on: selected.trim(), text: ["Check Lamp"] }]);
+    const paragraph = new CommentedFile(subDoc).find("p", before + selected.trimStart() + after, "FN 1 ATL");
+    expect(paragraph.toString().split("<w:commentRangeStart")[0]!.replace(/<[^>]+>/g, "")).toBe("BTL  " + before);
+  });
+
+  test("separating old proof after an ATL link edit keeps the unchanged BTL annotations", () => {
+    const linked = (url: string) => editPart(linkedDraft(url, ["", ""]), "word/footnotes.xml", (xml) => xml.replace(/Lamp Act(?![^]*Lamp Act)/, "Wick Act"));
+    const first = annotated(undefined, undefined, undefined, createSubDoc({ draft: linked("https://example.org/A") }).subDoc);
+    const { subDoc } = createSubDoc({ draft: linked("https://example.org/B"), previousSubDoc: first });
+    expect(rows(subDoc)[0]!.BTL).toEqual(["Lamp Act § {highlight=yellow:5}; Wick Act § 5."]);
+    expect(readShownComments(subDoc)).toMatchObject([{ field: "BTL", on: "5", text: ["Check Lamp"] }]);
+    expect(readWords(subDoc).join(" ")).not.toContain("couldn't match");
   });
 });
