@@ -1,7 +1,7 @@
 import { DOMParser } from "@xmldom/xmldom";
-import type { CommentPlace, RowContent } from "./entry";
+import { oneSpace, type CommentPlace, type RowContent } from "./entry";
 import { formattedRuns, run } from "./markup";
-import { addMarks, clipRunContext, type Mark } from "./marks";
+import { addMarks, clipRunContext, keepMark, type Mark } from "./marks";
 import type { MatchedSource } from "./source-matcher";
 import { W } from "./word-file";
 import { findWords } from "./words";
@@ -53,7 +53,13 @@ export function btlAnnotations(old: Earlier[], now: MatchedSource[], round: numb
         for (const mark of local) {
           const { before, after } = mark.runContext ?? mark;
           const at = locate(source.text, target.text, mark.start - before.length, before + mark.words + after);
-          if (at === undefined) unplaced.push(mark);
+          // A space inserted inside a run separates unchanged pieces of that run.
+          if (at === undefined && oneSpace(source.text) === oneSpace(target.text)) {
+            const pieces = keepMark(mark, source.text, target.text);
+            if (pieces.length === 0) unplaced.push(mark);
+            else if (group !== undefined) content.marks.push(...pieces);
+            else placedMarks.push(...pieces.map((piece) => ({ ...piece, field: "BTL" as const, start: target.start + piece.start })));
+          } else if (at === undefined) unplaced.push(mark);
           else if (group !== undefined) content.marks.push({ ...mark, start: at + before.length - (target.text.length - target.text.trimStart().length) });
           else placedMarks.push({ ...mark, field: "BTL", start: target.start + at + before.length });
         }
