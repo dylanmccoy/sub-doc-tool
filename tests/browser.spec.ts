@@ -248,6 +248,11 @@ test("the lead can settle individual Unsure entries or skip them all in one clic
   await expect(page.getByText("replacement.docx", { exact: true })).toBeVisible();
   await expect(batch.locator(".batch-label")).toHaveText(["Unsure", "Unsure", "Unsure"]);
   await expect(notice).toBeVisible();
+  // A first round sub doc uses none of the cleared work, so the notice is still needed afterwards.
+  await page.getByLabel("First round").check();
+  await getEntries("Create sub doc");
+  await page.getByLabel("Next round").check();
+  await expect(notice).toBeVisible();
   await review.click(); // New files close the review.
   await one.getByLabel("Same footnote").check();
   await expect(notice).toBeHidden();

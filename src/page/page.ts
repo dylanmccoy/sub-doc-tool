@@ -485,7 +485,7 @@ async function create(files: { draft: File; subDoc?: File }) {
     assignmentCheck.replaceChildren(...(files.subDoc ? [] : describe({ ...result, problems: [] })));
     const name = `${files.draft.name.replace(/\.[^.]*$/, "")} - sub doc, round ${result.round}.docx`;
     download(result.subDoc, name);
-    resetNotice.textContent = "";
+    if (files.subDoc) resetNotice.textContent = "";
     show(
       `${summarize(result)} Your browser is saving it as “${name}”. If you already have a file with that name, the new one ` +
         "usually gets a number.",
