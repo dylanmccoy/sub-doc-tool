@@ -14,6 +14,7 @@ const current = document.querySelector<HTMLElement>("#current")!;
 const fileHeading = document.querySelector("#file-heading")!;
 const draftLabel = document.querySelector("#draft-label")!;
 const dropError = document.querySelector("#drop-error")!;
+const resetNotice = document.querySelector("#reset-notice")!;
 const firstRoundOnly = document.querySelector<HTMLElement>("#first-round-only")!;
 const nextRoundOnly = document.querySelector<HTMLElement>("#next-round-only")!;
 const fullSentence = document.querySelector<HTMLInputElement>("#full-sentence")!;
@@ -120,6 +121,12 @@ function batchAssignmentList(): BatchAssignment[] {
 }
 
 function resetBatch() {
+  const cleared = [];
+  if (choices.size) cleared.push("match choices");
+  if (pendingAssignments.size) cleared.push("batch assignments");
+  resetNotice.textContent = cleared.length
+    ? `Your previous ${cleared.join(" and ")} were cleared when you selected a file. Review the selected files before creating the sub doc.`
+    : "";
   showPairs([]);
   batchItems = [];
   knownPeople = [];

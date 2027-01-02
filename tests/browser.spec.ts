@@ -57,10 +57,13 @@ test("required steps count file selections for the chosen round, even before val
 
 test("choose a file, replace it by dropping a Word draft, and download offline", async ({ page }) => {
   const chooser = page.waitForEvent("filechooser");
-  await page.getByText("Choose file", { exact: true }).filter({ visible: true }).click();
+  const draft = draftPicker(page);
+  await expect(draft).toHaveAccessibleName("Word draft Choose file");
+  expect((await draft.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await draft.click();
   await (await chooser).setFiles("tests/fixtures/known-answer/round-1.docx");
   await expect(page.getByText("round-1.docx", { exact: true })).toBeVisible();
-  await page.getByText("Word draft", { exact: true }).drop({
+  await draft.drop({
     files: { name: "replacement.docm", mimeType: "", buffer: readFileSync(draftFile) },
   });
   await expect(page.getByText("replacement.docm", { exact: true })).toBeVisible();
@@ -97,7 +100,7 @@ test("keyboard round setup fits a phone, including long filenames and the review
   await fits();
   await page.getByLabel("Next round").check();
   const subDoc = createSubDoc({ draft: buffer }).subDoc;
-  await page.getByText("Current sub doc", { exact: true }).drop({
+  await page.getByLabel("Current sub doc").drop({
     files: { name: "current.docx", mimeType: "", buffer: Buffer.from(subDoc) },
   });
   await expect(page.getByRole("table")).toBeVisible();
@@ -200,7 +203,7 @@ test("the lead can settle individual Unsure entries or skip them all in one clic
   await expect(batch).toContainText("Review the assignments");
   // A rejected drop on either target must leave the files and pending review intact.
   for (const target of ["Current sub doc", "New article draft"]) {
-    await page.getByText(target, { exact: true }).drop({
+    await page.getByLabel(target).drop({
       files: { name: "notes.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.7 made up") },
     });
     await expect(page.getByRole("alert")).toContainText("Drop a .docx or .docm file");
@@ -229,6 +232,12 @@ test("the lead can settle individual Unsure entries or skip them all in one clic
   expect(skipped[2]!.sources[0]!.signOffs[0]!.who).toBe("Cy Fenn");
   await expect(batch.locator(".batch-label")).toHaveText(["Unsure", "Unsure", "Unsure"]);
   await expect(messages(page)).toContainText("Check that both files are for the same article.");
+  await one.getByLabel("Same footnote").check();
+  await expect(rows.nth(2)).toContainText("Cy Fenn");
+  await draftPicker(page).drop({ files: file(draft(false)) });
+  await expect(page.getByText("Your previous match choices and batch assignments were cleared")).toBeVisible();
+  await expect(batch.locator(".batch-label")).toHaveText(["Unsure", "Unsure", "Unsure"]);
+  await expect(rows.nth(2)).not.toContainText("Cy Fenn");
   await draftPicker(page).setInputFiles(file(draft(true)));
   await expect(review).toBeHidden();
   expect(consoleErrors).toEqual([]);
