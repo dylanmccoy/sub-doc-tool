@@ -6,9 +6,15 @@ import { LeadError } from "../lead-error";
 import { tidyName } from "../typed-text";
 
 const form = document.querySelector("form")!;
+const progress = document.querySelector<HTMLElement>("#progress")!;
 const input = document.querySelector<HTMLInputElement>("#draft")!;
 const isNextRound = document.querySelector<HTMLInputElement>("#next-round")!;
 const subDocInput = document.querySelector<HTMLInputElement>("#sub-doc")!;
+const current = document.querySelector<HTMLElement>("#current")!;
+const fileHeading = document.querySelector("#file-heading")!;
+const draftLabel = document.querySelector("#draft-label")!;
+const dropError = document.querySelector("#drop-error")!;
+const resetNotice = document.querySelector("#reset-notice")!;
 const firstRoundOnly = document.querySelector<HTMLElement>("#first-round-only")!;
 const nextRoundOnly = document.querySelector<HTMLElement>("#next-round-only")!;
 const fullSentence = document.querySelector<HTMLInputElement>("#full-sentence")!;
@@ -115,6 +121,13 @@ function batchAssignmentList(): BatchAssignment[] {
 }
 
 function resetBatch() {
+  const cleared = [];
+  if (choices.size) cleared.push("match choices");
+  if (pendingAssignments.size) cleared.push("batch assignments");
+  // Selecting the other file as well must not remove a notice that the lead may not have seen.
+  if (cleared.length) {
+    resetNotice.textContent = `Your previous ${cleared.join(" and ")} were cleared when you selected a file. Check whether to make them again before creating the sub doc.`;
+  }
   showPairs([]);
   batchItems = [];
   knownPeople = [];
@@ -267,6 +280,7 @@ function applyBatch(clear: boolean) {
     pendingAssignments.set(item.previewKey, entry);
     updatedRows++;
   }
+  if (updatedRows) resetNotice.textContent = "";
   if (name) addKnownPerson(name);
   selectedKeys.clear();
   renderBatch();
@@ -330,6 +344,7 @@ function showPairs(found: UnsurePair[], input?: CreateSubDocInput) {
       radio.addEventListener("change", () => {
         if (choice === "unsure") choices.delete(position);
         else choices.set(position, choice);
+        resetNotice.textContent = "";
         refresh();
         show();
       });
@@ -470,6 +485,7 @@ async function create(files: { draft: File; subDoc?: File }) {
     assignmentCheck.replaceChildren(...(files.subDoc ? [] : describe({ ...result, problems: [] })));
     const name = `${files.draft.name.replace(/\.[^.]*$/, "")} - sub doc, round ${result.round}.docx`;
     download(result.subDoc, name);
+    if (files.subDoc) resetNotice.textContent = "";
     show(
       `${summarize(result)} Your browser is saving it as “${name}”. If you already have a file with that name, the new one ` +
         "usually gets a number.",
@@ -498,9 +514,40 @@ function setDisabled(disabled: boolean) {
   for (const control of form.elements) (control as HTMLInputElement).disabled = disabled;
 }
 
+for (const picker of [input, subDocInput]) {
+  const target = picker.closest("label")!;
+  const filename = target.querySelector(".filename")!;
+  const choose = target.querySelector(".choose")!;
+  picker.addEventListener("change", () => {
+    const file = picker.files?.[0];
+    filename.textContent = file ? file.name : "Drop a .docx or .docm here";
+    choose.textContent = file ? "Replace file" : "Choose file";
+  });
+  target.addEventListener("dragover", (event) => event.preventDefault());
+  target.addEventListener("drop", (event) => {
+    event.preventDefault();
+    const files = event.dataTransfer?.files;
+    if (picker.disabled || !files?.length) return;
+    if (files.length !== 1 || !/\.doc[xm]$/i.test(files[0]!.name)) {
+      dropError.textContent = "Drop a .docx or .docm file, one at a time. Your selection hasn't changed.";
+      return;
+    }
+    picker.files = files;
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
 function showRound() {
+  dropError.textContent = "";
   firstRoundOnly.hidden = isNextRound.checked;
   nextRoundOnly.hidden = !isNextRound.checked;
+  current.hidden = !isNextRound.checked;
+  fileHeading.textContent = isNextRound.checked ? "Add the current sub doc and new draft" : "Add the article draft";
+  draftLabel.textContent = isNextRound.checked ? "New article draft" : "Word draft";
+  const complete = "draft" in selectedFiles();
+  const text = `${complete ? 2 : 1} of 2 required steps complete`;
+  if (progress.textContent !== text) progress.textContent = text;
+  form.classList.toggle("files-selected", complete);
 }
 
 batchApply.addEventListener("click", () => applyBatch(false));

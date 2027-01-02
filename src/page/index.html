@@ -8,30 +8,65 @@
 <style>{{css}}</style>
 </head>
 <body>
+<header>
+<strong><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5Q10 3 8 3H3v16h5q2 0 4 2 2-2 4-2h5V3h-5q-2 0-4 2v16M6 8h3m6 0h3M6 12h3m6 0h3"/></svg>Sub doc tool</strong>
+<span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg>Files stay on this device</span>
+</header>
 <main>
-<h1>Sub doc tool</h1>
-<p>Makes a Word sub doc from an article draft, with one entry for each numbered footnote. The draft stays on this computer and is never changed.</p>
+<h1>Round checklist</h1>
+<p>Turn a Word draft into a sub doc with one entry per numbered footnote.</p>
 <noscript><p>This page needs JavaScript. Open it in a current version of Chrome, Edge, Firefox or Safari.</p></noscript>
 <form autocomplete="off">
-<fieldset>
-<legend>Which round is this?</legend>
-<label class="option"><input id="first-round" type="radio" name="round" checked> Round 1, from the first draft</label>
-<label class="option"><input id="next-round" type="radio" name="round"> The next round, from the current sub doc and a new draft</label>
+<div id="progress" aria-live="polite" aria-atomic="true"></div>
+<fieldset class="card step" id="round">
+<legend>Select a round</legend>
+<div class="rounds">
+<label><input id="first-round" type="radio" name="round" checked>
+<span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 2h9l5 5v15H5zM14 2v6h5m-10 6h6m-3-3v6"/></svg>First round</span></label>
+<label><input id="next-round" type="radio" name="round">
+<span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8"/></svg>Next round</span></label>
+</div>
 </fieldset>
-<div id="next-round-only" hidden>
+<section id="files" class="card step">
+<h2 id="file-heading">Add the article draft</h2>
+<div id="current" hidden>
 <p><strong>The next round isn't ready for real use yet.</strong> It carries over the sourcing and the sub doc comments. You can review unclear matches here or leave them marked Unsure for the people checking them in Word.</p>
 <p><strong>Before you start, ask everyone to stop editing the current sub doc.</strong> Anything they change after you select it won't be in the new one.</p>
-<label for="sub-doc">Current sub doc (.docx)</label>
-<input id="sub-doc" type="file" accept=".docx,.docm">
-<p>It is never changed. The new sub doc takes its people, custom fields and settings from it.</p>
-<details id="unsure" hidden>
+<p>The new sub doc takes its people, custom fields and settings from the current sub doc.</p>
+<label class="target">
+<input id="sub-doc" type="file" accept=".docx,.docm" aria-labelledby="sub-doc-label sub-doc-action">
+<svg aria-hidden="true" viewBox="0 0 40 36"><use href="#upload"/></svg>
+<strong id="sub-doc-label">Current sub doc</strong>
+<span class="filename">Drop a .docx or .docm here</span>
+<span id="sub-doc-action" class="choose">Choose file</span>
+</label>
+</div>
+<label class="target">
+<input id="draft" type="file" accept=".docx,.docm" aria-labelledby="draft-label draft-action">
+<svg aria-hidden="true" viewBox="0 0 40 36">
+<g id="upload" stroke-width="1">
+<path fill="#d9ebe2" d="M14 6 3 9l5 21 10-2z"/>
+<path fill="white" d="M13 3h13l7 7v21H13a2 2 0 0 1-2-2V5q0-2 2-2zM26 3v7h7M16 14h12m-12 3h12m-12 3h6"/>
+<circle cx="31" cy="26" r="7" fill="currentColor"/>
+<path stroke="white" d="M31 30v-8l-3 3m3-3 3 3"/>
+</g>
+</svg>
+<strong id="draft-label">Word draft</strong>
+<span class="filename">Drop a .docx or .docm here</span>
+<span id="draft-action" class="choose">Choose file</span>
+</label>
+<p id="drop-error" role="alert"></p>
+</section>
+<div id="next-round-only" hidden>
+<p id="reset-notice" aria-live="polite"></p>
+<details class="card" id="unsure" hidden>
 <summary></summary>
 <p>Same footnote keeps the earlier work with this entry. New footnote puts the old entry under Deleted footnotes. Leave Unsure keeps the old work here for someone to check in Word.</p>
 <p>Review matches before assigning CC and QC. Changing a match or skipping all can clear assignments on affected rows.</p>
 <button type="button" id="skip">Skip all and create</button>
 <div id="pairs"></div>
 </details>
-<section id="batch-assignments" hidden aria-labelledby="batch-heading">
+<section class="card" id="batch-assignments" hidden aria-labelledby="batch-heading">
 <h2 id="batch-heading">Assign CC and QC</h2>
 <p id="batch-summary"></p>
 <div id="batch-body">
@@ -56,7 +91,7 @@
 <button id="batch-select-none" type="button">Select none</button>
 </div>
 <p id="batch-message" aria-live="polite"></p>
-<div class="batch-table-wrap">
+<div class="batch-table-wrap" tabindex="0" role="region" aria-label="Sign-offs to assign">
 <table id="batch-table">
 <thead>
 <tr>
@@ -74,10 +109,11 @@
 </div>
 </section>
 </div>
-<label for="draft">Article draft (.docx)</label>
-<input id="draft" type="file" accept=".docx,.docm">
-<div id="first-round-only">
-<p>Everything below is optional. Give each person a separate line, with footnote numbers and ranges such as 1-40, 75. Footnotes with nobody, or more than one person, are listed under the Create button.</p>
+<div id="first-round-only" class="card">
+<details>
+<summary><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2a7 5 0 0 1 14 0v2M16 3a4 4 0 0 1 0 8m2 3q4 1 4 7"/></svg><span>Assignments</span><small>Optional</small></summary>
+<div class="options">
+<p>Give each person a separate line, with footnote numbers and ranges such as 1-40, 75. Check for gaps and overlaps below the Create button.</p>
 <fieldset id="cc">
 <legend>Cite check (CC)</legend>
 <div class="lines"></div>
@@ -88,12 +124,19 @@
 <div class="lines"></div>
 <button type="button">Add a person for QC</button>
 </fieldset>
+</div>
+</details>
+<details>
+<summary><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 7h5m4 0h11M7 4h4v6H7zM2 17h11m4 0h5m-9-3h4v6h-4z"/></svg><span>Document settings</span><small>Optional</small></summary>
+<div class="options">
 <label for="custom-fields">Custom fields, one per line</label>
 <textarea id="custom-fields" rows="3" aria-describedby="custom-fields-hint"></textarea>
 <p id="custom-fields-hint">Each one is added to every entry, blank and in this order.</p>
 <label class="option"><input id="full-sentence" type="checkbox" checked> Show the full sentence when the ATL is only part of it</label>
 </div>
-<button type="submit">Create sub doc</button>
+</details>
+</div>
+<button type="submit"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v13m-5-5 5 5 5-5M3 15v6h18v-6"/></svg>Create sub doc</button>
 </form>
 <div id="messages" role="status"></div>
 <div id="decision" hidden>
