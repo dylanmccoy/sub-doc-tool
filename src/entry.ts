@@ -67,6 +67,8 @@ export interface RowContent {
 
 /** Where a sub doc comment was in a row. */
 export interface CommentPlace {
+  /** Why the old BTL passage cannot be shown on the new draft. */
+  explanation?: string;
   /** What the previous sub doc calls it. */
   id: string;
   /** The field from the draft that it was in, if people hadn't changed that line, and the words there that it was on. */
