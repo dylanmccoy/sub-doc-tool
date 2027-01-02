@@ -3,6 +3,7 @@ import { oneSpace, type CommentPlace, type RowContent } from "./entry";
 import { formattedRuns, run } from "./markup";
 import { addMarks, clipRunContext, restOfWords, type Mark } from "./marks";
 import type { MatchedSource } from "./source-matcher";
+import { FIRST_SIGNAL } from "./sources";
 import type { Span } from "./sentences";
 import { W } from "./word-file";
 import { findWords } from "./words";
@@ -22,7 +23,8 @@ function note(xml: string) {
 
 /** Only the first row shows the whole BTL. Its annotations belong to the sources at the original offsets. */
 export function btlAnnotations(old: Earlier[], now: MatchedSource[], round: number) {
-  const placedMarks: Mark[] = [];
+  // The new row can be separate from the old one when proof needs confirmation.
+  const placedMarks: Mark[][] = now.map(() => []);
   const placedComments: CommentPlace[] = [];
   const contents = old.map(({ content }) => ({
     ...content,
@@ -31,9 +33,9 @@ export function btlAnnotations(old: Earlier[], now: MatchedSource[], round: numb
     comments: content.comments.filter(({ on }) => on?.field !== "BTL"),
   }));
   let offset = 0;
-  const targets = new Map<number, { text: string; start: number }>();
-  for (const { text, previous } of now) {
-    if (previous !== undefined) targets.set(previous, { text, start: offset });
+  const targets = new Map<number, { text: string; start: number; row: number }>();
+  for (const [row, { text, previous }] of now.entries()) {
+    if (previous !== undefined) targets.set(previous, { text, start: offset, row });
     offset += text.length;
   }
   // Combined footnotes each had their own BTL starting at zero.
@@ -56,8 +58,8 @@ export function btlAnnotations(old: Earlier[], now: MatchedSource[], round: numb
           if (!ranges.length) unplaced.push(mark);
           for (const { start, end } of ranges) {
             const piece = { ...mark, words: target.text.slice(start, end), located: true };
-            if (group !== undefined) content.marks.push({ ...piece, start: start - leading(target.text) });
-            else placedMarks.push({ ...piece, field: "BTL", start: target.start + start });
+            if (group !== undefined) placedMarks[target.row]!.push({ ...piece, start: start - leading(target.text) });
+            else placedMarks[0]!.push({ ...piece, field: "BTL", start: target.start + start });
           }
         }
         if (unplaced.length) {
@@ -102,25 +104,17 @@ function locate(before: string, text: string, start: number, words: string): Spa
   if (!words || start < 0 || !before.startsWith(words, start)) return [];
   const end = start + words.length;
   if (before === text) return [{ start, end }];
-  if (citation(before) === citation(text)) {
-    // Corresponding words have the same ordinal, even in "Lamps and Lamps".
-    const tokens = (part: string) => Array.from(part.matchAll(/\S+\s*/g));
-    const now = tokens(text);
-    const spans: Span[] = [];
-    for (const [i, token] of tokens(before).entries()) {
-      const first = Math.max(start, token.index);
-      const last = Math.min(end, token.index + token[0].length);
-      if (first >= last) continue;
-      const next = now[i];
-      if (!next) return [];
-      const at = next.index + first - token.index;
-      if (!next[0].startsWith(before.slice(first, last), first - token.index)) return [];
-      const prior = spans.at(-1);
-      if (prior?.end === at) prior.end += last - first;
-      else spans.push({ start: at, end: at + last - first });
+  // A signal such as "See" can stay at the front when its source moves.
+  // Align the remaining citation only if the selection didn't include the signal.
+  if (citation(before) !== citation(text)) {
+    const bodyStart = (part: string) => leading(part) + (FIRST_SIGNAL.exec(part.trimStart())?.[0].length ?? 0);
+    const was = bodyStart(before);
+    const now = bodyStart(text);
+    if ((was || now) && start >= was && citation(before.slice(was)) === citation(text.slice(now))) {
+      return aligned(before.slice(was), text.slice(now), start - was, end - was)
+        .map((range) => ({ start: range.start + now, end: range.end + now }));
     }
-    return spans;
-  }
+  } else return aligned(before, text, start, end);
 
   // A pinpoint can reappear verbatim in a new parenthetical. Require the same text
   // up to it as well as a unique occurrence of the complete word in both versions.
@@ -131,6 +125,32 @@ function locate(before: string, text: string, start: number, words: string): Spa
   const at = findWords(text, whole);
   if (at < 0 || findWords(text, whole, at + 1) >= 0 || oneSpace(before.slice(0, was)) !== oneSpace(text.slice(0, at))) return [];
   return [{ start: at + boundary.before.length, end: at + boundary.before.length + words.length }];
+}
+
+/** Corresponding words have the same ordinal, even in "Lamps and Lamps".
+ * Keep the shared part of each gap. Inserted spaces were never highlighted.
+ */
+function aligned(before: string, text: string, start: number, end: number): Span[] {
+  const now = Array.from(text.matchAll(/\S+\s*/g));
+  const spans: Span[] = [];
+  for (const [i, token] of Array.from(before.matchAll(/\S+\s*/g)).entries()) {
+    const first = Math.max(start, token.index);
+    const last = Math.min(end, token.index + token[0].length);
+    if (first >= last) continue;
+    const next = now[i];
+    if (!next) return [];
+    const offset = first - token.index;
+    const old = before.slice(first, last);
+    const shared = next[0].slice(offset, last - token.index);
+    // A separator that changed from a period to a semicolon cannot inherit a mark.
+    if (old.trimEnd() !== shared.trimEnd()) return [];
+    if (!shared) continue;
+    const at = next.index + offset;
+    const prior = spans.at(-1);
+    if (prior?.end === at) prior.end += shared.length;
+    else spans.push({ start: at, end: at + shared.length });
+  }
+  return spans;
 }
 
 /** Moves marks on a whole BTL to one of its parts. */
@@ -151,4 +171,3 @@ function marksInPart(marks: Mark[], parts: string[], i: number): Mark[] {
     return [{ field: "BTL part" as const, start: first - from, words: text, before: first === start ? before : "", after: last === start + words.length ? after : "", ...(runContext && { runContext }), format }];
   });
 }
-

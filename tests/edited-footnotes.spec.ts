@@ -581,4 +581,37 @@ test.describe("BTL annotations", () => {
     expect(readShownComments(subDoc)).toMatchObject([{ field: "BTL", on: "5", text: ["Check Lamp"] }]);
     expect(readWords(subDoc).join(" ")).not.toContain("couldn't match");
   });
+
+  test("a leading signal stays first as the marked source moves to second", () => {
+    const first = annotated("See Lamp Act § ");
+    const { subDoc } = next(first, draft("See Wick Act § 5; Lamp Act § 5."));
+    expect(rows(subDoc).map((row) => row.Notes![0])).toEqual(["Wick only", "Lamp only"]);
+    expect(rows(subDoc)[0]!.BTL).toEqual(["See Wick Act § 5; Lamp Act § {highlight=yellow:5}."]);
+    expect(readShownComments(subDoc)).toMatchObject([{ field: "BTL", on: "5" }]);
+    const line = new CommentedFile(subDoc).find("p", "See Wick", "FN 1 ATL");
+    expect(line.toString().split("<w:commentRangeStart")[0]!.replace(/<[^>]+>/g, "")).toMatch(/Lamp Act § $/);
+  });
+
+  test("a selection spans a collapsed space in a matched source", () => {
+    const suffix = ", 23 Inv. L. Rev. 4, 5 (1801); Wick Act § 5.";
+    const first = annotated("Jane Doe, ", suffix, "Lamps and  Lamps");
+    const { subDoc } = next(first, draft("Jane Doe, Lamps and Lamps" + suffix));
+    // The comparison can divide a single highlight at the changed space.
+    expect(rows(subDoc)[0]!.BTL![0]!.replaceAll("}{highlight=yellow:", "")).toBe("Jane Doe, {highlight=yellow:Lamps and Lamps}" + suffix);
+    expect(readShownComments(subDoc)).toMatchObject([{ field: "BTL", on: "Lamps and Lamps" }]);
+  });
+
+  test("a combined source keeps its mark on the new text when ATL proof stays behind", () => {
+    const base = linkedDraft("https://example.org/A", [""]);
+    const body = editPart(base, "word/document.xml", (xml) => xml.replace(fn(1), fn(1) + fn(2)));
+    const two = editPart(body, "word/footnotes.xml", (xml) => xml.replace("Lamp Act § 5", "Lamp Act §  5")
+      .replace("</w:footnotes>", '<w:footnote w:id="2">' + p(t("Wick Act § 6.")) + "</w:footnote></w:footnotes>"));
+    const one = editPart(linkedDraft("https://example.org/B", [""]), "word/footnotes.xml", (xml) => xml.replace(t("."), t("; Wick Act § 6.")));
+    const first = annotated("Lamp Act §  ", ".", "5", createSubDoc({ draft: two }).subDoc);
+    const { subDoc } = createSubDoc({ draft: one, previousSubDoc: first });
+    const fields = rows(subDoc);
+    expect(fields[0]!["BTL part 1 of 2"]).toEqual(["Lamp Act § {highlight=yellow:5};"]);
+    expect(fields.slice(2).map((row) => row.Notes![0])).toContain("Lamp only");
+    expect(readShownComments(subDoc)).toMatchObject([{ field: "BTL", on: "5" }]);
+  });
 });

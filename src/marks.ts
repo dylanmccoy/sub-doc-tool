@@ -8,9 +8,9 @@ import { findWords, isInWord } from "./words";
 
 /** Formatting that people put on words from the draft, such as a highlight on the ones to check. */
 export interface Mark {
-  /** The kind of field they are in. */
   /** Already located within the matched source. Never search other sources for it. */
   located?: boolean;
+  /** The kind of field they are in. */
   field: ToolField["key"];
   /** Where the words start in the field's text. */
   start: number;

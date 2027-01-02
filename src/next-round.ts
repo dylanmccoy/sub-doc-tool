@@ -156,11 +156,11 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
     const isAnyToPlace = [...toPlace, ...earlier].some(hasToBePlaced);
     const prompt = isAnyToPlace && !links?.atl.length ? EDITED_PROOF : (pointer ?? NO_PROOF);
     const rows = now.map(({ previous, isEdited, text, formats }, i): EntrySource => {
-      const wholeMarks = i === 0 ? placedMarks : [];
+      const annotations = placedMarks[i]!;
       if (previous === undefined) {
         const id = newIds.source();
         const own = i === 0 ? movedComments.map((one) => ({ ...one, on: { ...one.on!, sourceId: id } })) : [];
-        return { text, formats, id, signOffs, content: { ...NO_CONTENT, prompt, marks: wholeMarks, comments: own } };
+        return { text, formats, id, signOffs, content: { ...NO_CONTENT, prompt, marks: annotations, comments: own } };
       }
       const { source, signOffs: own, content, added, fromNumber } = old[previous]!;
       // People can split a citation over rows. Only the rows whose own words changed have proof to check.
@@ -183,7 +183,7 @@ export function nextRound({ footnotes, otherComments }: Pick<Draft, "footnotes" 
         content: {
           ...withNewPart(content),
           comments: i === 0 ? [...content.comments, ...movedComments.map((one) => ({ ...one, on: { ...one.on!, sourceId: source.id } }))] : content.comments,
-          marks: [...content.marks.flatMap((mark) => (mark.field === "BTL part" && !mark.located ? keepMark(mark, source.text, text) : [mark])), ...wholeMarks],
+          marks: [...content.marks.flatMap((mark) => (mark.field === "BTL part" ? keepMark(mark, source.text, text) : [mark])), ...annotations],
           prompt: content.prompt === EDITED_PROOF && !isAnyToPlace ? NO_PROOF : content.prompt,
           mustCheckProof: mustCheck(content, [content, ...added.filter((row) => !isPart(row)).map((row) => row.content)]) || stillToCheck(content, own),
         },
