@@ -102,29 +102,44 @@ const citation = (part: string) => oneSpace(part).replace(/[.;]$/, "");
 /** Find an old selection only inside its matched source. An inserted space splits a highlight. */
 function locate(before: string, text: string, start: number, words: string): Span[] {
   if (!words || start < 0 || !before.startsWith(words, start)) return [];
+  const direct = withinSource(before, text, start, words);
+  if (direct.length) return direct;
+  // A signal such as "See" can stay at the front when its source moves.
+  // Never move a selection on the signal itself to the source that inherited it.
+  const bodyStart = (part: string) => leading(part) + (FIRST_SIGNAL.exec(part.trimStart())?.[0].length ?? 0);
+  const was = bodyStart(before);
+  const now = bodyStart(text);
+  if (start < was || (!was && !now)) return [];
+  return withinSource(before.slice(was), text.slice(now), start - was, words)
+    .map((range) => ({ start: range.start + now, end: range.end + now }));
+}
+
+function withinSource(before: string, text: string, start: number, words: string): Span[] {
   const end = start + words.length;
   if (before === text) return [{ start, end }];
-  // A signal such as "See" can stay at the front when its source moves.
-  // Align the remaining citation only if the selection didn't include the signal.
-  if (citation(before) !== citation(text)) {
-    const bodyStart = (part: string) => leading(part) + (FIRST_SIGNAL.exec(part.trimStart())?.[0].length ?? 0);
-    const was = bodyStart(before);
-    const now = bodyStart(text);
-    if ((was || now) && start >= was && citation(before.slice(was)) === citation(text.slice(now))) {
-      return aligned(before.slice(was), text.slice(now), start - was, end - was)
-        .map((range) => ({ start: range.start + now, end: range.end + now }));
-    }
-  } else return aligned(before, text, start, end);
+  if (citation(before) === citation(text)) return aligned(before, text, start, end);
 
   // A pinpoint can reappear verbatim in a new parenthetical. Require the same text
   // up to it as well as a unique occurrence of the complete word in both versions.
   const boundary = restOfWords(before, start, end);
   const whole = boundary.before + words + boundary.after;
-  const was = start - boundary.before.length;
-  if (findWords(before, whole) !== was || findWords(before, whole, was + 1) >= 0) return [];
-  const at = findWords(text, whole);
-  if (at < 0 || findWords(text, whole, at + 1) >= 0 || oneSpace(before.slice(0, was)) !== oneSpace(text.slice(0, at))) return [];
-  return [{ start: at + boundary.before.length, end: at + boundary.before.length + words.length }];
+  const prefix = before.slice(0, start - boundary.before.length);
+  const collapse = (part: string) => part.replace(/\s+/g, " ");
+  const original = collapse(before);
+  const current = collapse(text);
+  const passage = collapse(whole);
+  const was = collapse(prefix).length;
+  if (findWords(original, passage) !== was || findWords(original, passage, was + 1) >= 0) return [];
+  const at = findWords(current, passage);
+  if (at < 0 || findWords(current, passage, at + 1) >= 0 || oneSpace(prefix) !== oneSpace(current.slice(0, at))) return [];
+
+  // A new gap right before the passage ("§5" to "§ 5") can change the token count.
+  const raw = findWords(text, whole);
+  if (raw >= 0) {
+    const first = raw + boundary.before.length;
+    return [{ start: first, end: first + words.length }];
+  }
+  return collapse(prefix).trimStart() === current.slice(0, at).trimStart() ? aligned(before, text, start, end) : [];
 }
 
 /** Corresponding words have the same ordinal, even in "Lamps and Lamps".

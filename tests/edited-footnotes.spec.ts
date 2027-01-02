@@ -614,4 +614,15 @@ test.describe("BTL annotations", () => {
     expect(fields.slice(2).map((row) => row.Notes![0])).toContain("Lamp only");
     expect(readShownComments(subDoc)).toMatchObject([{ field: "BTL", on: "5" }]);
   });
+
+  for (const [kind, prefix, words, newPrefix, newWords, tail] of [
+    ["moving signal", "See Jane Doe, ", "Lamps", "See Wick Act § 5; Jane Doe, ", "Lamps", "."],
+    ["shrinking gap", "Jane Doe, ", "Lamps and  Lamps", "Jane Doe, ", "Lamps and Lamps", "; Wick Act § 5."],
+  ] as const) test(kind + " and a later pinpoint edit preserve a unique title", () => {
+    const first = annotated(prefix, ", 23 Inv. L. Rev. 4, 5 (1801); Wick Act § 5.", words);
+    const suffix = ", 23 Inv. L. Rev. 4, 6 (1801)" + tail;
+    const { subDoc } = next(first, draft(newPrefix + newWords + suffix));
+    expect(rows(subDoc)[0]!.BTL![0]!.replaceAll("}{highlight=yellow:", "")).toBe(newPrefix + "{highlight=yellow:" + newWords + "}" + suffix);
+    expect(readShownComments(subDoc)).toMatchObject([{ field: "BTL", on: newWords }]);
+  });
 });
