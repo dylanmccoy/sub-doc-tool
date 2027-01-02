@@ -10,6 +10,9 @@ const progress = document.querySelector<HTMLElement>("#progress")!;
 const input = document.querySelector<HTMLInputElement>("#draft")!;
 const isNextRound = document.querySelector<HTMLInputElement>("#next-round")!;
 const subDocInput = document.querySelector<HTMLInputElement>("#sub-doc")!;
+const current = document.querySelector<HTMLElement>("#current")!;
+const fileHeading = document.querySelector("#file-heading")!;
+const draftLabel = document.querySelector("#draft-label")!;
 const firstRoundOnly = document.querySelector<HTMLElement>("#first-round-only")!;
 const nextRoundOnly = document.querySelector<HTMLElement>("#next-round-only")!;
 const fullSentence = document.querySelector<HTMLInputElement>("#full-sentence")!;
@@ -499,9 +502,32 @@ function setDisabled(disabled: boolean) {
   for (const control of form.elements) (control as HTMLInputElement).disabled = disabled;
 }
 
+for (const picker of [input, subDocInput]) {
+  const target = picker.closest("label")!;
+  const filename = target.querySelector(".filename")!;
+  const choose = target.querySelector(".choose")!;
+  picker.addEventListener("change", () => {
+    const file = picker.files?.[0];
+    filename.textContent = file ? file.name : "Drop a .docx or .docm here";
+    choose.textContent = file ? "Replace file" : "Choose file";
+  });
+  target.addEventListener("dragover", (event) => event.preventDefault());
+  target.addEventListener("drop", (event) => {
+    event.preventDefault();
+    const files = event.dataTransfer?.files;
+    if (picker.disabled || !files?.length) return;
+    if (files.length !== 1) return show("Drop one file at a time. Your selection hasn't changed.");
+    picker.files = files;
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
 function showRound() {
   firstRoundOnly.hidden = isNextRound.checked;
   nextRoundOnly.hidden = !isNextRound.checked;
+  current.hidden = !isNextRound.checked;
+  fileHeading.textContent = isNextRound.checked ? "Add the current sub doc and new draft" : "Add the article draft";
+  draftLabel.textContent = isNextRound.checked ? "New article draft" : "Word draft";
   const complete = "draft" in selectedFiles();
   const text = `${complete ? 2 : 1} of 2 required steps complete`;
   if (progress.textContent !== text) progress.textContent = text;

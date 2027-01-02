@@ -32,10 +32,11 @@ test.beforeEach(async ({ page, context }) => {
 
 const createButton = (page: Page) => page.getByRole("button", { name: "Create sub doc" });
 const messages = (page: Page) => page.getByRole("status");
+const draftPicker = (page: Page) => page.getByLabel(/^(Word draft|New article draft)/i);
 
 test("required steps count file selections for the chosen round, even before validation", async ({ page }) => {
   const progress = page.getByText(/of 2 required steps complete/);
-  const draft = page.getByLabel("Article draft");
+  const draft = draftPicker(page);
   await expect(progress).toHaveText("1 of 2 required steps complete");
   await expect(progress).toHaveAttribute("aria-live", "polite");
   await expect(page.getByRole("radio", { name: "First round" })).toBeChecked();
@@ -54,10 +55,58 @@ test("required steps count file selections for the chosen round, even before val
   await expect(progress).toHaveText("1 of 2 required steps complete");
 });
 
+test("choose a file, replace it by dropping a Word draft, and download offline", async ({ page }) => {
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByText("Choose file", { exact: true }).filter({ visible: true }).click();
+  await (await chooser).setFiles("tests/fixtures/known-answer/round-1.docx");
+  await expect(page.getByText("round-1.docx", { exact: true })).toBeVisible();
+  await page.getByText("Word draft", { exact: true }).drop({
+    files: { name: "replacement.docm", mimeType: "", buffer: readFileSync(draftFile) },
+  });
+  await expect(page.getByText("replacement.docm", { exact: true })).toBeVisible();
+  await expect(page.getByText("round-1.docx", { exact: true })).toBeHidden();
+  expect(await createAndRead(page)).toHaveLength(3);
+  await expect(messages(page)).toContainText("replacement - sub doc, round 1.docx");
+  expect(requests.filter((url) => !/^(file|blob):/.test(url))).toEqual([]);
+  expect(consoleErrors).toEqual([]);
+});
+
+test("keyboard round setup fits a phone, including long filenames and the review table", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  const fits = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+  await expect(page.getByRole("heading", { name: "Round checklist" })).toBeVisible();
+  const first = page.getByLabel("First round");
+  await first.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByLabel("Next round")).toBeChecked();
+  await page.keyboard.press("ArrowLeft");
+  await expect(first).toBeChecked();
+  const draft = draftPicker(page);
+  await draft.focus();
+  const chooser = page.waitForEvent("filechooser");
+  await page.keyboard.press("Enter");
+  const name = "long".repeat(30) + ".docx";
+  const buffer = readFileSync(draftFile);
+  await (await chooser).setFiles({ name, mimeType: "", buffer });
+  await expect(page.getByText(name, { exact: true })).toBeVisible();
+  await page.locator("summary").filter({ hasText: "Assignments" }).press("Enter");
+  await expect(page.getByLabel("CC person")).toBeVisible();
+  await fits();
+  await page.getByLabel("Next round").check();
+  const subDoc = createSubDoc({ draft: buffer }).subDoc;
+  await page.getByText("Current sub doc", { exact: true }).drop({
+    files: { name: "current.docx", mimeType: "", buffer: Buffer.from(subDoc) },
+  });
+  await expect(page.getByRole("table")).toBeVisible();
+  const table = page.getByRole("region", { name: "Sign-offs to assign" });
+  expect(await table.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  await fits();
+});
+
 test("open from disk, select a draft, download the sub doc, with no network requests", async ({ page }) => {
   await expect(page.getByText(`Version ${version}`)).toBeVisible();
 
-  await page.getByLabel("Article draft").setInputFiles(draftFile);
+  await draftPicker(page).setInputFiles(draftFile);
   const downloading = page.waitForEvent("download");
   await createButton(page).click();
   const download = await downloading;
@@ -85,8 +134,8 @@ test("open from disk, select a draft, download the sub doc, with no network requ
 test("the lead is told what is damaged before a new round, can cancel or go on, and the screenshots and notes are in it", async ({ page }) => {
   const current = readFileSync("tests/fixtures/worked-in.docx");
   await page.getByLabel("Next round").check();
-  await page.getByLabel("Current sub doc (.docx)").setInputFiles("tests/fixtures/worked-in.docx");
-  await page.getByLabel("Article draft").setInputFiles(draftFile);
+  await page.getByLabel("Current sub doc").setInputFiles("tests/fixtures/worked-in.docx");
+  await draftPicker(page).setInputFiles(draftFile);
   let downloads = 0;
   page.on("download", () => downloads++);
   await createButton(page).click();
@@ -125,8 +174,8 @@ test("the lead can settle individual Unsure entries or skip them all in one clic
   const file = (buffer: Uint8Array) => ({ name: "draft.docx", mimeType: "", buffer: Buffer.from(buffer) });
   const first = createSubDoc({ draft: draft(true), cc: [{ person: "Ana Lark", footnotes: "1-3" }] });
   await page.getByLabel("Next round").check();
-  await page.getByLabel("Current sub doc (.docx)").setInputFiles(file(first.subDoc));
-  await page.getByLabel("Article draft").setInputFiles(file(draft(false)));
+  await page.getByLabel("Current sub doc").setInputFiles(file(first.subDoc));
+  await draftPicker(page).setInputFiles(file(draft(false)));
   const review = page.getByText("Review 3 Unsure entries");
   await review.click({ timeout: 3000 });
   const one = page.getByRole("group", { name: "FN 1 and old FN 1" });
@@ -168,7 +217,7 @@ test("the lead can settle individual Unsure entries or skip them all in one clic
   expect(skipped[2]!.sources[0]!.signOffs[0]!.who).toBe("Cy Fenn");
   await expect(batch.locator(".batch-label")).toHaveText(["Unsure", "Unsure", "Unsure"]);
   await expect(messages(page)).toContainText("Check that both files are for the same article.");
-  await page.getByLabel("Article draft").setInputFiles(file(draft(true)));
+  await draftPicker(page).setInputFiles(file(draft(true)));
   await expect(review).toBeHidden();
   expect(consoleErrors).toEqual([]);
 });
@@ -206,8 +255,8 @@ test("confirming a match keeps assignments when a manual split changes the prece
 async function assignSecondCitation(page: Page, previous: Uint8Array, draft: Uint8Array, choice: string) {
   const file = (buffer: Uint8Array) => ({ name: "draft.docx", mimeType: "", buffer: Buffer.from(buffer) });
   await page.getByLabel("Next round").check();
-  await page.getByLabel("Current sub doc (.docx)").setInputFiles(file(previous));
-  await page.getByLabel("Article draft").setInputFiles(file(draft));
+  await page.getByLabel("Current sub doc").setInputFiles(file(previous));
+  await draftPicker(page).setInputFiles(file(draft));
   const batch = page.getByRole("region", { name: "Assign CC and QC" });
   const rows = batch.locator("tbody tr").filter({ hasText: "Hale, Ice" });
   await expect(rows).toHaveCount(2);
@@ -229,7 +278,8 @@ test("the next round is made from the current sub doc and a new draft, after a r
   const notReady = page.getByText("The next round isn't ready for real use yet.");
   await expect(reminder).toBeHidden();
   await expect(notReady).toBeHidden();
-  await page.getByLabel("Article draft").setInputFiles("tests/fixtures/known-answer/round-1.docx");
+  await draftPicker(page).setInputFiles("tests/fixtures/known-answer/round-1.docx");
+  await assignments(page).click();
   await assign(page, "CC", "Ana Lark", "1-44");
   const first = page.waitForEvent("download");
   await createButton(page).click();
@@ -246,8 +296,8 @@ test("the next round is made from the current sub doc and a new draft, after a r
   await createButton(page).click();
   await expect(messages(page)).toHaveText("Select the current sub doc first.");
 
-  await page.getByLabel("Current sub doc (.docx)").setInputFiles({ name: "current.docx", mimeType: "", buffer: readFileSync(current) });
-  await page.getByLabel("Article draft").setInputFiles("tests/fixtures/known-answer/round-2.docx");
+  await page.getByLabel("Current sub doc").setInputFiles({ name: "current.docx", mimeType: "", buffer: readFileSync(current) });
+  await draftPicker(page).setInputFiles("tests/fixtures/known-answer/round-2.docx");
   await expect(messages(page)).toBeEmpty();
   const second = page.waitForEvent("download");
   await createButton(page).click();
@@ -265,7 +315,7 @@ test("the next round is made from the current sub doc and a new draft, after a r
   expect(consoleErrors).toEqual([]);
 
   // A wrong file is explained as soon as it is selected.
-  await page.getByLabel("Current sub doc (.docx)").setInputFiles(draftFile);
+  await page.getByLabel("Current sub doc").setInputFiles(draftFile);
   await expect(assignmentCheck(page)).toContainText("doesn't have the information this tool stores in a sub doc");
   await page.getByLabel("First round").check();
   await expect(page.getByLabel("CC person")).toHaveValue("Ana Lark");
@@ -287,9 +337,15 @@ const createAndRead = async (page: Page) => {
   return readBack(readFileSync(await (await downloading).path()));
 };
 
+const assignments = (page: Page) => page.getByText("Assignments", { exact: true });
+const settings = (page: Page) => page.getByText("Document settings", { exact: true });
+
 test("the lead enters several people for CC and QC and custom fields, sees gaps and overlaps first, and can still continue", async ({ page }) => {
-  await page.getByLabel("Article draft").setInputFiles(draftFile);
+  await draftPicker(page).setInputFiles(draftFile);
   await expect(assignmentCheck(page)).toContainText("CC: nobody for 1-3.");
+  await expect(page.getByLabel("CC person")).toBeHidden();
+  await expect(page.getByLabel("Custom fields")).toBeHidden();
+  await assignments(page).click();
 
   await assign(page, "CC", "Ana Lark", "1, 3");
   await page.getByRole("button", { name: "Add a person for CC" }).click();
@@ -298,7 +354,13 @@ test("the lead enters several people for CC and QC and custom fields, sees gaps 
   await assign(page, "QC", "Cy Fenn", "1");
   await page.getByRole("button", { name: "Add a person for QC" }).click();
   await assign(page, "QC", "Di Reed", "2-3");
+  await settings(page).click();
   await page.getByLabel("Custom fields").fill("Topic\nBluebook rule\n");
+  await assignments(page).click();
+  await settings(page).click();
+  await expect(page.getByLabel("CC person").first()).toBeHidden();
+  await expect(page.getByLabel("Custom fields")).toBeHidden();
+  await expect(page.getByText("2 of 2 required steps complete")).toBeVisible();
 
   await expect(assignmentCheck(page).getByRole("listitem")).toHaveText([
     "CC: nobody for 2.",
@@ -317,6 +379,7 @@ test("the lead enters several people for CC and QC and custom fields, sees gaps 
   }
 
   // Taking a person out updates the list.
+  await assignments(page).click();
   await page.getByRole("button", { name: "Remove" }).nth(1).click();
   await expect(assignmentCheck(page).getByRole("listitem")).toHaveText(["CC: nobody for 2."]);
   await expect(messages(page)).toBeEmpty();
@@ -326,7 +389,8 @@ test("the lead enters several people for CC and QC and custom fields, sees gaps 
 });
 
 test("the list of gaps stays while a line is half filled in", async ({ page }) => {
-  await page.getByLabel("Article draft").setInputFiles(draftFile);
+  await assignments(page).click();
+  await draftPicker(page).setInputFiles(draftFile);
   await assign(page, "CC", "Ana", "1");
   await page.getByRole("button", { name: "Add a person for CC" }).click();
   await page.getByLabel("CC person").last().fill("Ben");
@@ -339,10 +403,11 @@ test("the list of gaps stays while a line is half filled in", async ({ page }) =
 });
 
 test("a range the tool can't read is shown right away, and no sub doc is made until it's fixed", async ({ page }) => {
+  await assignments(page).click();
   let downloads = 0;
   page.on("download", () => downloads++);
   const problem = "“1-O”, entered for Ana under CC, isn't a footnote number or range.";
-  await page.getByLabel("Article draft").setInputFiles(draftFile);
+  await draftPicker(page).setInputFiles(draftFile);
   await assign(page, "CC", "Ana", "1-O");
   await expect(assignmentCheck(page)).toContainText(problem);
   await createButton(page).click();
@@ -357,9 +422,10 @@ test("a range the tool can't read is shown right away, and no sub doc is made un
 });
 
 test("pressing Enter in a name doesn't create the sub doc, and Create uses what was typed last", async ({ page }) => {
+  await assignments(page).click();
   let downloads = 0;
   page.on("download", () => downloads++);
-  await page.getByLabel("Article draft").setInputFiles(draftFile);
+  await draftPicker(page).setInputFiles(draftFile);
   await page.getByLabel("CC person").press("Enter");
   await page.getByLabel("CC person").pressSequentially("Ana");
   await page.getByLabel("CC person").press("Enter");
@@ -375,17 +441,19 @@ test("pressing Enter in a name doesn't create the sub doc, and Create uses what 
 });
 
 test("the full sentence is on by default, and the lead can turn it off", async ({ page }) => {
+  await settings(page).click();
   const withFullSentence = async () => {
     const entries = await createAndRead(page);
     return entries.filter((entry) => entry.fields["Full sentence"]).map((entry) => entry.heading);
   };
   const option = page.getByLabel("Show the full sentence when the ATL is only part of it");
-  await page.getByLabel("Article draft").setInputFiles(draftFile);
+  await draftPicker(page).setInputFiles(draftFile);
 
   await expect(option).toBeChecked();
   expect(await withFullSentence()).toEqual(["FN 2"]);
 
   await option.uncheck();
+  await settings(page).click();
   await expect(messages(page)).toBeEmpty();
   expect(await withFullSentence()).toEqual([]);
 });
@@ -459,7 +527,7 @@ test("a problem shows a clear message, downloads nothing, and clears once anothe
 
   const notes = join(mkdtempSync(join(tmpdir(), "sub-doc-")), "notes.pdf");
   writeFileSync(notes, "%PDF-1.7 made up");
-  await page.getByLabel("Article draft").setInputFiles(notes);
+  await draftPicker(page).setInputFiles(notes);
   await expect(messages(page)).toBeEmpty();
   await createButton(page).click();
   await expect(messages(page)).toHaveText(
@@ -467,7 +535,7 @@ test("a problem shows a clear message, downloads nothing, and clears once anothe
   );
   await expect(createButton(page)).toBeEnabled();
 
-  await page.getByLabel("Article draft").setInputFiles(draftFile);
+  await draftPicker(page).setInputFiles(draftFile);
   await expect(messages(page)).toBeEmpty();
   expect(downloads).toBe(0);
 });
@@ -516,8 +584,8 @@ test("in a later round, the lead sees sources needing sign-offs and assigns CC a
   });
 
   await page.getByLabel("Next round").check();
-  await page.getByLabel("Current sub doc (.docx)").setInputFiles({ name: "round-1.docx", mimeType: "", buffer: r1 });
-  await page.getByLabel("Article draft").setInputFiles({ name: "draft-2.docx", mimeType: "", buffer: draft2 });
+  await page.getByLabel("Current sub doc").setInputFiles({ name: "round-1.docx", mimeType: "", buffer: r1 });
+  await draftPicker(page).setInputFiles({ name: "draft-2.docx", mimeType: "", buffer: draft2 });
 
   const batch = page.getByRole("region", { name: "Assign CC and QC" });
   await expect(batch).toBeVisible();
@@ -627,8 +695,8 @@ test("UI does not falsely claim a dated row will finish when left unassigned, an
   );
 
   await page.getByLabel("Next round").check();
-  await page.getByLabel("Current sub doc (.docx)").setInputFiles({ name: "round-1.docx", mimeType: "", buffer: r1 });
-  await page.getByLabel("Article draft").setInputFiles({ name: "draft-2.docx", mimeType: "", buffer: draft });
+  await page.getByLabel("Current sub doc").setInputFiles({ name: "round-1.docx", mimeType: "", buffer: r1 });
+  await draftPicker(page).setInputFiles({ name: "draft-2.docx", mimeType: "", buffer: draft });
 
   const batch = page.getByRole("region", { name: "Assign CC and QC" });
   const row = batch.locator("tbody tr").first();
@@ -681,8 +749,8 @@ test("UI reports per-job counts truthfully when selected rows have different ope
   );
 
   await page.getByLabel("Next round").check();
-  await page.getByLabel("Current sub doc (.docx)").setInputFiles({ name: "round-1.docx", mimeType: "", buffer: r1 });
-  await page.getByLabel("Article draft").setInputFiles({ name: "draft-2.docx", mimeType: "", buffer: draft });
+  await page.getByLabel("Current sub doc").setInputFiles({ name: "round-1.docx", mimeType: "", buffer: r1 });
+  await draftPicker(page).setInputFiles({ name: "draft-2.docx", mimeType: "", buffer: draft });
 
   const batch = page.getByRole("region", { name: "Assign CC and QC" });
   await batch.getByRole("button", { name: "Select all" }).click();
